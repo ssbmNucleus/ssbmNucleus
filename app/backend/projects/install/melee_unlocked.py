@@ -38,12 +38,13 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
-from core import child_procs, path_safety
+from core import child_procs, jobs, path_safety
 from core.child_env import child_environment
-from projects.install import fighter_source, mu_kit_runner
+from projects.install import fighter_source, mod_sources, mu_kit_runner
 from projects.install.fsm_patcher import load_project_fighters
 
 logger = logging.getLogger(__name__)
@@ -193,7 +194,7 @@ def _kit_command(driver, args):
     return head + [mu_kit_runner.FLAG, str(driver)] + [str(a) for a in args]
 
 
-def _run_driver(kit, args, *, cwd=None, timeout=None):
+def _run_driver(kit, args, *, cwd=None, timeout=None, job=None):
     """Run the kit's driver in a child process and return what it printed.
 
     The driver is the kit's Python and compiles the fighter's C, so it does not run in the backend: it gets a
@@ -206,8 +207,24 @@ def _run_driver(kit, args, *, cwd=None, timeout=None):
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             **_hidden(), **child_procs.own_group())
     child_procs.own(proc)
+    deadline = time.monotonic() + limit
     try:
-        out, _ = proc.communicate(timeout=limit)
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                out, _ = proc.communicate(timeout=min(remaining, 0.1) if job else remaining)
+                if job:
+                    job.check_stop()
+                break
+            except subprocess.TimeoutExpired:
+                if job:
+                    job.check_stop()
+                if time.monotonic() >= deadline:
+                    raise
+    except jobs.Cancelled:
+        child_procs.stop_tree(proc)
+        proc.wait()
+        raise
     except subprocess.TimeoutExpired:
         child_procs.stop_tree(proc)
         try:
@@ -273,7 +290,7 @@ def staged_digest(folder):
     return source_digest(files)
 
 
-def build_plugins(fighters, kit_path, gcc_bin, out_dir, work_dir, progress=None):
+def build_plugins(fighters, kit_path, gcc_bin, out_dir, work_dir, progress=None, *, job=None):
     """Build one plugin per fighter into `out_dir`. A fighter that fails does not stop the rest.
 
     Each fighter's source is checked once more as it is staged (fighter_source.status on the staged
@@ -288,12 +305,17 @@ def build_plugins(fighters, kit_path, gcc_bin, out_dir, work_dir, progress=None)
     out_dir.mkdir(parents=True, exist_ok=True)
     built, failed, unconfirmed = [], [], []
     for i, fighter in enumerate(fighters):
+        if job:
+            job.check_stop()
         if progress:
             progress(i / max(len(fighters), 1), f"Building {fighter['name']} ({i + 1} of {len(fighters)})")
         target = out_dir / (fighter['ident'] + PLUGIN_EXTENSION)
         try:
             folder = stage_fighter(fighter, work_dir)
-            trust = fighter_source.status(Path(fighter['dir']).parent, fighter['slug'], staged_digest(folder))
+            digest = staged_digest(folder)
+            if fighter.get('source_sha256') and fighter['source_sha256'] != digest:
+                raise MeleeUnlockedError(mod_sources.CHANGED_SOURCE)
+            trust = fighter_source.status(Path(fighter['dir']).parent, fighter['slug'], digest)
             if not trust['trusted']:
                 shutil.rmtree(folder, ignore_errors=True)
                 unconfirmed.append(unconfirmed_row({**fighter, 'trust': trust}))
@@ -301,14 +323,17 @@ def build_plugins(fighters, kit_path, gcc_bin, out_dir, work_dir, progress=None)
                 continue
             if target.exists():
                 target.unlink()
+            driver_options = {'job': job} if job else {}
             printed = _run_driver(kit['path'], [
                 '--kit', kit['path'], '--gcc-bin', compiler, '--fighter', folder, '--out', target,
-                '--work', Path(work_dir) / (fighter['ident'] + '.build')], cwd=work_dir)
+                '--work', Path(work_dir) / (fighter['ident'] + '.build')], cwd=work_dir, **driver_options)
             if not target.is_file():
                 raise MeleeUnlockedError(printed.strip()[-1500:] or 'the kit wrote no plugin')
             built.append({'name': fighter['name'], 'slug': fighter['slug'], 'file': target.name,
                           'path': str(target), 'size': target.stat().st_size})
             logger.info(f"Melee Unlocked: built {target.name} for {fighter['name']}")
+        except jobs.Cancelled:
+            raise
         except Exception as e:
             failed.append({'name': fighter['name'], 'slug': fighter['slug'], 'error': str(e)})
             logger.warning(f"Melee Unlocked: {fighter['name']} was not built: {e}")

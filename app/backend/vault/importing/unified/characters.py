@@ -18,7 +18,8 @@ from core.metadata import load_metadata, metadata_transaction
 from dat_processor import validate_for_slippi
 from shared.rendering.costume_assets import build_csp_and_stock
 
-from .helpers import compute_dat_hash, extract_custom_name_from_filename, sanitize_filename
+from .helpers import (compute_dat_hash, compute_hash_from_stored_skin,
+                      extract_custom_name_from_filename, sanitize_filename)
 
 logger = logging.getLogger(__name__)
 
@@ -84,13 +85,23 @@ def _maybe_diet_fix(dat_data: bytes, dat_filename: str,
                     pass
 
 
-def fix_ice_climbers_pairing(character_infos: list, imported_skin_ids: dict):
+def _find_stored_nana(skins, dat_hash):
+    # The cached hash describes the incoming DAT before any import repairs.
+    # Try those matches first, then verify against the actual stored DAT.
+    candidates = sorted((skin for skin in skins if skin.get('is_nana')),
+                        key=lambda skin: skin.get('dat_hash') != dat_hash)
+    return next((skin for skin in candidates
+                 if compute_hash_from_stored_skin('Ice Climbers', skin) == dat_hash), None)
+
+
+def fix_ice_climbers_pairing(character_infos: list, imported_skin_ids: dict, skipped_nana_hashes=None):
     """
-    Fix Ice Climbers pairing and acknowledge committed reciprocal links.
+    Link new Ice Climbers pairs and reuse a matching Nana from the Vault.
 
     Args:
         character_infos: List of character info dicts with pairing metadata
-        imported_skin_ids: Dict mapping costume_code -> actual skin_id created
+        imported_skin_ids: Dict mapping archive DAT paths to new skin IDs
+        skipped_nana_hashes: Dict mapping skipped Nana DAT paths to incoming hashes
     """
     try:
         # Locked read-modify-write: this pairing fixup mutates existing Ice
@@ -104,57 +115,32 @@ def fix_ice_climbers_pairing(character_infos: list, imported_skin_ids: dict):
             if 'Ice Climbers' not in metadata.get('characters', {}):
                 return False
 
-            # Build a mapping of costume_code -> character_info for easy lookup
-            info_by_code = {ci['costume_code']: ci for ci in character_infos}
-
-            # Update each Ice Climbers skin with actual paired IDs
-            updated = False
-            for skin in metadata['characters']['Ice Climbers']['skins']:
-                # Skip if this specific skin wasn't just imported
-                # Check by skin ID, not costume code, since multiple skins can share the same costume code
-                if skin['id'] not in imported_skin_ids.values():
-                    continue
-
-                costume_code = skin['costume_code']
-                char_info = info_by_code.get(costume_code)
-                if not char_info:
-                    continue
-
-                # Update Popo with actual Nana ID
-                if char_info.get('is_popo') and char_info.get('pair_costume_code'):
-                    nana_costume_code = char_info['pair_costume_code']
-                    actual_nana_id = imported_skin_ids.get(nana_costume_code)
-                    if actual_nana_id:
-                        skin['paired_nana_id'] = actual_nana_id
-                        logger.info(f"Linked Popo {skin['id']} -> Nana {actual_nana_id}")
-                        updated = True
-
-                # Update Nana with actual Popo ID
-                elif char_info.get('is_nana') and char_info.get('pair_costume_code'):
-                    popo_costume_code = char_info['pair_costume_code']
-                    actual_popo_id = imported_skin_ids.get(popo_costume_code)
-                    if actual_popo_id:
-                        skin['paired_popo_id'] = actual_popo_id
-                        logger.info(f"Linked Nana {skin['id']} -> Popo {actual_popo_id}")
-                        updated = True
-
-            if updated:
-                logger.info("[OK] Updated Ice Climbers pairing with actual skin IDs")
-            # A successful file import alone does not establish a usable pair.
-            # Compute the acknowledgement here, but return it only after the
-            # transaction exits successfully (including its durable write).
-            by_id = {skin['id']: skin for skin in metadata['characters']['Ice Climbers']['skins']}
+            skins = metadata['characters']['Ice Climbers']['skins']
+            by_id = {skin['id']: skin for skin in skins}
+            skipped_nana_hashes = skipped_nana_hashes or {}
             pair_infos = [info for info in character_infos if info.get('is_popo') or info.get('is_nana')]
-            complete = bool(pair_infos)
+            links = []
             for info in pair_infos:
-                skin_id = imported_skin_ids.get(info['costume_code'])
-                partner_id = imported_skin_ids.get(info.get('pair_costume_code'))
+                skin = by_id.get(imported_skin_ids.get(info['dat_file']))
+                if skin is None:
+                    continue
+                partner_file = info.get('pair_dat_file')
+                skipped_hash = skipped_nana_hashes.get(partner_file) if info.get('is_popo') else None
+                if skipped_hash:
+                    partner = _find_stored_nana(skins, skipped_hash)
+                else:
+                    partner = by_id.get(imported_skin_ids.get(partner_file))
+                if partner is None:
+                    continue
                 key, reciprocal = ('paired_nana_id', 'paired_popo_id') if info.get('is_popo') else ('paired_popo_id', 'paired_nana_id')
-                complete = complete and bool(skin_id and partner_id) and (
-                    by_id.get(skin_id, {}).get(key) == partner_id and
-                    by_id.get(partner_id, {}).get(reciprocal) == skin_id)
-            # metadata_transaction always writes on clean exit; the pairing edits
-            # (if any) are persisted atomically here.
+                skin[key] = partner['id']
+                # Several Popos can share a Nana. Preserve her existing backlink.
+                if skipped_hash and not partner.get(reciprocal):
+                    partner[reciprocal] = skin['id']
+                links.append((skin, partner, reciprocal, skipped_hash))
+            complete = bool(links) and len(links) == len(pair_infos) and all(
+                skipped_hash or partner.get(reciprocal) == skin['id']
+                for skin, partner, reciprocal, skipped_hash in links)
         return complete
 
     except Exception as e:
@@ -162,7 +148,9 @@ def fix_ice_climbers_pairing(character_infos: list, imported_skin_ids: dict):
         return False
 
 
-def import_character_costume(zip_path: str, char_info: dict, original_filename: str, auto_fix: bool = False, custom_name: str = None, allow_stock_gen: bool = True) -> dict:
+def import_character_costume(zip_path: str, char_info: dict, original_filename: str,
+                             auto_fix: bool = False, custom_name: str = None,
+                             allow_stock_gen: bool = True, *, allow_csp_gen: bool = True) -> dict:
     """
     Import a character costume to storage.
 
@@ -175,6 +163,7 @@ def import_character_costume(zip_path: str, char_info: dict, original_filename: 
         allow_stock_gen: If False, skip the recolor stock generator and fall back
             to the vanilla icon when no stock came in with the costume. The
             ISO-scan bulk import passes False to keep a 90-skin import fast.
+        allow_csp_gen: If False, use only the portrait supplied by the scan.
     """
     staged_zip = None
     published_files = []
@@ -328,7 +317,8 @@ def import_character_costume(zip_path: str, char_info: dict, original_filename: 
                     paired_dat_data=paired_dat_data,
                     is_nana=bool(char_info.get('is_nana')),
                     popo_csp=popo_csp, popo_stock=popo_stock,
-                    allow_stock_gen=allow_stock_gen, gw_colors=gw_colors,
+                    allow_stock_gen=allow_stock_gen, allow_csp_gen=allow_csp_gen,
+                    gw_colors=gw_colors,
                     log=logger)
                 csp_data, csp_source = assets['csp'], assets['csp_source']
                 stock_data, stock_source = assets['stock'], assets['stock_source']

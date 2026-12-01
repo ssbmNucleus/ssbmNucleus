@@ -347,17 +347,19 @@ def test_explicit_effect_hint_with_character_names_the_archive(vault, monkeypatc
 
 
 def test_character_file_without_extras_is_explained(vault, monkeypatch, tmp_path):
-    # PlPe.dat is Peach's data file; no extra type reads it (yet).
-    verdict = detection.detect_content_type(_zip_path(tmp_path, {'PlPe (turnip).dat': b'x' * 64}))
+    # PlPr.dat is Jigglypuff's data file; no extra type reads it (yet). Peach's
+    # PlPe.dat was the example until her Toad model became an extra.
+    assert not effect_detect.match_target('PlPr.dat')[0], 'an extra reads PlPr.dat now: pick another fighter'
+    verdict = detection.detect_content_type(_zip_path(tmp_path, {'PlPr (sing).dat': b'x' * 64}))
     assert verdict['type'] == 'effect_unsupported'
-    assert verdict['detail']['characters'] == ['Peach']
+    assert verdict['detail']['characters'] == ['Jigglypuff']
 
     _quiet_other_phases(monkeypatch)
-    resp = _post(_client(), [('PlPe.dat', b'x' * 64)])
+    resp = _post(_client(), [('PlPr.dat', b'x' * 64)])
     assert resp.status_code == 400
     body = resp.get_json()
     assert body['type'] == 'effect_unsupported'
-    assert 'Peach' in body['error']
+    assert 'Jigglypuff' in body['error']
 
 
 def test_unsupported_extension_is_rejected_up_front(vault):

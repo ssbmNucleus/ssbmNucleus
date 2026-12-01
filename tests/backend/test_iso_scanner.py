@@ -133,7 +133,7 @@ def test_find_ice_climbers_pair_does_not_escape_temp_tree(monkeypatch, tmp_path)
     assert nana_color == 'Yellow'
 
 
-def test_build_candidate_drops_failed_preview(monkeypatch, tmp_path):
+def test_build_candidate_keeps_skin_with_failed_preview(monkeypatch, tmp_path):
     source_dat = tmp_path / 'source.dat'
     source_dat.write_bytes(b'fake dat bytes')
     generated = tmp_path / 'generated.png'
@@ -148,7 +148,8 @@ def test_build_candidate_drops_failed_preview(monkeypatch, tmp_path):
     candidate, error_kind = iso_scanner._build_candidate(
         0, _candidate_dict(source_dat), skins_dir, job)
 
-    assert candidate is None
+    assert candidate is not None
+    assert candidate.csp_path is None
     assert error_kind == 'preview_failed'
 
 
@@ -212,7 +213,7 @@ def test_build_candidate_passes_staged_ice_climbers_pair(monkeypatch, tmp_path):
 def test_is_character_file_accepts_added_mex_costumes():
     # Nucleus names installed costumes `<code>Mod`; mexLib de-duplicates with
     # `_001`. Skipping them made every Nucleus-built ISO scan as empty.
-    for name in ('PlFxNr.dat', 'PlFxNr.lat', 'PlSkNrMod.dat', 'PlMtNrMod_001.dat',
+    for name in ('PlFxNr.dat', 'PlFxNr.usd', 'PlFxNr.lat', 'PlSkNrMod.dat', 'PlMtNrMod_001.dat',
                  'PlZdNr_001.dat', 'PlFcBu_002.dat', 'PlFxZz.dat'):
         assert iso_scanner._is_character_file(f'/iso/files/{name}'), name
     for name in ('PlCo.dat', 'PlFx.dat', 'PlFxAJ.dat', 'PlFxDViWaitAJ.dat',

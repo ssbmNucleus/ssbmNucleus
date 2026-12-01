@@ -1,37 +1,41 @@
 # 9. Settings
 
-![Settings — General](../img/09-settings.png)
+Select **Settings** in the header from Nucleus, Tracker, or Unlocked. It opens on the tab for the mode you came from. The same shared sections and mode tabs are available from there.
 
 ## General
 
-- **Sound**: app sound effects and volume.
-- **Updates**: check for and install updates. A gold dot on the Settings tab means one is waiting.
-- **Community**: the Discord.
-- **Bug Report**: see [Troubleshooting](10-troubleshooting.md).
-- **Credits**.
+- **Sound** controls app sound effects and volume.
+- **Updates** checks for and installs app updates. A gold dot beside **Settings** means an update is waiting.
+- **Community** opens the Discord. **Bug Report** opens the report form. See [Troubleshooting](10-troubleshooting.md).
+- **Credits** lists contributors and their links.
 
-## Files & setup
+## Files & setup and Account
 
-![Settings — Files & setup](../img/09-files-setup.png)
+- **Vanilla ISO** is the original NTSC 1.02 disc image used for project builds, xdelta patches and Unlocked. **Find ISO** checks for another path saved before the upgrade, then looks in Slippi's game folder. **Browse** or **Change** opens the file picker.
+- **Slippi Dolphin** is the netplay folder for Dolphin playback and texture packs. **Find Slippi Dolphin** checks for another saved path and looks for the Slippi Launcher installation. **Browse** or **Change** opens the folder picker.
+- **First-Time Setup** has **Run Setup Again**.
+- **Account** holds your sign-in for Upload (your ssbmnucleus.net account or Discord; either one is enough) and Patreon membership for cloud features and Randall. **Tournament profile** below it connects your start.gg profile for Tracker.
 
-- **Account**: sign in with your website account for Upload. Link Discord to publish and report bugs as yourself, Patreon for cloud features, start.gg for Tournaments.
-- **Vanilla ISO** and **Slippi Dolphin**: the two paths from first run.
-- **First-Time Setup**: run setup again.
-
-## AI
-
-- **Connect your own AI (MCP)**: the command that adds Nucleus to Claude Code, Codex or Claude Desktop.
-- **Model import tools**: the one-time download (Blender and a Python setup) that importing a 3D model as a costume needs.
-- **Creation toolkit**: porting fighters from other games and building custom stages run from a copy of Nucleus's source you set up once; **Setup guide** opens the steps.
+After an upgrade, paths that are missing still appear with **Find** and **Browse**.
 
 ## Storage & backups
 
-- **Data location**: where Nucleus keeps the Vault, projects, build output and extracted assets. **Choose drive or parent folder…** then **Schedule move for next launch** moves everything to a new drive; the copy is verified before anything is removed, and replay folders and ISOs stay where they are.
-- **Vault Backup & Restore**: the Vault as one zip. Restore by **Merge** or **Replace**.
-- **Texture Pack**: size of the Dolphin texture pack, and a button to clear it.
-- **Storage Statistics**.
-- **Clear Storage**: deletes the whole Vault. Projects and exported ISOs are kept.
+- **Data location** shows where the app keeps its Vault, projects, output, extracted assets, local history and temporary files. Choose a drive or parent folder and schedule the move for the next launch. Replay folders and ISOs stay where they are.
+- **Vault Backup & Restore** saves the Vault and Tracker history in a ZIP. Restore with **Merge** or **Replace**. Your Melee ISO and Slippi Dolphin settings stay on this computer.
 
-## Tracker settings
+## Nucleus
 
-Tracker adds a **Cloud** category: what your Patreon account includes (with **Link Patreon** right there), phone pairing, your **Cloud library** and its upload progress, and **Process new replays**, which works with or without Patreon. See [Tracker](08-tracker.md).
+- **Tools & Vault** configures the fighter plugin kit and MinGW-w64 GCC for Melee Unlocked exports, and shows the Vault and texture-pack storage controls.
+- **Export skins** opens the same chooser as [Export skins on the Characters grid](04-vault.md#exporting-skins).
+- **AI** lets you connect your own AI over MCP, download the model import tools or open the creation toolkit setup guide. For OpenCode, save the copied setup as `opencode.json` or merge its `mcp` section into your existing OpenCode configuration. Run `opencode mcp list` in that folder to check the connection.
+
+## Tracker
+
+- **Replays** shows the automatic and added replay folders. Add or remove a folder, choose whether to keep its indexed games when you remove it, or scan for games. See [Replay folders and scan warnings](08-tracker.md#replays).
+- **Cloud** shows what your Patreon membership includes and holds phone pairing, sync, and upload history. **Process new replays** works with or without Patreon. Use **Account** to link or manage Patreon. Return to Nucleus after changing your pledge to refresh both cards.
+
+## Unlocked
+
+- Select **Game settings** in **Settings → Unlocked** or on the **Games** page to open the game's own settings window. The button says **Settings window open** while it is open. If the window fails to start, the reason appears below the shortcut until you try again.
+- Adjust **Volume** and toggle **Music** from the Unlocked top bar.
+- The line under **Game settings** shows the client version and says when a staged update will be used. In **Unlocked → Games**, install or update from the **Nucleus Unlocked** card. Open its **⋯** menu to check for updates manually or see client details. After a canceled or failed update, a successful check brings back **Update** if the version is still available. The message stays visible until you retry.

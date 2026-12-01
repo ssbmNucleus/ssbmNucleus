@@ -18,7 +18,7 @@ export const LINK_WINDOW_MS = 15 * 60 * 1000
 export const PENDING_LINK_KEY = 'nucleus.patreon.pendingLinks'
 /** The alert for a link that was ignored. Account is a card on the Files & setup tab (settings/Settings.jsx). */
 export const IGNORED_LINK_MESSAGE = 'A Patreon link arrived that this app did not start, so it was ignored. To link '
-  + 'Patreon, use Settings > Files & setup > Account.'
+  + 'Patreon, use Settings > Account.'
 const MAX_PENDING = 5
 
 function storageOrNull(storage) {

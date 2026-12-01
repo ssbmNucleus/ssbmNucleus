@@ -200,16 +200,6 @@ EXTRA_TYPES = {
             "name": "Laser Color",
             "description": "Change laser beam colors",
             "target_file": "PlFc.dat",
-            # Offset definitions for the 98 matrix format (Falco-specific).
-            # center/tip: same white core-line matrices as Fox's (see the
-            # Fox laser entry); byte-verified at these offsets 2026-07.
-            "offsets": {
-                "wide": {"start": 0x13440, "end": 0x134A0, "format": "RGBY"},
-                "thin": {"start": 0x134E0, "end": 0x13540, "format": "RGBY"},
-                "outline": {"start": 0x13580, "end": 0x135E0, "format": "RGBY"},
-                "tip": {"start": 0x13620, "end": 0x13643, "format": "RGB"},
-                "center": {"start": 0x13643, "end": 0x1368E, "format": "RGB"}
-            },
             # Vanilla/default colors (Falco's red laser + white center line)
             "vanilla": {
                 "wide": "FC00",
@@ -233,12 +223,6 @@ EXTRA_TYPES = {
             "target_file": "PlFc.dat",
             "afterimage_model": True,
             "format": "42_48",
-            # 42_48 format: 3 RGBA colors at a single offset
-            "offsets": {
-                "primary": {"start": 0x1EC48, "size": 4, "format": "RGBA"},
-                "secondary": {"start": 0x1EC4C, "size": 4, "format": "RGBA"},
-                "tertiary": {"start": 0x1EC50, "size": 4, "format": "RGBA"}
-            },
             "vanilla": {
                 "primary": "0099FFFF",
                 "secondary": "CCE6FFFF",
@@ -275,12 +259,6 @@ EXTRA_TYPES = {
             "name": "Sword Trail",
             "description": "Sword swing trail colors",
             "target_file": "PlMs.dat",
-            "offsets": {
-                "inner": {"start": 0x394A, "size": 3, "format": "RGB"},
-                "outer": {"start": 0x394E, "size": 3, "format": "RGB"},
-                "alpha_blade": {"start": 0x3948, "size": 1, "format": "BYTE"},
-                "alpha_tail": {"start": 0x3949, "size": 1, "format": "BYTE"}
-            },
             "vanilla": {
                 "inner": "00FFFF",     # Cyan
                 "outer": "FFFFFF",     # White
@@ -299,12 +277,6 @@ EXTRA_TYPES = {
             "name": "Sword Trail",
             "description": "Sword swing trail colors",
             "target_file": "PlFe.dat",
-            "offsets": {
-                "inner": {"start": 0x3AA2, "size": 3, "format": "RGB"},
-                "outer": {"start": 0x3AA6, "size": 3, "format": "RGB"},
-                "alpha_blade": {"start": 0x3AA0, "size": 1, "format": "BYTE"},
-                "alpha_tail": {"start": 0x3AA1, "size": 1, "format": "BYTE"}
-            },
             "vanilla": {
                 "inner": "EB7850",     # Orange
                 "outer": "FFFFFF",     # White
@@ -323,12 +295,6 @@ EXTRA_TYPES = {
             "name": "Sword Trail",
             "description": "Sword swing trail colors",
             "target_file": "PlLk.dat",
-            "offsets": {
-                "inner": {"start": 0x35EE, "size": 3, "format": "RGB"},
-                "outer": {"start": 0x35F2, "size": 3, "format": "RGB"},
-                "alpha_blade": {"start": 0x35EC, "size": 1, "format": "BYTE"},
-                "alpha_tail": {"start": 0x35ED, "size": 1, "format": "BYTE"}
-            },
             "vanilla": {
                 "inner": "00FFFF",     # Cyan
                 "outer": "FFFFFF",     # White
@@ -376,18 +342,36 @@ EXTRA_TYPES = {
             ]
         }
     ],
+    "Peach": [
+        {
+            # ftPe_Init_OnLoad registers Toad as item 3 for every costume.
+            "id": "toad",
+            "name": "Toad",
+            "description": "Replace the Toad model Peach holds up during her neutral special",
+            "target_file": "PlPe.dat",
+            "type": "model",
+            "preserve_dat_model": True,
+            "model_path": "ftDataPeach/Articles/Articles_3/Model_/RootModelJoint",
+            "icon": "effect"
+        }
+    ],
     "Young Link": [
+        {
+            # ftCl_Init_OnLoad registers the milk bottle as item 5 for every costume.
+            "id": "milk",
+            "name": "Taunt",
+            "description": "Replace the milk bottle Young Link drinks from during his taunt",
+            "target_file": "PlCl.dat",
+            "type": "model",
+            "preserve_dat_model": True,
+            "model_path": "ftDataClink/Articles/Articles_5/Model_/RootModelJoint",
+            "icon": "effect"
+        },
         {
             "id": "sword",
             "name": "Sword Trail",
             "description": "Sword swing trail colors",
             "target_file": "PlCl.dat",
-            "offsets": {
-                "inner": {"start": 0x3792, "size": 3, "format": "RGB"},
-                "outer": {"start": 0x3796, "size": 3, "format": "RGB"},
-                "alpha_blade": {"start": 0x3790, "size": 1, "format": "BYTE"},
-                "alpha_tail": {"start": 0x3791, "size": 1, "format": "BYTE"}
-            },
             "vanilla": {
                 "inner": "00FFFF",     # Cyan
                 "outer": "FFFFFF",     # White
@@ -1034,19 +1018,6 @@ EXTRA_TYPES = {
             "name": "Laser Color",
             "description": "Change laser beam colors",
             "target_file": "PlFx.dat",
-            # Offset definitions for the 98 matrix format (Fox-specific).
-            # center/tip = the bright white core line down the beam (audit
-            # 2026-07, live-poke verified): tip is an 8-entry `80 00 08` RGB
-            # matrix (leading point), center an 18-entry `98 00 12` RGB
-            # matrix (line body). Both are also emitted by
-            # find_laser_offsets relative to the wide/thin/outline cluster.
-            "offsets": {
-                "wide": {"start": 0x13E20, "end": 0x13E80, "format": "RGBY"},
-                "thin": {"start": 0x13EC0, "end": 0x13F20, "format": "RGBY"},
-                "outline": {"start": 0x13F60, "end": 0x13FC0, "format": "RGBY"},
-                "tip": {"start": 0x14000, "end": 0x14023, "format": "RGB"},
-                "center": {"start": 0x14023, "end": 0x1406E, "format": "RGB"}
-            },
             # Vanilla/default colors (Fox's red laser + white center line)
             "vanilla": {
                 "wide": "FC00",
@@ -1069,12 +1040,6 @@ EXTRA_TYPES = {
             "description": "Illusion afterimage colors",
             "target_file": "PlFx.dat",
             "format": "42_48",
-            # 42_48 format: 3 RGBA colors at a single offset
-            "offsets": {
-                "primary": {"start": 0x2204C, "size": 4, "format": "RGBA"},
-                "secondary": {"start": 0x22050, "size": 4, "format": "RGBA"},
-                "tertiary": {"start": 0x22054, "size": 4, "format": "RGBA"}
-            },
             "vanilla": {
                 "primary": "0099FFFF",
                 "secondary": "CCE6FFFF",

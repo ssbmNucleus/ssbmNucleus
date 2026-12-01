@@ -19,6 +19,11 @@ required** — the CSP/model renderer that used to be a Windows-only WinForms ap
   via X11. Needs a GPU-accelerated Slippi Dolphin (see Limitations).
 - ✅ **ISO scanning** — built-in native Python FST reader
 - ✅ **Auto-update** — in-place AppImage replacement (`electron/updates/updater.js`)
+- ✅ **Unlocked** (since 0.10.1) — Play installs, updates and starts the native Linux game client,
+  Nucleus Unlocked, from its own signed feed (`client/linux/latest.json`). `build-linux.sh` builds it
+  in when `ship_guard.py gate play` passes and writes `releaseFeatures=play` into the packaged
+  manifest. See [PLAY_CLIENT_FEED.md](PLAY_CLIENT_FEED.md#linux). The game needs a processor with
+  AVX2, OpenGL 4.5 and glibc 2.38 or newer (Ubuntu 24.04).
 
 ## Prerequisites
 

@@ -1,3 +1,4 @@
+import { loadGamePaths, readIsoPath, saveGamePath } from '../shared/config/gamePaths'
 /**
  * ProjectSelector - MEX project selection and management
  *
@@ -239,7 +240,9 @@ export default function ProjectSelector({
         starterCodes: true,
       })
 
-    let isoPath = localStorage.getItem('vanilla_iso_path')
+    await loadGamePaths().catch(() => {})
+    const savedIso = readIsoPath()
+    let isoPath = savedIso
 
     if (!isoPath) {
       isoPath = await window.electron.openIsoDialog()
@@ -272,7 +275,6 @@ export default function ProjectSelector({
           alert(`Failed to create project: ${createErr.message}`)
           return
         }
-        localStorage.removeItem('vanilla_iso_path')
         syncCreateProjectOverlay({
           active: true,
           title: 'Vanilla ISO Missing',
@@ -302,8 +304,14 @@ export default function ProjectSelector({
 
       console.log('[OK] Project created:', data.projectPath)
 
-      localStorage.setItem('vanilla_iso_path', isoPath)
-      console.log('[OK] Saved vanilla ISO path:', isoPath)
+      // Project creation also accepts modded discs. Only a verified original becomes the shared ISO.
+      if (isoPath !== savedIso) {
+        try {
+          await saveGamePath('iso', isoPath)
+        } catch (error) {
+          alert(`Project created, but the shared ISO path could not be saved: ${error.message}`)
+        }
+      }
 
       syncCreateProjectOverlay({
         active: true,

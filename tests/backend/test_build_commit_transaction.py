@@ -1370,10 +1370,13 @@ def test_the_code_verdict_stays_unknown_because_maincode_is_not_in_codes_ini(rig
 # ---------------------------------------------------------------------------
 
 def _real_menu_files(stem):
-    """Every real menu file of that kind on this machine, newest first."""
+    """Every real menu file of that kind on this machine, newest first: in the projects folder
+    and the storage the run started with (each test has its own storage, an empty one), read
+    where they are."""
     from core import config
+    from tests.backend import checkout_vanilla
     found = []
-    for base in (Path(config.PROJECTS_PATH), Path(config.STORAGE_PATH)):
+    for base in (Path(config.PROJECTS_PATH), checkout_vanilla.STORAGE):
         if base.is_dir():
             found += sorted(base.glob(f'*/files/{stem}.usd'))
             found += sorted(base.glob(f'*/files/{stem}.dat'))

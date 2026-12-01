@@ -11,8 +11,9 @@ import os
 import pytest
 import requests
 
-from randall.website import website, website_posts, website_search
+from randall.website import website_posts, website_search
 from tests.backend import website_site
+from vault.importing.unified import website_safety
 
 pytestmark = pytest.mark.skipif(os.environ.get('NUCLEUS_LIVE_WEBSITE_TEST') != '1',
                                 reason='set NUCLEUS_LIVE_WEBSITE_TEST=1 to call the live website')
@@ -58,4 +59,4 @@ def test_the_counted_download_redirects_once_to_the_media_host():
     response = requests.head(url, allow_redirects=False, timeout=30,
                              headers={'User-Agent': website_posts.user_agent()})
     assert response.status_code == 302
-    assert website._redirect_target(response).startswith(website_posts.MEDIA + '/')
+    assert website_safety._redirect_target(response).startswith(website_posts.MEDIA + '/')

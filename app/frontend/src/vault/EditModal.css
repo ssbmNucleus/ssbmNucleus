@@ -942,6 +942,15 @@
 /* ---- footer ---- */
 .edit-modal-actions--end { justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
 .edit-modal-actions--end .edit-modal-action-btn { flex: 0 0 auto; min-width: 0; padding: var(--space-2) var(--space-4); }
+.edit-modal-fullscreen--costume .edit-modal-actions--end { flex-wrap: wrap; }
+
+.edit-modal-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
+}
 
 .edit-modal-actions .edit-modal-slippi-card {
   flex-direction: row;

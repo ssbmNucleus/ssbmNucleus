@@ -13,7 +13,8 @@ import { useEffect, useMemo } from 'react'
 import { API_URL } from '../../shared/config/config'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { useBulkCharacterCsp } from '../hooks/useBulkCharacterCsp'
-import '../BulkCapture.css'
+import VaultSkinChooser from './VaultSkinChooser'
+import { skinKey } from './skinChooserSelection'
 
 const imgBase = API_URL.replace('/api/mex', '')
 
@@ -30,7 +31,7 @@ function currentCspUrl(character, skin) {
 export default function BulkCharacterCspModal({ show, characters, onApplied, onClose }) {
   const bulk = useBulkCharacterCsp({ onApplied })
   const {
-    phase, selected, toggle, setMany, clearSelection, keyOf,
+    phase, selection,
     progress, results, keep, toggleKeep, applying, error,
     startRetake, applyKept, reset,
   } = bulk
@@ -40,37 +41,29 @@ export default function BulkCharacterCspModal({ show, characters, onApplied, onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show])
 
-  // Every real costume in the vault as { character, skinId, skin }, grouped by
-  // character in the same alphabetical order as the characters grid; characters
-  // with no costumes are skipped.
+  // Match the character grid's order and skip folders and hidden costumes.
   const grouped = useMemo(() => {
     const out = []
     for (const name of Object.keys(characters || {}).sort()) {
       const skins = (characters[name]?.skins || [])
         .filter((s) => s.type !== 'folder' && s.visible !== false)
-        .map((s) => ({ character: name, skinId: s.id, skin: s }))
+        .map((s) => ({ character: name, skinId: s.id, name: s.name, skin: s,
+          portraitUrl: s.has_csp ? currentCspUrl(name, s) : null }))
       if (skins.length) out.push([name, skins])
     }
     return out
   }, [characters])
   const entries = useMemo(() => grouped.flatMap(([, items]) => items), [grouped])
-  const byKey = useMemo(() => {
-    const m = {}
-    for (const e of entries) m[keyOf(e)] = e
-    return m
-  }, [entries, keyOf])
+  const byKey = useMemo(() => new Map(entries.map(entry => [skinKey(entry), entry])), [entries])
   const nameOf = (r) => {
-    const s = byKey[keyOf(r)]?.skin
+    const s = byKey.get(skinKey(r))?.skin
     return s?.name || s?.costume_code || r.skinId
   }
 
   if (!show) return null
 
-  const selectedCount = selected.size
-  const missingCsp = entries.filter((e) => !e.skin.has_csp)
-  const missingHd = entries.filter((e) => e.skin.has_csp && !e.skin.has_hd_csp)
   const okResults = results.filter((r) => r.ok)
-  const keptCount = okResults.filter((r) => keep.has(keyOf(r))).length
+  const keptCount = okResults.filter((r) => keep.has(skinKey(r))).length
   const failed = results.filter((r) => !r.ok)
   // Review results grouped by character, in the same order as the select view.
   const reviewGroups = grouped
@@ -92,74 +85,15 @@ export default function BulkCharacterCspModal({ show, characters, onApplied, onC
 
         {/* ---- SELECT ---- */}
         {phase === 'select' && (
-          <>
-            <div className="bulk-capture-toolbar">
-              <button className="mode-btn" onMouseEnter={playHoverSound}
-                title="Costumes that have no portrait yet"
-                onClick={() => { playSound('boop'); setMany(missingCsp, true) }}>
-                Select all missing CSP ({missingCsp.length})
-              </button>
-              <button className="mode-btn" onMouseEnter={playHoverSound}
-                title="Costumes with a portrait but no HD (4x) portrait — retaking saves both"
-                onClick={() => { playSound('boop'); setMany(missingHd, true) }}>
-                Select all missing HD ({missingHd.length})
-              </button>
-              <button className="mode-btn" onMouseEnter={playHoverSound}
-                onClick={() => { playSound('boop'); setMany(entries, true) }}>
-                Select all ({entries.length})
-              </button>
-              <button className="mode-btn" onMouseEnter={playHoverSound}
-                onClick={() => { playSound('boop'); clearSelection() }}>Clear</button>
-              <span className="bulk-capture-count">{selectedCount} selected</span>
-            </div>
-
-            <div className="bulk-capture-body">
-              {grouped.length === 0
-                ? <p className="bulk-capture-muted">No costumes in your vault.</p>
-                : grouped.map(([name, items]) => (
-                  <div key={name} className="bulk-capture-stage">
-                    <div className="bulk-capture-stage-head">
-                      <strong>{name}</strong>
-                      <span className="bulk-capture-muted">({items.length})</span>
-                      <button className="mode-btn"
-                        onClick={() => { playSound('boop'); setMany(items, !items.every((e) => selected.has(keyOf(e)))) }}>
-                        {items.every((e) => selected.has(keyOf(e))) ? 'None' : 'All'}
-                      </button>
-                    </div>
-                    <div className="bulk-capture-grid">
-                      {items.map((e) => {
-                        const sel = selected.has(keyOf(e))
-                        const s = e.skin
-                        return (
-                          <div key={keyOf(e)} onClick={() => { playSound('boop'); toggle(e) }}
-                            onMouseEnter={playHoverSound}
-                            className={`bulk-capture-card${sel ? ' selected' : ''}`}>
-                            <div className="bulk-capture-thumb">
-                              {s.has_csp
-                                ? <img src={currentCspUrl(e.character, s)} alt={s.name} loading="lazy" />
-                                : <span className="noshot">no CSP</span>}
-                            </div>
-                            <div className="bulk-capture-card-label">
-                              <span>{sel ? '☑ ' : '☐ '}{s.name}</span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-            </div>
-
-            <div className="bulk-capture-footer">
-              <button className="mode-btn" onClick={close}>Cancel</button>
-              <button className="mode-btn mode-btn-primary" disabled={selectedCount === 0}
-                onMouseEnter={playHoverSound}
-                onClick={() => { playSound('boop'); startRetake(entries.filter((e) => selected.has(keyOf(e)))) }}
-                style={{ opacity: selectedCount === 0 ? 0.5 : 1 }}>
-                Retake {selectedCount || ''} selected
-              </button>
-            </div>
-          </>
+          <VaultSkinChooser groups={grouped} selection={selection}
+            presets={[
+              { label: 'Select all missing CSP', title: 'Costumes that have no portrait yet',
+                items: entries.filter((e) => !e.skin.has_csp) },
+              { label: 'Select all missing HD', title: 'Costumes with a portrait but no HD (4x) portrait — retaking saves both',
+                items: entries.filter((e) => e.skin.has_csp && !e.skin.has_hd_csp) },
+            ]}
+            onCancel={close} actionLabel={count => `Retake ${count || ''} selected`}
+            onConfirm={chosen => { playSound('boop'); startRetake(chosen) }} />
         )}
 
         {/* ---- RETAKING ---- */}
@@ -183,7 +117,7 @@ export default function BulkCharacterCspModal({ show, characters, onApplied, onC
                 <strong>{failed.length} failed</strong>
                 <ul>
                   {failed.map((r) => (
-                    <li key={keyOf(r)}>
+                    <li key={skinKey(r)}>
                       <span>{r.character} · {nameOf(r)}</span>
                       <em>{r.error || 'render failed'}</em>
                     </li>
@@ -200,16 +134,16 @@ export default function BulkCharacterCspModal({ show, characters, onApplied, onC
                 </div>
                 <div className="bulk-capture-review-grid">
                   {rs.map((r) => {
-                    const kept = keep.has(keyOf(r))
-                    const skin = byKey[keyOf(r)]?.skin
+                    const kept = keep.has(skinKey(r))
+                    const portraitUrl = byKey.get(skinKey(r))?.portraitUrl
                     return (
-                      <div key={keyOf(r)}
+                      <div key={skinKey(r)}
                         className={`bulk-capture-card${kept ? ' selected' : ''}`}>
                         <div className="bulk-capture-thumb bulk-capture-beforeafter"
                           style={{ cursor: 'pointer' }}
                           onClick={() => toggleKeep(r)}>
-                          {skin && skin.has_csp
-                            ? <img src={currentCspUrl(r.character, skin)} alt="before" loading="lazy" />
+                          {portraitUrl
+                            ? <img src={portraitUrl} alt="before" loading="lazy" />
                             : <span className="noshot">—</span>}
                           <span className="bulk-capture-arrow">→</span>
                           <img src={r.dataUri} alt="after" />

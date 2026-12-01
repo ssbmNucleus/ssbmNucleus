@@ -38,7 +38,7 @@ from core.path_safety import NotLocalPath, is_network_path, local_path
 from . import content, window
 from .toolkit_schemas import TOOLS as HARNESS_TOOLS
 
-# The toolkit's repository (owner: confirm the public URL at launch). Settings > AI's setup-guide link
+# The toolkit's repository (owner: confirm the public URL at launch). Settings > Nucleus > AI's setup-guide link
 # (frontend/src/settings/CreationToolkitSection.jsx CREATION_TOOLKIT_GUIDE) is this plus SETUP.md on main; a test
 # (tests/tools/test_app_mcp_toolkit_schemas.py) keeps the two in step.
 REPO_URL = 'https://github.com/ssbmNucleus/ssbmNucleus'
@@ -158,7 +158,7 @@ def setup_message(name, reason):
             'stage_workbench run in a source checkout of Nucleus that this app forwards them to. To set it up: '
             f'{steps} If you have a shell (for example Claude Code), first ask the user "Can I clone the Nucleus '
             'creation toolkit and set it up?" and do it only if they say yes. If you cannot run commands, tell the '
-            'user the setup guide is in SSBM Nucleus under Settings > AI > Creation toolkit. stage_workbench also '
+            'user the setup guide is in SSBM Nucleus under Settings > Nucleus > AI > Creation toolkit. stage_workbench also '
             'needs the .NET SDK, and native_port reads source games the user owns.')
 
 

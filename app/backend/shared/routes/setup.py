@@ -12,22 +12,30 @@ import json
 import shutil
 import hashlib
 import logging
-from datetime import datetime
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
 from flask import Blueprint, request, jsonify, send_file
 
-from core import jobs
+from core import gates, jobs
 from core.config import PROJECT_ROOT, MEXCLI_PATH, bugreport_channel
 from core.constants import VANILLA_ISO_MD5
+from core.log_redaction import redact_report_note
+from core.ui_channel import UI_KEY_HEADER, window_refusal
+from shared.diagnostics import report_preview
 from shared.diagnostics.bug_report import (
-    _BUGREPORT_DESCRIPTION_MAX, _BUGREPORT_URL, _BUGREPORT_ZIP_BUDGET,
-    _build_logs_zip, _bugreport_auth_headers,
+    GAME_REPORT_APP_LOG_TAIL, GAME_REPORT_NOT_SENT, _BUGREPORT_DESCRIPTION_MAX, _BUGREPORT_URL,
+    _BUGREPORT_ZIP_BUDGET, _build_logs_zip, _bugreport_auth_headers,
 )
 from shared.ingame.boot import parse_dolphin_ini_iso_path, slippi_user_dir
 from shared.vanilla_extract.first_run_setup import FirstRunSetup
-from shared.vanilla_extract.vanilla_refs import record_vanilla_iso
+from core import ui_channel
+from shared.ingame.slippi_settings import slippi_setting
+from shared.vanilla_extract.vanilla_refs import (
+    forget_vanilla_iso, migrate_vanilla_iso, record_vanilla_iso, recorded_vanilla_iso, vanilla_iso_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +246,14 @@ def check_vanilla_iso(iso_path: str | Path) -> dict:
             'status': status}
 
 
+def save_vanilla_iso(iso_path):
+    """Verify and remember a disc chosen in Settings or Unlocked."""
+    verification = check_vanilla_iso(iso_path)
+    if verification['valid'] and not record_vanilla_iso(iso_path):
+        raise OSError('Could not save the ISO path. Try again.')
+    return verification
+
+
 # Filename hints. Vanilla dumps are usually named plainly (Melee / SSBM /
 # vanilla / 1.02); mod builds carry a tell in the name (20XX, m-ex, Akaneia,
 # Ace, training, etc.). We can't tell vanilla from a mod by the disc header
@@ -359,7 +375,7 @@ def setup_health():
     """Boot-time setup health check.
 
     Unlike /setup/status (vanilla assets only), this also validates the saved
-    vanilla ISO path the viewer keeps client-side (localStorage) — so the app
+    saved vanilla ISO path — so the app
     can surface a "re-run first-run setup" notice when the assets look fine but
     the ISO was never configured in this profile, or has since moved/changed.
     ISO checks are cheap (exists + size + 8-byte GALE01 header): no hashing at
@@ -367,7 +383,7 @@ def setup_health():
     """
     try:
         data = request.json or {}
-        iso_path = (data.get('isoPath') or '').strip()
+        iso_path = str(recorded_vanilla_iso() or '') if 'isoPath' not in data else (data.get('isoPath') or '').strip()
 
         problems = []
 
@@ -405,12 +421,6 @@ def setup_health():
                         'message': f'The saved vanilla ISO ({iso_path}) can no longer '
                                    f'be used. {message}'
                     })
-                else:
-                    # Remember the ISO backend-side so features that need
-                    # vanilla bytes outside a request that carries the path
-                    # (extras vanilla references) can find it. Runs on every
-                    # boot, so existing installs pick it up after updating.
-                    record_vanilla_iso(iso_file)
 
         if problems:
             logger.info(f"[Setup Health] {len(problems)} problem(s): "
@@ -440,10 +450,6 @@ def _run_setup(job, iso_path):
     if not verification['valid']:
         job.progress(reason=verification['reason'], md5=verification.get('md5'))
         raise ValueError(verification['message'])
-
-    # The ISO just MD5-verified as vanilla 1.02 -- the strongest record
-    # signal we ever get (setup/health only checks size + header).
-    record_vanilla_iso(iso_file)
 
     def progress(phase, percentage, message, completed, total):
         job.progress((percentage or 0) / 100, message, phase=phase,
@@ -487,9 +493,11 @@ def start_first_run_setup():
     return jsonify({'success': True, 'message': 'Setup started', 'jobId': job_id})
 
 
-@setup_bp.route('/api/mex/setup/auto-detect', methods=['GET'])
-def auto_detect_paths():
-    """Auto-detect Slippi Dolphin path and vanilla Melee ISO."""
+def detect_paths():
+    """Look for the Slippi Dolphin folder and the vanilla Melee ISO where a Slippi Launcher install
+    keeps them: {slippiPath, isoPath, isoFolderPath, isoProblem}, None for what was not found. The
+    ISO is MD5-confirmed (find_vanilla_melee_iso). First-time setup and the Unlocked page
+    (play/launch.py detect_retail_iso) both use it."""
     result = {
         'slippiPath': None,
         'isoPath': None,
@@ -497,67 +505,67 @@ def auto_detect_paths():
         'isoProblem': None,
     }
 
-    try:
-        # 1. Check default Slippi path. Off Windows the Slippi Launcher drops
-        # the same netplay/ layout under ~/.config -- returning early on a
-        # missing APPDATA skipped BOTH Slippi and (below) ISO auto-detection,
-        # so Linux first-run setup always came up empty.
-        appdata = os.environ.get('APPDATA', '')
-        if appdata:
-            default_slippi = os.path.join(appdata, 'Slippi Launcher', 'netplay')
-        elif sys.platform == 'darwin':
-            # macOS keeps it under Application Support, not XDG.
-            default_slippi = os.path.join(
-                os.path.expanduser('~'), 'Library', 'Application Support',
-                'Slippi Launcher', 'netplay')
-        else:
-            default_slippi = os.path.join(
-                os.path.expanduser('~'), '.config', 'Slippi Launcher', 'netplay')
-        logger.info(f"Checking default Slippi path: {default_slippi}")
+    # 1. Check default Slippi path. Off Windows the Slippi Launcher drops
+    # the same netplay/ layout under ~/.config -- returning early on a
+    # missing APPDATA skipped BOTH Slippi and (below) ISO auto-detection,
+    # so Linux first-run setup always came up empty.
+    appdata = os.environ.get('APPDATA', '')
+    if appdata:
+        default_slippi = os.path.join(appdata, 'Slippi Launcher', 'netplay')
+    elif sys.platform == 'darwin':
+        # macOS keeps it under Application Support, not XDG.
+        default_slippi = os.path.join(
+            os.path.expanduser('~'), 'Library', 'Application Support',
+            'Slippi Launcher', 'netplay')
+    else:
+        default_slippi = os.path.join(
+            os.path.expanduser('~'), '.config', 'Slippi Launcher', 'netplay')
+    for folder in dict.fromkeys((slippi_setting()[0], default_slippi)):
+        if folder and os.path.isdir(folder) and verify_slippi_structure(folder):
+            result['slippiPath'] = folder
+            logger.info(f"Found valid Slippi installation: {folder}")
+            break
 
-        if os.path.isdir(default_slippi):
-            if verify_slippi_structure(default_slippi):
-                result['slippiPath'] = default_slippi
-                logger.info(f"Found valid Slippi installation: {default_slippi}")
-            else:
-                logger.info(f"Path exists but structure invalid: {default_slippi}")
-        else:
-            logger.info(f"Default Slippi path not found: {default_slippi}")
+    # 2. Parse dolphin.ini for ISO path
+    if result['slippiPath']:
+        dolphin_ini = str(slippi_user_dir(result['slippiPath']) / 'Config' / 'Dolphin.ini')
+        logger.info(f"Checking Dolphin.ini: {dolphin_ini}")
 
-        # 2. Parse dolphin.ini for ISO path
-        if result['slippiPath']:
-            dolphin_ini = str(slippi_user_dir(result['slippiPath']) / 'Config' / 'Dolphin.ini')
-            logger.info(f"Checking Dolphin.ini: {dolphin_ini}")
+        if os.path.isfile(dolphin_ini):
+            iso_dir = parse_dolphin_ini_iso_path(dolphin_ini)
+            if iso_dir:
+                result['isoFolderPath'] = iso_dir
+                logger.info(f"Found ISO folder: {iso_dir}")
 
-            if os.path.isfile(dolphin_ini):
-                iso_dir = parse_dolphin_ini_iso_path(dolphin_ini)
-                if iso_dir:
-                    result['isoFolderPath'] = iso_dir
-                    logger.info(f"Found ISO folder: {iso_dir}")
-
-                    # 3. Scan folder for the vanilla Melee ISO. Hash-confirmed
-                    # (a modded build shares vanilla's header+size), but tried in
-                    # filename-likelihood order so the real dump is normally the
-                    # only file hashed — fast in the common case, correct always.
-                    try:
-                        vanilla_iso = find_vanilla_melee_iso(iso_dir)
-                    except OSError as e:
-                        vanilla_iso = None
-                        result['isoProblem'] = _unreadable_problem(
-                            e, f'your Dolphin ISO folder {iso_dir}')[1]
-                        logger.warning(f"ISO folder unreadable: {result['isoProblem']}")
-                    if vanilla_iso:
-                        result['isoPath'] = vanilla_iso
-                        logger.info(f"Found vanilla Melee ISO: {vanilla_iso}")
-                    else:
-                        logger.info(f"No vanilla Melee ISO found in: {iso_dir}")
+                # 3. Scan folder for the vanilla Melee ISO. Hash-confirmed
+                # (a modded build shares vanilla's header+size), but tried in
+                # filename-likelihood order so the real dump is normally the
+                # only file hashed — fast in the common case, correct always.
+                try:
+                    vanilla_iso = find_vanilla_melee_iso(iso_dir)
+                except OSError as e:
+                    vanilla_iso = None
+                    result['isoProblem'] = _unreadable_problem(
+                        e, f'your Dolphin ISO folder {iso_dir}')[1]
+                    logger.warning(f"ISO folder unreadable: {result['isoProblem']}")
+                if vanilla_iso:
+                    result['isoPath'] = vanilla_iso
+                    logger.info(f"Found vanilla Melee ISO: {vanilla_iso}")
                 else:
-                    logger.info("No ISO directory found in Dolphin.ini")
+                    logger.info(f"No vanilla Melee ISO found in: {iso_dir}")
             else:
-                logger.info(f"Dolphin.ini not found: {dolphin_ini}")
+                logger.info("No ISO directory found in Dolphin.ini")
+        else:
+            logger.info(f"Dolphin.ini not found: {dolphin_ini}")
 
-        return jsonify({'success': True, **result})
+    return result
 
+
+@setup_bp.route('/api/mex/setup/auto-detect', methods=['GET'])
+def auto_detect_paths():
+    """Auto-detect Slippi Dolphin path and vanilla Melee ISO."""
+    try:
+        return jsonify({'success': True, **detect_paths()})
     except Exception as e:
         logger.error(f"Auto-detect error: {str(e)}", exc_info=True)
         return jsonify({
@@ -567,7 +575,7 @@ def auto_detect_paths():
 
 
 @setup_bp.route('/api/mex/verify-iso', methods=['POST'])
-def verify_vanilla_iso():
+def verify_vanilla_iso(remember=False):
     """Verify that an ISO file is a valid vanilla Melee 1.02 ISO."""
     try:
         data = request.json or {}
@@ -579,7 +587,7 @@ def verify_vanilla_iso():
                 'error': 'No ISO path provided'
             }), 400
 
-        verification = check_vanilla_iso(iso_path)
+        verification = save_vanilla_iso(iso_path) if remember else check_vanilla_iso(iso_path)
         if 'md5' not in verification:
             # Missing or unreadable: never verified, so not "invalid" either.
             return jsonify({
@@ -596,6 +604,7 @@ def verify_vanilla_iso():
             'expected': verification['expected'],
             'reason': verification.get('reason'),
             'message': verification.get('message'),
+            **({'path': str(Path(iso_path))} if remember and verification['valid'] else {}),
         })
     except Exception as e:
         logger.error(f"Verify ISO error: {str(e)}", exc_info=True)
@@ -603,6 +612,34 @@ def verify_vanilla_iso():
             'success': False,
             'error': str(e)
         }), 500
+
+
+@setup_bp.route('/api/mex/settings/vanilla-iso', methods=['GET', 'POST', 'DELETE'])
+def vanilla_iso_setting():
+    """The disc setting shared by the desktop tools and Unlocked's launcher."""
+    if request.method in ('GET', 'HEAD'):
+        return jsonify(success=True, **vanilla_iso_snapshot())
+    refusal = ui_channel.window_refusal(request.headers)
+    if refusal:
+        code, status = refusal
+        return jsonify({'success': False, 'error': 'Change your Melee ISO from the Nucleus window.', 'code': code}), status
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        if isinstance(data, dict) and 'legacyPath' in data:
+            try:
+                return jsonify(success=True, **migrate_vanilla_iso(data['legacyPath']))
+            except ValueError as error:
+                return jsonify(success=False, error=str(error)), 400
+            except OSError:
+                logger.exception('Could not migrate the vanilla ISO path')
+                return jsonify(success=False, error='Could not save the ISO path. Try again.'), 500
+        return verify_vanilla_iso(remember=True)
+    try:
+        forget_vanilla_iso()
+    except OSError:
+        logger.exception('Could not clear the vanilla ISO path')
+        return jsonify({'success': False, 'error': 'Could not clear the ISO path. Try again.'}), 500
+    return jsonify({'success': True})
 
 
 @setup_bp.route('/api/mex/logs/download', methods=['GET'])
@@ -634,21 +671,49 @@ def download_logs_zip():
 # ---------------------------------------------------------------------------
 
 @setup_bp.route('/api/mex/bugreport', methods=['POST'])
-def submit_bug_report():
-    """Send a bug report: description + the same logs zip as /logs/download,
-    uploaded privately to the bugreport worker (R2 + private Discord channel).
-
-    Passes the worker's version gate through: an outdated client gets HTTP 426
-    with {error: 'update_required', latest, url} so the UI can say "update
-    first" — that gate is also enforced client-side before the form shows."""
+@setup_bp.route('/api/mex/bugreport/preview', methods=['POST'], defaults={'preview_only': True})
+def submit_bug_report(preview_only=False):
+    """Save a preview for the window, upload a confirmed ZIP, or serve the original Settings POST."""
     try:
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'success': False, 'error': 'Report fields are required.'}), 400
+        confirming = not preview_only and ('previewId' in body or 'preview' in body)
+        if preview_only or confirming:
+            refusal = _bug_report_window_refusal()
+            if refusal:
+                return refusal
+        if confirming:
+            saved = report_preview.take(request.headers[UI_KEY_HEADER], body.get('previewId'))
+            if saved is None:
+                return jsonify({'success': False, 'code': 'report_preview_expired',
+                                'error': 'The report preview is no longer available. Review the new preview before sending.'}), 409
+            meta, zip_bytes = saved
+            if not meta['description']:
+                return jsonify({'success': False, 'error': 'A description is required'}), 400
+            return _upload_bug_report(meta, zip_bytes)
+
+        play_report = body.get('playReport')
+        selection = body.get('gameSession')
+        if play_report is not None or selection is not None:
+            if not preview_only:
+                return jsonify({'success': False, 'error': 'Review what will be sent before sending the report.'}), 400
+            if not gates.enabled('play'):
+                return jsonify({'success': False, 'error': 'Unlocked is unavailable.'}), 404
+            if (play_report not in (None, 'problem', 'idea')
+                    or (play_report == 'problem' and selection is None)
+                    or (selection is not None and (not isinstance(selection, dict)
+                        or (selection.get('entryId') is not None
+                            and not isinstance(selection['entryId'], str))))):
+                return jsonify({'success': False, 'error': 'Choose a valid game session for the report.'}), 400
+        submitted = datetime.now(timezone.utc).isoformat(timespec='seconds') if preview_only else None
         description = (body.get('description') or '').strip()
-        if not description:
+        if not description and not preview_only:
             return jsonify({'success': False, 'error': 'A description is required'}), 400
         if len(description) > _BUGREPORT_DESCRIPTION_MAX:
             description = description[:_BUGREPORT_DESCRIPTION_MAX]
-        contact = (body.get('contact') or '').strip()[:200]
+        contact = body.get('contact') or ''
+        contact = (contact if preview_only else contact.strip())[:200]
         slippi_path = (body.get('slippiPath') or '').strip()
         app_version = (os.environ.get('NUCLEUS_APP_VERSION')
                        or (body.get('app_version') or '').strip())
@@ -661,23 +726,50 @@ def submit_bug_report():
             renderer_errors = []
         renderer_errors = renderer_errors[:50]
 
+        if preview_only:
+            description = redact_report_note(description)
+        game_preview, game_files, game_truncated = None, {}, False
+        # Both are reached only with Play on (checked above); the gate check keeps the imports
+        # where a build that leaves Play out never runs them (test_stable_build_imports).
+        if selection is not None and gates.enabled('play'):
+            from play import report, shelf
+            try:
+                game_preview, game_files, game_truncated = report.attachment(
+                    selection.get('entryId'), app_version=app_version)
+            except shelf.ShelfError as e:
+                return jsonify({'success': False, 'error': str(e), 'code': 'game_card_missing'}), e.status
+
+        app_log_scrub = None
+        no_session = game_preview and game_preview['state'] in ('none', 'never_played')
+        fallback_app_logs = not game_files and (play_report == 'problem' or (play_report == 'idea' and no_session))
+        if fallback_app_logs and gates.enabled('play'):
+            from play.crash_report import scrub as app_log_scrub
+        kind = 'suggestion' if play_report == 'idea' else 'bug'
+        if play_report is not None:
+            slippi_path, electron, renderer_errors = '', None, []
+
         # The zip is self-describing even if the worker-side meta is ever lost.
-        extra = {
-            'report.json': json.dumps({
-                'description': description,
-                'contact': contact,
-                'app_version': app_version,
-                'platform': channel,
-                'submitted': datetime.now().isoformat(),
-            }, indent=2),
+        report_json = {
+            'description': description,
+            'contact': contact,
+            'app_version': app_version,
+            'platform': channel,
+            'submitted': submitted or datetime.now().isoformat(),
+            **({'kind': kind} if play_report is not None else {}),
         }
+        report_text = json.dumps(report_json, indent=2)
+        extra = {'report.json': report_text.encode() if preview_only else report_text}
         if electron:
             extra['electron-diagnostics.json'] = json.dumps(electron, indent=2)
         if renderer_errors:
             extra['renderer-errors.json'] = json.dumps(renderer_errors, indent=2)
 
-        buf, added, slippi_added, truncated = _build_logs_zip(
-            slippi_path, extra_files=extra, budget_bytes=_BUGREPORT_ZIP_BUDGET)
+        budget = _BUGREPORT_ZIP_BUDGET - sum(len(content) for content in game_files.values())
+        buf, _, _, truncated = _build_logs_zip(
+            slippi_path, extra_files={**extra, **game_files}, budget_bytes=budget,
+            include_app_logs=play_report is None or fallback_app_logs, app_log_scrub=app_log_scrub,
+            submitted=submitted, app_log_tail=GAME_REPORT_APP_LOG_TAIL if fallback_app_logs else None)
+        truncated = truncated or game_truncated
         zip_bytes = buf.getvalue()
 
         meta = {
@@ -689,43 +781,82 @@ def submit_bug_report():
             'electron': electron,
             'renderer_errors': renderer_errors,
             'truncated': truncated,
+            **({'kind': kind} if play_report is not None else {}),
         }
-        resp = requests.post(_BUGREPORT_URL, json=meta,
-                             headers=_bugreport_auth_headers(), timeout=15)
-        if resp.status_code in (426, 429):
-            payload = {}
-            try:
-                payload = resp.json() or {}
-            except ValueError:
-                pass
-            error = 'update_required' if resp.status_code == 426 else 'rate_limited'
-            out = {'success': False, 'error': error}
-            for key in ('latest', 'url', 'notes', 'retry_after'):
-                if payload.get(key) is not None:
-                    out[key] = payload[key]
-            return jsonify(out), resp.status_code
-        if not resp.ok:
-            raise RuntimeError(f'Report server refused the report (HTTP {resp.status_code})')
-        report_id = (resp.json() or {}).get('id')
-        if not report_id:
-            raise RuntimeError('Report server returned no id')
-
-        upload = requests.put(f'{_BUGREPORT_URL}/{report_id}/zip', data=zip_bytes,
-                              headers={'Content-Type': 'application/zip'}, timeout=180)
-        if not upload.ok:
-            raise RuntimeError(f'Log upload failed (HTTP {upload.status_code})')
-        notified = False
-        try:
-            notified = bool((upload.json() or {}).get('notified'))
-        except ValueError:
-            pass
-        logger.info(f"Bug report {report_id} sent ({len(zip_bytes)} bytes, "
-                    f"{added} app log(s), {slippi_added} Slippi log(s), notified={notified})")
-        return jsonify({'success': True, 'id': report_id, 'notified': notified,
-                        'size': len(zip_bytes), 'truncated': truncated})
+        if preview_only:
+            manifest = {'submitted': submitted, **_bug_report_manifest(buf, meta, game_preview)}
+            saved = report_preview.save(request.headers[UI_KEY_HEADER], zip_bytes, meta, manifest)
+            return jsonify({'success': True, **saved})
+        return _upload_bug_report(meta, zip_bytes)
     except requests.RequestException as e:
         logger.error(f"Bug report network error: {e}")
         return jsonify({'success': False, 'error': 'Could not reach the report server'}), 502
     except Exception as e:
         logger.error(f"Bug report error: {str(e)}", exc_info=True)
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@setup_bp.route('/api/mex/bugreport/preview', methods=['DELETE'])
+def discard_bug_report_preview():
+    refusal = _bug_report_window_refusal()
+    if refusal:
+        return refusal
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({'success': False, 'error': 'A report preview id is required.'}), 400
+    report_preview.discard(request.headers[UI_KEY_HEADER], body.get('previewId'))
+    return '', 204
+
+
+def _bug_report_window_refusal():
+    refusal = window_refusal(request.headers)
+    if refusal:
+        code, status = refusal
+        return jsonify({'success': False, 'error': 'Use the report form in the app window.', 'code': code}), status
+
+
+def _upload_bug_report(meta, zip_bytes):
+    resp = requests.post(_BUGREPORT_URL, json=meta, headers=_bugreport_auth_headers(), timeout=15)
+    if resp.status_code in (426, 429):
+        payload = {}
+        try:
+            payload = resp.json() or {}
+        except ValueError:
+            pass
+        error = 'update_required' if resp.status_code == 426 else 'rate_limited'
+        out = {'success': False, 'error': error}
+        for key in ('latest', 'url', 'notes', 'retry_after'):
+            if payload.get(key) is not None:
+                out[key] = payload[key]
+        return jsonify(out), resp.status_code
+    if not resp.ok:
+        raise RuntimeError(f'Report server refused the report (HTTP {resp.status_code})')
+    report_id = (resp.json() or {}).get('id')
+    if not report_id:
+        raise RuntimeError('Report server returned no id')
+
+    upload = requests.put(f'{_BUGREPORT_URL}/{report_id}/zip', data=zip_bytes,
+                          headers={'Content-Type': 'application/zip'}, timeout=180)
+    if not upload.ok:
+        raise RuntimeError(f'Log upload failed (HTTP {upload.status_code})')
+    notified = False
+    try:
+        notified = bool((upload.json() or {}).get('notified'))
+    except ValueError:
+        pass
+    logger.info(f'Bug report {report_id} sent ({len(zip_bytes)} bytes, notified={notified})')
+    return jsonify({'success': True, 'id': report_id, 'notified': notified,
+                    'size': len(zip_bytes), 'truncated': meta['truncated']})
+
+
+def _bug_report_manifest(buf, meta, game_preview):
+    with zipfile.ZipFile(buf) as archive:
+        files = [{'name': item.filename, 'size': item.file_size} for item in archive.infolist()]
+    has_dump = any(file['name'].lower().endswith('.dmp') for file in files)
+    not_sent = [item for item in GAME_REPORT_NOT_SENT if not has_dump or item != 'the crash dump (.dmp)']
+    trimmed = {f"game/{item['name']}" for item in (game_preview or {}).get('files', []) if item['truncated']}
+    for file in files:
+        file['truncated'] = file['name'] in trimmed
+    fields = {**meta, 'description': bool(meta['description']), 'contact': bool(meta['contact']),
+              'electron': bool(meta['electron']), 'renderer_errors': len(meta['renderer_errors'])}
+    return {'files': files, 'fields': fields, 'gameSession': game_preview, 'notSent': not_sent}

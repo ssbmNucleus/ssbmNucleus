@@ -31,11 +31,11 @@ CONTRACT_TABLE = [
     ('model_import', 'Import a character model', 'Attach a model and say which fighter it goes on.',
      'Turn a 3D model (.zip, .glb, .obj, .fbx, .dae) into a Melee costume.'),
     ('create_character', 'Create a character', None,
-     'Use MCP (Settings > AI): build a whole new fighter, starting from a model.'),
+     'Use MCP (Settings > Nucleus > AI): build a whole new fighter, starting from a model.'),
     ('recolor_stage', 'Retexture a stage', 'Which stage, and what colors?',
      'Pick a stage from your vault or the stock stages and describe the new colors.'),
     ('stage_import', 'Import a stage model', None,
-     'Use MCP (Settings > AI): turn a 3D model into a playable stage.'),
+     'Use MCP (Settings > Nucleus > AI): turn a 3D model into a playable stage.'),
 ]
 # Shown but not built: listed by /status, never startable (test_assistant_stage_recolor.py).
 STUBS = ('stage_import', 'create_character')

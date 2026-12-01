@@ -94,6 +94,23 @@ test("Play's writes carry the window-only key, its reads do not", async () => {
   await Promise.all([launch, remove, shelf])
 })
 
+test('saving and clearing the shared game paths require the window key', async () => {
+  const f = fixture()
+  const read = f.api.get('/settings/vanilla-iso')
+  const save = f.api.post('/settings/vanilla-iso', { isoPath: 'C:/Test/Melee.iso' })
+  const clear = f.api.delete('/settings/vanilla-iso')
+  const verify = f.api.post('/verify-iso', { isoPath: 'C:/Test/Melee.iso' })
+  const readSlippi = f.api.get('/settings/slippi-path')
+  const saveSlippi = f.api.post('/settings/slippi-path', { slippiPath: 'C:/Test/netplay' })
+  const clearSlippi = f.api.delete('/settings/slippi-path')
+  const verifySlippi = f.api.post('/settings/slippi-path/verify', { slippiPath: 'C:/Test/netplay' })
+  assert.deepEqual(f.calls.map(c => c.init.headers.get('X-Nucleus-UI-Key')), [
+    null, 'test-ui', 'test-ui', null, null, 'test-ui', 'test-ui', null,
+  ])
+  for (const reply of f.replies) reply.resolve(json({}))
+  await Promise.all([read, save, clear, verify, readSlippi, saveSlippi, clearSlippi, verifySlippi])
+})
+
 test("the Melee Unlocked export's writes carry the window-only key, its list does not", async () => {
   const f = fixture()
   const exported = f.api.post('/melee-unlocked/export', { destination: 'C:/out', kitPath: 'C:/kit', gccBin: 'C:/gcc/bin' })

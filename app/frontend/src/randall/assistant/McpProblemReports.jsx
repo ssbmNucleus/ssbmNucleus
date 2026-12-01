@@ -50,7 +50,7 @@ export function ProblemReportView({ report, choice = {}, phase = 'ready', error 
     {gate ? <div className="chat-report-gate">
       <p className="credits-modal-sub">A newer version{gate.latest ? ` (v${gate.latest})` : ''} is available.
         Update Nucleus first; the report keeps waiting here.</p>
-      <p className="chat-report-muted">Settings → Updates installs the new version.</p>
+      <p className="chat-report-muted">Settings → General → Updates installs the new version.</p>
     </div> : result ? <div className="chat-report-done">
       <p className="credits-modal-sub">Sent. Thank you — this goes straight to the developer.</p>
       {result.id && <p className="chat-report-id">Reference: {String(result.id).slice(0, 8)}</p>}

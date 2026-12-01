@@ -36,14 +36,3 @@ export function classifyIsoVerificationFailure(error) {
     message: `Could not verify this ISO right now: ${detail}. Check that Nucleus is running, then retry.`,
   }
 }
-
-export function createIsoVerificationGate() {
-  let generation = 0
-  return {
-    begin(path) { return { generation: ++generation, path } },
-    isCurrent(request, path) {
-      return request.generation === generation && request.path === path
-    },
-    invalidate() { generation += 1 },
-  }
-}

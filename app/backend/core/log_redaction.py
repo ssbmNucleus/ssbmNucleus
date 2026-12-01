@@ -21,8 +21,33 @@ from pathlib import Path
 # \\, and JSON-in-JSON (electron stdout echoes of log lines) carries \\\\.
 # Case-insensitive: Windows paths keep whatever case they were typed in
 # (c:\users\...), and /HOME or /users are the same leak.
-_HOME_DIR_RE = re.compile(r'(?:[A-Za-z]:(?:\\+|/)Users(?:\\+|/)|/home/|/Users/)([^\\/\s"\'<>|]+)',
-                          re.IGNORECASE)
+_PROFILE_PREFIX = r'(?:[A-Za-z]:[\\/]+Users[\\/]+|/home/|/Users/)'
+_PATH_SEGMENT = r'[^\\/\r\n"\'<>|:*?]+'
+_PROFILE_HOME = rf'{_PROFILE_PREFIX}{_PATH_SEGMENT}'
+_HOME_DIR_RE = re.compile(rf'({_PROFILE_PREFIX}){_PATH_SEGMENT}', re.IGNORECASE)
+
+
+def _literal_home(home=None):
+    home = str(home if home is not None else Path.home())
+    if len(home) <= 3:
+        return ''
+    # Match backslash runs in JSON escapes as well as plain and forward-slash paths.
+    pattern = r'[\\/]+'.join(re.escape(part) for part in home.split('\\'))
+    # A literal home inside a standard profile tree can be a prefix of another
+    # person's username. Let the full profile matcher handle that ambiguous case.
+    if _HOME_DIR_RE.match(home):
+        return rf'{pattern}(?=[\\/]|[ \t]*(?:$|[\r\n"\'<>|]))'
+    return rf'{pattern}(?=$|[\\/\s"\'<>|,;)\]}}])'
+
+
+def redact_home_paths(text: str, home=None, *, own='~', other=None) -> str:
+    """Mask home prefixes while preserving the path below them."""
+    literal = _literal_home(home)
+    if literal:
+        text = re.sub(literal, lambda _: own, text, flags=re.IGNORECASE)
+    return _HOME_DIR_RE.sub(lambda m: other if other is not None else m[1] + '<user>', text)
+
+
 _GENERIC_ACCOUNT_NAMES = frozenset({
     'user', 'users', 'admin', 'administrator', 'owner', 'guest', 'default',
     'public', 'home', 'windows', 'pc', 'player', 'gamer', 'test',
@@ -57,11 +82,8 @@ _TOKEN_RES = (
 def redact_log_text(text: str) -> str:
     """Mask the OS username in absolute paths and blank token-shaped values.
     Path *structure* survives (`C:/Users/<user>/...`) so logs stay debuggable."""
-    home = str(Path.home())
-    for variant in (home, home.replace('\\', '/'), home.replace('\\', '\\\\')):
-        if variant:
-            text = text.replace(variant, '~')
-    text = _HOME_DIR_RE.sub(lambda m: m.group(0)[: -len(m.group(1))] + '<user>', text)
+    home = Path.home()
+    text = redact_home_paths(text, home)
     # The username also leaks outside home paths (pytest-of-<user>, tool temp
     # dirs, ...). Scrub standalone occurrences of the literal local username;
     # short names are skipped so a user called e.g. "log" can't mangle logs.
@@ -69,15 +91,36 @@ def redact_log_text(text: str) -> str:
     # ordinary words: masking them everywhere rewrote chat roles and report
     # keys ("user" -> "<user>") and crashed a tester's chat report. Their home
     # paths are still masked above.
-    username = Path.home().name
+    username = home.name
     if len(username) >= 3 and username.lower() not in _GENERIC_ACCOUNT_NAMES:
         # Lookarounds instead of \b so `_` counts as a separator too
         # (tool temp dirs like torchinductor_<user> / hsperfdata_<user>).
         text = re.sub(rf'(?<![A-Za-z0-9]){re.escape(username)}(?![A-Za-z0-9])',
                       '<user>', text, flags=re.IGNORECASE)
+    return redact_tokens(text)
+
+
+def redact_tokens(text: str) -> str:
+    """Blank log token patterns without changing names in user-authored text."""
     for pattern in _TOKEN_RES:
         text = pattern.sub(lambda m: m.group(1) + '***', text)
     return text
+
+
+def redact_report_note(text: str) -> str:
+    """Remove personal file paths and tokens while preserving names and codes written in the note."""
+    prefix = '|'.join(filter(None, (_literal_home(), _PROFILE_HOME)))
+    for quote in ('"', "'"):
+        text = re.sub(rf'{quote}(?:{prefix})[^{quote}\r\n]*{quote}', '<file path>',
+                      text, flags=re.IGNORECASE)
+    # An extension can mark the end of a bare filename in prose. For a bare
+    # folder with spaces, scrub through the next quote, punctuation or line end.
+    directories = rf'(?:[\\/]+{_PATH_SEGMENT})*'
+    filename = rf'{_PATH_SEGMENT}?\.[A-Za-z0-9_-]{{1,12}}(?=$|[\s,;)\]}}])'
+    folder = r'[^\\/\r\n"\'<>|:*?,;)\]}]*[^\\/\s"\'<>|:*?,;)\]}]'
+    path = rf'(?:{prefix})(?:{directories}[\\/]+(?:{filename}|{folder}))?[\\/]*'
+    text = re.sub(path, '<file path>', text, flags=re.IGNORECASE)
+    return redact_tokens(text)
 
 
 def redact_query_secrets(text: str) -> str:

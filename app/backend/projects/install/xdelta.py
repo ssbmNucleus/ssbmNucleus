@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 import file_retry
+from core import bundled_tools
 from core.child_procs import own
 from core.config import PROJECT_ROOT, RESOURCES_DIR, STORAGE_PATH, get_subprocess_args
 from core.metadata import load_metadata, metadata_transaction
@@ -106,8 +107,9 @@ def get_xdelta_exe():
     root = RESOURCES_DIR if getattr(sys, 'frozen', False) else PROJECT_ROOT
     xdelta_exe = root / "utility" / sub / name
     if not xdelta_exe.exists():
-        xdelta_exe = "xdelta3"   # last resort: whatever is on PATH
-    return xdelta_exe
+        return "xdelta3"   # last resort: whatever is on PATH
+    # 0.10.0's AppImage packed it without the execute bit, on a read-only mount (issue 63).
+    return bundled_tools.runnable(xdelta_exe)
 
 
 def require_xdelta_exe():

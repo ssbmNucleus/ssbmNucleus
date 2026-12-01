@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(BACKEND))
 
 from play import launch, routing, shelf  # noqa: E402
-from tests.backend.test_play_shelf import fake_plugin, stub_info  # noqa: E402
+from tests.backend.test_play_shelf import fake_client, fake_plugin, stub_release, use_installed_client  # noqa: E402
 from vault.echo.datroot import build as build_archive  # noqa: E402
 
 RETAIL_FN = 0x800D0000        # inside the retail code
@@ -92,7 +92,7 @@ def _fighter_file(symbols=('ftDataClone',)):
 def play(tmp_path, monkeypatch):
     root = tmp_path / 'play'
     monkeypatch.setattr(shelf, 'play_root', lambda: root)
-    stub_info(monkeypatch)
+    stub_release(monkeypatch)
     return root
 
 
@@ -210,7 +210,7 @@ def test_a_plugin_built_for_another_layout_counts_as_missing(play, tmp_path, mon
     fake_plugin(own / 'shulk.mufighter', abi='00' * 16)
     assert routing.effective_engine(entry, None) == (shelf.ENGINE_SOURCE, None)
     # A fighter the client has linked in needs no plugin.
-    stub_info(monkeypatch, linked_fighters=['shulk'])
+    stub_release(monkeypatch, linked_fighters=['shulk'])
     (play / 'client-info.json').unlink()
     assert routing.effective_engine(entry, client) == (shelf.ENGINE_SOURCE, None)
 
@@ -247,12 +247,11 @@ def test_the_users_choice_wins_and_old_entries_keep_theirs(play):
 
 
 def test_a_launch_uses_the_engine_and_names_the_games_own_fighters(play, tmp_path, monkeypatch):
-    from tests.backend.test_play_shelf import fake_client
     client_folder = fake_client(tmp_path / 'MU')
     entry = _owned([{'name': 'Wolf', 'code': 'own'}])
     (shelf.game_dir(entry) / shelf.DISC_FILE).write_bytes(b'disc')
     monkeypatch.setattr(launch.client, 'supported', lambda: True)
-    shelf.write_settings(clientFolder=str(client_folder))
+    use_installed_client(monkeypatch, client_folder)
     monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'retail.iso')
     (client_folder / 'fighters').mkdir()
     (client_folder / 'fighters' / 'wolf.mufighter').write_bytes(b'plugin')

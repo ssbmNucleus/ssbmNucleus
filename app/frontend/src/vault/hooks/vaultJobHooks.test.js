@@ -17,6 +17,7 @@ function fixture(module, exportName, options = {}) {
     '../../shared/jobs/useJobs': { useJob: id => records.get(id) || null, useFinishedJobs: kind => finished.get(kind) || '' },
     '../../shared/ui/appDialogs': { appConfirm: options.confirm || (async () => true) },
     '../../shared/jobs/shelfAdd': shelfAdd,
+    '../../shared/config/gamePaths': { readIsoPath: () => paths.vanilla_iso_path, readSlippiPath: () => paths.slippi_dolphin_path },
     '../../shared/config/config.js': { API_URL: 'http://test/api/mex', backendMediaUrl: value => value },
     '../patches/patchDownload': { downloadPatchFile: async () => {} },
   }, {
@@ -148,7 +149,8 @@ test('bundle actions validate both paths, open progress first, and delegate to t
   const h = hookHarness(), order = [], wait = deferred(), paths = {}
   const { useVaultBundles } = loadModule(new URL('./useVaultBundles.js', import.meta.url), {
     react: h.react, '../../shared/config/config.js': {}, '../../shared/transport/api': { api: {} },
-  }, { localStorage: { getItem: key => paths[key] }, alert: text => order.push(text) })
+    '../../shared/config/gamePaths': { readIsoPath: () => paths.vanilla_iso_path, readSlippiPath: () => paths.slippi_dolphin_path },
+  }, { alert: text => order.push(text) })
   const render = () => h.render(() => useVaultBundles({ openImportModal: () => order.push('open'),
     installBundle: (id, body) => { order.push({ id, body }); return wait.promise } }))
   await render().handleInstallBundle({ id: 'b' }); assert.match(order.pop(), /Slippi Dolphin path/)

@@ -1,5 +1,5 @@
-// Deterministic state/effect runner for the frontend's plain .js hooks. This
-// exercises their production functions, not React rendering or DOM behavior.
+// Deterministic state/effect runner for frontend hooks. This exercises their
+// production functions without React rendering or DOM behavior.
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
@@ -7,7 +7,8 @@ const require = createRequire(new URL('../../app/frontend/package.json', import.
 const { transformSync } = require('esbuild')
 
 export function loadModule(url, dependencies, globals = {}) {
-  const { code } = transformSync(readFileSync(url, 'utf8'), { loader: 'js', format: 'cjs' })
+  const loader = url.pathname.endsWith('.jsx') ? 'jsx' : 'js'
+  const { code } = transformSync(readFileSync(url, 'utf8'), { loader, format: 'cjs', jsx: 'automatic' })
   const module = { exports: {} }
   const resolve = name => {
     if (!(name in dependencies)) throw new Error(`Unstubbed dependency: ${name}`)

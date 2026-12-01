@@ -95,16 +95,16 @@ provider limits, errors and cooperative cancellation still apply.
 | assets_bp | File serving (images, assets) | 5 |
 | costumes_bp | Import/replace/remove/reorder in MEX | 8 |
 | export_bp | ISO export job, save and download of its ISO | 3 |
-| storage_costumes_bp | Vault costume operations | 18 |
+| storage_costumes_bp | Vault costume operations | 24 |
 | storage_stages_bp | Stage vault operations | 7 |
-| vault_backup_bp | Backup/restore storage | 5 |
+| vault_backup_bp | Backup/restore storage and selected skin export | 7 |
 | mod_export_bp | Export as ZIP mods | 3 |
 | import_bp | Unified import (auto-detect) | 1 |
 | das_bp | Dynamic Alternate Stages | 8 |
 | stage_slots_bp | Stage catalog + replace slots for non-tournament stages | 7 |
 | poses_bp | CSP pose management | 5 |
-| setup_bp | First-run setup | 4 |
-| slippi_bp | Dolphin/texture packs | 6 |
+| setup_bp | First-run setup, shared ISO setting, log download, Unlocked report preview, and report upload from Settings and Unlocked | 10 |
+| slippi_bp | Shared Slippi Dolphin setting and texture packs | 7 |
 | xdelta_bp | Binary patches | 10 |
 | bundles_bp | .ssbm mod bundles | 10 |
 | viewer_bp | 3D model preview | 5 |
@@ -124,8 +124,8 @@ provider limits, errors and cooperative cancellation still apply.
 | codes_bp | Gecko codes (vault library + project sync) | 7 |
 | chat_reports_bp | "Report this chat" for Randall (review + submit) | 2 |
 | jobs_bp | Background jobs (`core/jobs.py`): list, get, cancel, mark seen | 4 |
-| play_bp | Play, the Melee Unlocked launcher (gate `play`; `play/routes/play.py`) | 16 |
-| mcp_bp | `POST /api/mcp`: MCP JSON-RPC for the user's own AI; `POST /api/mcp/account`: the window's Patreon token for its AI calls; `POST /api/mcp/window`: the window's Slippi Dolphin folder for `test_in_game`; `GET`/`POST /api/mcp/window/confirmations[/<id>]`: the questions an MCP call asks the person; `GET /api/mcp/window/problem-reports`, `POST .../<id>/review` (`{include, app_version}` -> a frozen chat report submission, sent by `POST /api/mex/chat-reports/submit`) and `POST .../<id>/discard`: the problem reports the user's AI wrote with `report_problem`. All window only (`X-Nucleus-UI-Key`, `core/ui_channel.py`), so the AI client cannot set, answer, read or send them ([APP_MCP.md](APP_MCP.md)) | 9 |
+| play_bp | Play, the Melee Unlocked launcher, game settings, managed client updates and report previews (gate `play`; `play/routes/play.py`) | 28 |
+| mcp_bp | `POST /api/mcp`: MCP JSON-RPC for the user's own AI; `POST /api/mcp/account`: the window's Patreon token for its AI calls; `POST /api/mcp/window`: compatibility endpoint for older windows' Slippi folder; `GET`/`POST /api/mcp/window/confirmations[/<id>]`: the questions an MCP call asks the person; `GET /api/mcp/window/problem-reports`, `POST .../<id>/review` (`{include, app_version}` -> a frozen chat report submission, sent by `POST /api/mex/chat-reports/submit`) and `POST .../<id>/discard`: the problem reports the user's AI wrote with `report_problem`. All window only (`X-Nucleus-UI-Key`, `core/ui_channel.py`), so the AI client cannot set, answer, read or send them ([APP_MCP.md](APP_MCP.md)) | 9 |
 
 ---
 
@@ -167,7 +167,8 @@ closes an automated test's or capture's Dolphin, and the same stop ends its
 wait for the Dolphin lock, the boot and the menus, so it ends `cancelled` at
 once with no verdict and no partial batch result. An interactive session stops
 as `/test-in-game/stop` does (it ends `done`, verdict `stopped`).
-**Response:** `{ success, stopping }` (`false` if the job is not active here).
+**Response:** `{ success, stopping }`. `stopping` is `false` if the job is inactive
+or has started its final commit.
 
 ### POST /api/jobs/{job_id}/seen
 The user has seen an ended job's outcome; an interrupted job stops being listed.
@@ -460,6 +461,29 @@ Replacement retains its original slot identity across later replacements and
 reorders. Ordinary costumes retain source visibility metadata; Falcon is
 strictly converted to the destination skeleton and root symbols. Active vault
 portraits are included through the existing temporary install-copy helper.
+A costume with no portrait at all gets one in its install copy, because
+`replace-costume` would save it as `csp: null` and the m-ex export would show
+image 0 (Mario's first portrait) for the slot. The rule is
+`core/active_portrait.install_portrait`, reached through `prepare_install_zip`:
+a render through `build_csp_and_stock` (Popo with the paired Nana, Nana copies
+Popo), else the slot's own vanilla `csp.png`. Mr. Game & Watch renders in the
+GawColors row the slot will play in (the package's `gaw.json`, else black), and
+his fallback is the vanilla costume rendered in those colours the way Restore
+Vanilla does it, else the black portrait. Each render runs under
+`generate_csp.render_deadline` (60 s, `RENDER_LIMIT_S`); the renderer process
+is killed on timeout and that counts as a failed render, logged as one warning
+line (no traceback), and the killed renderer's `csp_debug_<pid>.log` is deleted.
+On the render pool, such a render's wait for a free worker and a cold worker's
+launch stagger and READY count against the same deadline; pooled renders without
+one (ISO scans, texture-pack exports, HD preseed) keep their own READY limit and
+a job limit counted from when the job is sent. The render runs before
+`mexcli_lock` is taken; the POST then takes the lock and checks `version`
+again (409 "The project or costume changed" when it moved). A successful render
+is filed on the Vault costume (`keep_rendered_portrait`: `<id>_csp.png`,
+`has_csp`, `csp_source: "generated"`) after the install succeeds, only when
+that costume has no portrait of any kind; the vault zip is never touched. The
+card file is written whole (a temp file in the same folder, then `os.replace`)
+inside the same `metadata_lock` hold as the metadata.
 
 Popo's version also covers Nana's data to reject stale paired replacements.
 Kirby replacement remaps each donor's copy-costume row by source color without
@@ -472,13 +496,31 @@ is project-local and idempotent; unknown core signatures or conflicting hooks
 abort before saving. See upstream [Puff Hat Symbol.asm](https://github.com/akaneia/m-ex/blob/master/asm/m-ex/MnSlChrData%20-%20Costume%20File%20Names/Puff%20Hat%20Symbol.asm)
 and the local `JigglypuffReplacementCompatibility` implementation.
 
+### GET /api/mex/install-portrait
+
+`?costumePath=storage/<Character>/<id>.zip` → `{ success, renders }`. `renders`
+is true when installing that Vault costume renders a portrait first: it has
+none in its zip, as a standalone file or as an active alternate. This is the
+install's own check (`core/active_portrait.needs_portrait`). Replace asks it
+to show "Making a portrait for this costume (about 20 s)…" only when a render
+will run. A path outside the vault, or a missing file, returns 400.
+
 ### POST /api/mex/import
 Import costume to MEX project. The install carries the skin's **active**
 portrait (Portraits / "Manage CSPs" pick): when an alternate is active, or the
 zip has no `csp.png` but the vault has one, MexCLI is handed a temp copy of the
 zip with that `csp.png` (`core/active_portrait.py`); the vault zip is never
-modified. Falcon costumes are neutralized the same way first. `/import-batch`
-does the same per item.
+modified. Falcon costumes are neutralized the same way first. A costume with
+no portrait at all gets a render, else the slot's vanilla portrait, and a
+render is filed on the Vault costume (the rule under Replace above).
+`/import-batch` does the same per item, rendering on the CSP render pool;
+Randall's install (`randall/delivery/projects.apply_install`) uses the same
+helper, rendering outside `mexcli_lock` and re-checking its plan under it.
+Custom-character skin installs render the skin in its default pose, else use
+the character's default skin portrait. The Zelda/Sheik pad zip carries the
+partner's vanilla `csp.png`. At export, any slot still without a portrait is
+named in the export result's `warnings` (and logged as `Export warning: ...
+has no portrait`); it does not block the export.
 
 **Body:**
 ```json
@@ -710,23 +752,23 @@ Remove the character's stored source and its record.
 ## Play Blueprint
 
 Play, the launcher for Melee Unlocked (`play/routes/play.py`; engines `play/shelf.py`, `play/client.py`,
-`play/launch.py`). Gated: `NUCLEUS_PLAY=0` (every packaged build, for now, except a local Play test build: docs/dev/PREVIEW-0.9.0.md "Play test builds") and the routes do not exist.
-Windows only for now: elsewhere the shelf answers `platform.supported: false` and nothing starts.
+`play/launch.py`). Included in stable Windows and Linux builds. When `NUCLEUS_PLAY=0`, the routes
+are disabled. On unsupported platforms the shelf answers `platform.supported: false`.
 
 Every `{id}` is an entry id looked up on the shelf: `retail` and `vanilla` (the built-in games) or a
 12-character id the shelf generated. No route builds a path from a request string. Every route that is
-not a GET (it starts a program, changes the saved Melee Unlocked folder or changes the shelf) needs the
+not a GET (for example, it starts a program, installs the client or changes the shelf) needs the
 window's own key, `X-Nucleus-UI-Key` (`core/ui_channel.py`): 403 without it or from an agent, 503 when
 this process has no key to check.
 
 ### GET /api/play/shelf
-**Response:** `{ success, entries: [entry], platform: {supported, message}, client: {set, valid, error,
-folder, version, engines: {source, compat}, ...}` (the `/api/play/client` fields below)`, retailIso: {set,
-missing}, gameSettings: {exists, seededAt, canSeed}, running: id | null }`. `retailIso.missing` is the path the
-Melee ISO was recorded at when that file is gone (the cards name it), else null. `gameSettings` is Play's one shared
-`port-settings.ini`: whether it exists, when it was copied from the Melee Unlocked folder's own one (the first
-game, the settings window or a replay copies that file in once, `shelf.seed_game_settings`, and never again,
-even if Play's is deleted), and `canSeed`, whether the next start will. An entry is
+**Response:** `{ success, entries: [entry], platform: {supported, message}, client, retailIso: {set,
+path, missing}, managed, running: id | null }`. `managed` is the
+client state described below. On Linux, `platform.supported` is null until the feed and its manifest
+have been verified, or false with a message if the CPU architecture or verified glibc floor fails.
+`retailIso.path` is the Melee
+ISO in use, else null; `retailIso.missing` is the path the
+Melee ISO was recorded at when that file is gone (the cards name it), else null. An entry is
 `{ id, name, description, builtin, removable, hasCover, disc: {kind: retail|owned, size?, sha256?},
 targets: {mu: {available, reason?}, dolphin: {...}}, defaultTarget, lastTarget?, engine: source|compat,
 engineReason?, engineChoice: auto|source|compat, options: {vanilla?, engine?}, origin?, createdAt?,
@@ -740,14 +782,13 @@ known, a plugin counts only if its `mu_fighter_plugin` record (`MUFT`, format, 1
 `.mufighter` COFF object) matches the client's `pluginFormat` and `pluginAbi` (one built for another
 version is named as such in `engineReason`), and a fighter in the client's `linkedFighters` needs none.
 
-### GET /api/play/client · POST /api/play/client · POST /api/play/client/verify
-The Melee Unlocked folder every game starts from. **Body:** `{ "folder": "C:\\Games\\MeleeUnlocked" }`.
-It must be a drive-letter path on this computer (no share, `\\?\`, `\\.\` or `\??\` path) holding
-`melee_source.exe`, `melee_game.dll` and `Sys\`, and not overlap Play's own data folder. POST saves it
-(`""` forgets it; 400 with `error` when it is not one), `/verify` only checks it:
-`{ success, valid, error, folder, version, engines, engine, cpuBaseline, cpuSupported, pluginFormat,
+The shelf's `client` describes the installed Nucleus Unlocked client. Its fields are
+`{ set, source, valid, error, folder, version, engines: {source, compat}, engine, cpuBaseline, cpuSupported, pluginFormat,
 pluginAbi, linkedFighters, features: {fighters_dir, no_remember_iso, no_crash_dialog, no_dialogs},
-playback }`. The facts come from `melee_source.exe --print-info` (`play/client.py` `read_info`): run
+playback }`. `source` is `managed` when installed and `null` otherwise. A verified installation
+is a local release build with the platform's Source Port executable, game library and `Sys` folder,
+separate from Play's data. The facts come from `melee_source.exe --print-info` (or `melee_source` on
+Linux, `play/client.py` `read_info`): run
 as an argument list, never through a shell, with Nucleus's settings and secrets out of its environment,
 no window, in Play's own `data/_info` folder, and ended after 10 seconds; only a program whose file
 names `--print-info` is started (the compatibility engine never is). The answer is cached in
@@ -757,14 +798,54 @@ when the program changes (a failure is kept for five minutes). A folder whose cl
 AVX2) stops every Melee Unlocked launch with that sentence; Dolphin still plays. `playback` is whether
 the folder has `SysPlayback\` (replays from Tracker).
 
+### GET /api/play/client/managed · POST /api/play/client/managed/check
+
+Both return `{ success, managed }` including the installed version, pending version, verified offer
+(`available`), `updateAvailable`, the active install job, and error details. `checkedAt` is the last
+check time, `verifiedAt` is the time of the last successful verification, and `checkError` carries a
+failed check's reason. A failed check keeps the last verified offer. POST accepts `{force?: boolean}`
+and shares an in-flight feed request with launches and updates. With `force` omitted it uses a recent
+check when available. Following an update failure or cancel, `error` and `updateErrorAt` describe what
+happened, and `retryPlay` signals that the next launch should check the feed before showing **Update** again.
+
 ### GET /api/play/account
-The Slippi account the games sign in with, from the netplay `user.json`: `{ success, signedIn,
-displayName, connectCode }` (nothing else from that file).
+The Slippi account the games sign in with: the one chosen on the page (`/api/play/accounts`), else the
+Slippi Launcher's, from the netplay `user.json`: `{ success, signedIn, displayName, connectCode }` (nothing
+else from that file).
+
+### GET /api/play/accounts
+The Slippi accounts Play remembers (`play/accounts.py`) and which one games sign in with: `{ active: {id,
+displayName, connectCode} | null, accounts: [{id, displayName, connectCode, active}], chosen, busy,
+busyReason }`. Names and codes only, never anything else from an account file. Looks at the Slippi
+Launcher's `user.json` and the built-in game's own user folder first and stores an account it has not seen
+(or whose file changed) as `<data>/play/accounts/<id>/user.json`. `chosen` is whether the user picked one
+(false: games use the Slippi Launcher's account as before); `busy` is a game running, when switching is
+refused.
+
+### POST /api/play/accounts/check
+Window only. Look again (the "Check again" of "Add an account..."), also taking back an account that was
+forgotten. Answers like the GET.
+
+### POST /api/play/accounts/active
+Window only. `{id}`: the remembered account games sign in with from now on (kept in Play's
+`settings.json`). Nothing is copied; at the next launch the game's `--user-dir` is that account's own
+folder when it is not the account the game would find by itself. 404 for an id Play does not remember, 409
+while a game runs. Answers like the GET.
+
+### DELETE /api/play/accounts/{id}
+Window only. Forget a remembered account: Play's own copy is deleted, never the Slippi Launcher's files.
+409 for the active account. Answers like the GET.
 
 ### POST /api/play/launch/{id}
 Start a `play_launch` job. **Body:** `{ target?: "mu" | "dolphin", slippiPath? }` (target defaults to
-the entry's last one; `slippiPath` is the Slippi Dolphin folder, for the Dolphin target). The program is
-always `melee_source.exe` (or `melee_port.exe` for the compatibility engine) inside the saved folder,
+the entry's last one; `slippiPath` is the Slippi Dolphin folder, for the Dolphin target). Starts using
+the managed client check its platform's signed feed with a three-second deadline. A verified newer
+release returns 409 with `{ success: false, code: "client_update_required", error, offer, verifiedAt,
+verdictAt }`. The timestamps identify when the feed verified and when the start was refused. The offer
+has `version`, `size`, `notes`, `pubDate`, `minAppVersion` and `appTooOld`. If the feed check fails,
+the launch proceeds normally. A second start during the first start's preparation returns 409 with
+`A game is already starting.` The program on Windows is
+always `melee_source.exe` (or `melee_port.exe` for the compatibility engine) inside the installation folder,
 started detached with the command line of Melee Unlocked's launch contract and without Nucleus's own
 environment variables (`MELEE_FIGHTER_PLUGINS` is never set or inherited). Every launch passes
 `--fighters-dir`: the game's own `games/<id>/fighters` when it has one, else `none` (the built-in Nucleus Unlocked
@@ -772,7 +853,9 @@ and Vanilla always `none`), plus `--no-remember-iso` and `--no-dialogs`; a progr
 options (the compatibility engine of a 1.0.6 install) does not get them. The built-in Nucleus Unlocked and Vanilla
 both pass `--replay-dir` the folder Tracker indexes (`launch.tracker_replay_folder`: the replay folder
 chosen in Tracker when it still exists, else the Slippi Launcher's `rootSlpPath`, else `Documents\Slippi`;
-when that folder does not exist, the game's own `data/<id>/Replays`), so their games show up in Tracker;
+when that folder does not exist, the game's own `data/<id>/Replays`), so their games show up in Tracker.
+A `replay_folder` the player saves in the game's settings takes precedence over that launch folder; Tracker
+lists it as its `chosen` source (`GET /api/nucleome/replays/folders`), so those games show up too;
 Nucleus also passes `--user-dir` the netplay Dolphin's `User/Slippi`
 (the user's Slippi account), Vanilla its own `data/vanilla/User/Slippi`. An added game keeps both in its
 own data folder. The game's console output goes to `melee_port_console.txt` in its data folder. **Response:** `{ success, job_id }`; 400 with a sentence
@@ -787,22 +870,44 @@ log is in.
 
 **Across a restart of Nucleus:** while a game (or the settings window, or a replay) runs, the job keeps
 `<data>/play/running.json`: the session (`entryId`, or `replay` / `settingsWindow`) and the process's
-`pid`, start time (`created`) and program (`exe`), read from the live process and rewritten when the game
-restarts itself; it is removed when the watch ends. At startup (`app.py`, after the job recovery,
-`launch.reattach`) a record whose pid is a live process with the same start time and the same program
-starts a new `play_launch` job watching it (`params: {entryId, target: mu, reattached: true}`, phase
-`running` at once), so the shelf shows that game running and the usual end handling follows; any
-mismatch (a pid Windows gave to another program, the game gone, the entry removed, a malformed record,
-not Windows) drops the record and starts nothing. The folders the job reads the log and crash file from
-come from the session, never from the record. Its result carries `reattached: true`. Not recovered: the
-restarts counted before Nucleus closed, a game that ended while Nucleus was closed (nothing is reported),
-and the exit code of one that ended in the moment between two looks (`exitCode: null`, read as a quit).
-Dolphin is never watched, before or after a restart.
+`pid`, start time (`created`) and program (`exe`). The job updates the marker when the game restarts
+itself. On Linux the marker also identifies the detached watcher and the original launch time. The
+game's exit clears the marker. At startup `launch.reattach` verifies the recorded process identity or
+finds the replacement in the verified Linux watcher's session. It starts a new `play_launch` job
+with `params: {entryId, target: mu, reattached: true}` and phase `running`. The job reads the log and
+crash files from the game's data folder and adds `reattached: true` to its result. If the exit code
+is unavailable, a current crash file can identify a crash or a fatal error and otherwise the session
+reads as closed. Reattachment runs only for Unlocked client sessions that are still running.
+
+### GET /api/play/audio · PATCH /api/play/audio
+
+Both return `{ success, volume, music, music_muted }`. `volume` and `music` are integers from
+0 to 100 with defaults of 70 and 100. `music_muted` is `0` for on (the default) or `1` for off.
+GET uses the staged project's `port-settings.ini` through exit writeback,
+and the shared INI at other times.
+
+PATCH takes `{ volume?, music_muted? }` with at least one of the two integer fields. It saves the
+active project copy first when present, then saves shared settings.
+It imports the configured client's settings before the first shared edit if needed. PATCH creates
+a missing file with both audio keys, using the default for an omitted field. PATCH resolves the
+file path and holds the target's `.lock` sidecar for one read and atomic replace per attempt, preserving
+unrelated lines byte for byte, including the `music` level. A failed replace releases the lock
+between attempts and gets up to three attempts in total. The shelf lock serializes the full edit
+with exit writeback. After both saves succeed, PATCH advances the session baseline using only
+changes captured under the game locks. If the shared save fails, the baseline stays at its prior
+values. On exit,
+changes to `volume`, `music`, and `music_muted` merge back where the shared value still matches
+the baseline. This carries back a later in-game save or recovers a project edit after a failed
+shared save. PATCH returns audio from the same INI as GET. If both files saved but the baseline
+could not be updated, PATCH succeeds and includes a `warning` that closing the project game may
+restore the earlier value. Writes require `X-Nucleus-UI-Key`.
+Invalid input returns 400, a busy game settings lock returns 409, and other file errors return 500.
 
 ### POST /api/play/settings-window
 The game's own settings window, on the shared settings file (a `play_launch` job with
-`params.settingsWindow`; the first start copies the Melee Unlocked folder's own settings in, once). 409 while a
-game runs.
+`params.settingsWindow`). If the client has its own settings file, Play imports it once before
+opening the window when the shared file is absent. Returns 409 while the window is already
+open or a game is starting or running.
 
 ### GET /api/play/replay · POST /api/play/replay
 "Watch in Melee Unlocked" for a Tracker replay row. GET (no key needed) answers `{ success, available,
@@ -818,31 +923,83 @@ cache, and its log, console output and saves in Play's `data/_replay`. The viewe
 shows: `--replay-dir` is `data/_replay/Replays`, whose `.slp` files are cleared before each replay, so
 nothing is added to the user's Slippi replay folder or to Tracker. **Response:** `{ success, job_id }`;
 400 with the reason (not set up, no SysPlayback, not a replay file, refused by the shape checks, not
-on this computer); 404 for a path Tracker has not indexed; 409 while a game runs. The result is the
+on this computer); 404 for a path Tracker has not indexed; 409 while a game is starting or running or with
+`client_update_required` after the same managed client check as a game launch. The result is the
 usual one, read as a replay: exit 0 or 4 `quit`, 1 "could not open the replay", a crash with the crash
 file's first line.
 
-### POST /api/play/reveal/{id}
-Open the entry's data folder (saves, `melee_port.log`, crash files) in the file manager.
+### POST /api/play/reveal
+Open the games' data folder (`<play>/data`, one folder per game with its saves, `melee_port.log` and
+crash files) in the file manager. If the Linux opener fails, the 500 response includes the folder path.
+
+### POST /api/play/iso · POST /api/play/iso/detect
+Window only. These compatibility routes use the same verified ISO save as Settings
+(`setup.save_vanilla_iso`). `POST /api/play/iso` `{path}` returns `{retailIso}`, or
+400 with why the file cannot be used. `POST /api/play/iso/detect` looks where first-time
+setup looks (`setup.detect_paths`) and returns `{found, retailIso, slippiPath, problem}`.
+It returns `found: false` if no ISO can be found or saved, and keeps a disc already in use.
+
+### GET /api/play/crash-report/{job}
+What "Send crash report" on a crashed card would send for that crash (`job` is the ended `play_launch`
+job whose outcome is `crashed`): `{sent, id, files: [{name, size, truncated}], game: {version, build,
+commit, source}, appVersion, os, crashLine, signedIn, notSent}`. Reads files, sends nothing. `{sent: true,
+id}` once it was sent. 404 for an unknown job, 409 for one that did not crash or whose game ran again since.
+`crashLine` is the reason from the game's crash file or an explicit error in the console or log. It is
+`null` when there is no such line.
+
+### POST /api/play/crash-report/{job}
+Window only. `{appVersion}`. Sends that crash through the bug-report pipeline (`play/crash_report.py`; the
+same worker, URL and bearer as `POST /api/mex/bugreport`), once per crash: a zip with `report.json` and the
+scrubbed `game/melee_port_crash.txt`, `game/melee_port.log` (its last 2 MB) and
+`game/melee_port_console.txt`. Never replays, the disc, Slippi account files, settings, saves or the
+`.dmp`. Answers `{id, size, notified, alreadySent}`; 426 `update_required` and 429 `rate_limited` are the
+worker's, 502 when it cannot be reached.
+
+The app's crash message is also saved as `message` in `report.json` and used in the report description.
+If the game logged no error, the message says so and includes any known exit code. Common Windows
+crash codes are also named in words. `report.json` carries the same reason in `crash_line` when available.
+
+### GET /api/play/report
+Preview the last game session for `entryId`, or the latest game played when the query parameter is absent.
+Returns `{entry: {id, name} | null, state, revision, outcome, message, files, game, appVersion, os, notSent}`. The state is
+`session`, `never_played`, `running`, `dolphin` or `none`. File entries carry names, scrubbed sizes and
+truncation flags. The `revision` identifies this game session. Use `POST /api/mex/bugreport/preview` to
+review and confirm the whole report.
 
 ### POST /api/play/shelf/add
-Put a finished ISO export on the shelf (a `shelf_add` job, `play/adding.py`). **Body:** `{ artifactId,
-name?, description? }`: `artifactId` is the export job's id (`/export/start`); the ISO's path comes from
-that job's record and must be in `output/artifacts`. The disc is hard-linked into the entry's folder
-(copied when that is not possible; 507 in the job's error when the drive is too full), hashed, and its
-banner becomes the cover, and the fighters the disc adds are checked for code of their own (which
-decides the engine). No fighter code is built. **Response:** `{ success, job_id }`; 404 when the
-export is not finished (or Nucleus restarted since), 400 for a texture-pack build or a disc that is not
-GALE01, 409 while another add runs. The job's result is `{ entryId, how: linked | copied, name }`; until
-the entry is stored the job owns its folder, which a failure, a Cancel or a restart removes.
+
+With `{ project: "current", name?, description?, kitPath?, gccBin? }`, add the open project as
+its own clean-disc game. The window's project generation still applies. The same `shelf_add` job
+imports supported assets from the project with the local client. Its result includes
+`{ entryId, name, replaced, imported, leftOut: [{ name, reason }], changed: [{ name, reason }] }`.
+Stage skin packages include `screenshot_0.png` when a project screenshot or a matching Vault
+screenshot is available. Stadium sets use the base skin's screenshot for the group.
+The job compares project records, including retail fighters' team colors, to a pristine m-ex project
+for the clean disc and reports unhandled differences in `leftOut`. For regenerated costume and stage
+menu archives, the installed-menu record identifies player edits. With nothing importable, it returns
+`empty: true` with both lists. If a client command exits with code 1, the job probes `--cosmetic-status` once with the
+same settings. A successful probe lets the job record the refusal and continue. A failed or
+canceled import leaves the current shelf entry in place. Re-export swaps the profile by its
+saved project identity and preserves `data/<id>`.
+Play seeds the project's local INI and shared settings side files on each launch because the
+Mods catalog follows the settings path. When the session ends, including crash recovery, Play
+applies only the keys changed by the session to the current shared INI. Recovery consumes the
+session marker before writing back so it can apply the changes at most once. The project's mod
+profile and selections stay on its card.
+
+The route accepts exactly one of `project`, `patchId` or `bundleId` (400 otherwise, and 400 for the
+removed `artifactId` even beside one of them). It returns
+`{ success, job_id }` or 409 while another add runs.
 
 **Cover:** sent as multipart instead of JSON (the same fields as form fields) with a `cover` picture,
 it becomes the cover: 413 over 8 MB, 400 for one that does not decode (PNG, JPEG, GIF or WebP, at most
 6000 x 6000), scaled to 1024 px at most and written re-encoded as PNG inside the entry's own folder (a
 folder that resolves outside `games/` through a link is refused). The picture is bytes in the request,
-never a path. Without one: the Vault item's picture, else the disc's banner, else the shelf's plain card.
+never a path. Without one, a Vault add uses the Vault item's picture, else the disc's banner, else the
+shelf's plain card. A project add is matched to its card by project identity, not by name: a new card
+without a chosen cover gets the plain card, and a re-export keeps the card's existing cover.
 
-**Same game:** an added game whose stored name matches `name` (ignoring case; the built-in Nucleus Unlocked and
+**Same game for Vault adds:** an added game whose stored name matches `name` (ignoring case; the built-in Nucleus Unlocked and
 Vanilla never match) makes the add answer 409 `{ code: "already_on_shelf", existing: {id, name} }` before
 any work starts. `replace: <that id>` in the body replaces it instead: the new build goes into a folder of
 its own beside the old one, and one write of `shelf.json` swaps the entry over to it (the entry records
@@ -854,13 +1011,8 @@ while that game runs (asked when the add starts and again just before the swap; 
 the swap is refused with "Press Play again"). A failed, cancelled or interrupted replace leaves the old
 entry exactly as it was. The result adds `replaced: true`.
 
-### GET /api/play/shelf/same?name=
-The added game an add called `name` would replace: `{ success, existing: {id, name, running} | null }`
-(the export page asks before it builds, so the question comes before the wait). No key needed.
-
-**From the Vault:** `{ patchId | bundleId, name?, description? }` (exactly one of `artifactId`,
-`patchId`, `bundleId`; 400 otherwise) puts a Vault patch or bundle on the shelf. The id is looked up in
-the Vault's own index (404 when it is not there or its file is gone); the file's path is made from the
+**From the Vault:** `{ patchId | bundleId, name?, description? }` puts a Vault patch or bundle on the shelf.
+The id is looked up in the Vault's own index (404 when it is not there or its file is gone). The file's path is made from the
 indexed id, never the request. Needs the user's Melee ISO (400 without it); the job checks it is the
 unmodified disc, then decodes the patch onto it straight into the entry's folder with the same decode
 as Play in Dolphin (`projects/install/xdelta.decode_patch`; Cancel ends xdelta3), refuses a result
@@ -869,7 +1021,9 @@ that is not GALE01, hashes it and reads its fighters. The Vault item's name, des
 (`check_bundle`: every member's name and size before any is read; 400 for one that fails) and its
 `textures/*.png` are kept in the entry's `textures` folder; the Dolphin target loads them into Slippi's
 `Load/Textures/GALE01/ssbm-nucleus/<build_name>` and turns HD textures on, as Play in Dolphin does for
-the bundle. `how` is `built`; `origin` is `{kind: patch | bundle, name}`. The entry keeps no link to
+the bundle. The job returns `{ entryId, how: "built", name }`. It owns the entry's folder until the
+shelf stores the entry, so failure, cancellation or restart cleans up the unfinished folder.
+`origin` is `{kind: patch | bundle, name}`. The entry keeps no link to
 the Vault: editing or deleting the Vault item later changes nothing on the shelf. An entry from a bundle
 shows `textures: <count>`.
 
@@ -918,6 +1072,10 @@ List all costumes in vault.
   }
 }
 ```
+
+### GET /api/mex/storage/costumes/reveal
+
+Electron calls this with `character` and `skinId` query parameters. The character key can also identify a custom fighter's added skins or bundled costumes. Success returns `{"success": true, "path": "<absolute skin ZIP path>"}`. The Vault resolves the catalog entry, applies the local path gate and checks that the file stays inside the storage root. Electron selects the ZIP in the system file manager. Invalid identifiers or unsafe paths return 400. An unknown skin, a folder row or a missing ZIP returns 404.
 
 ### POST /api/mex/storage/costumes/delete
 Delete costume from vault. Serialized with costume import publication under the
@@ -1175,6 +1333,15 @@ Move variant to bottom.
 
 ## Import Blueprint
 
+### GET /api/mex/import/website-archive
+
+The desktop handoff supplies `url`, an optional `type` hint, and an optional
+`filename` for naming loose payloads. The backend streams the download under
+the same transfer and archive preflight limits Randall uses. Supported loose
+files and non-ZIP archives pass through the unified import normalizer before
+inspection. A successful response streams the checked ZIP back to the import
+queue. A rejection returns 400 with an error message that the queue displays.
+
 ### POST /api/mex/import/file
 Unified import endpoint (auto-detects content type).
 
@@ -1189,8 +1356,23 @@ failed publication attempts clean up their staged/published files.
 - `duplicate_action`: "skip" | "import_anyway" (optional, for retry; "skip" drops only the already-owned items — costumes, stage variants, or patches — and imports the rest of the archive)
 - `custom_title`: Custom name (optional)
 - `mod_type`: explicit kind, skipping detection (optional). Website links and the app's choice dialog send it: `effect` (with `effect_type`, optionally `character`), `effect_image` (with `character` + `effect_type`), `css_icon_grid`, `css_background`, `sss_background`, `css_doors`, `pause_screen`, `pause_picture`, `percent_font`, `ready_go`.
+- `mod_type=effect_group`: a choice-dialog reply for one fighter DAT. `character` and `effect_type` identify the fighter and kind, for example `Falco` and `colors`. The importer detects the effects again and saves the changed Extras of that kind.
 
-Detected kinds beyond costumes/stages/packages/patches: menu files (`MnSlChr`/`MexSelectChr` → icon grid, `MnSlMap` → SSS background, `GmPause` → pause screen, `IfAll` → percent font / Ready-Go), picture packs (ten digit images → percent glyph pack; three or more word banners → Ready-Go pack), loose pictures (ALWAYS answered with the choice dialog below — door texture / pause picture / an image-capable extra — with the detector's reading from the name and size preselected; the Menus page's "+" cards send `mod_type` and skip the question), and effect files (`Ef??Data.dat`, `PlFx.dat`-style character data): every extra type targeting the file is read with the extras offset system and diffed against the vanilla reference; each DIFFERING type imports as its own mod under that character's Extras, an all-vanilla file is refused (400), and with no vanilla ISO recorded the route asks.
+Other detected kinds include menu files (`MnSlChr`/`MexSelectChr` for icon grids,
+`MnSlMap` for the stage-select background, `GmPause` for pause screens, and
+`IfAll` for the percent font or Ready-Go), picture packs (ten digit images for
+a glyph pack or three word banners for Ready-Go), and loose pictures for doors,
+pause screens or an image-capable Extra. A loose picture opens the choice dialog
+with a suggestion based on its name and size. The Menus page's + cards send an
+explicit kind.
+
+For effect files (`Ef??Data.dat` or fighter data such as `PlFx.dat`), the importer compares
+readable effect colors against the vanilla reference. Confirmed changes import
+as separate Extras. An effect that needs confirmation opens a choice dialog,
+including an option to import a model alongside detected recolors from the same
+file. An explicit effect export with multiple DATs needs one exact match for the
+configured fighter filename. If the match is ambiguous, import the intended DAT
+by itself.
 
 **Response (choice dialog)** — the upload is genuinely ambiguous (a lone unnamed picture, a whole `MnSlChr` that could be the icon grid or the backdrop, an effect file with nothing to diff against). Re-post the same file with the chosen option's `hints` as form fields; batch imports take `default`:
 ```json
@@ -1540,13 +1722,13 @@ A setup that is running or has ended is not reported here: it is a
 
 ### POST /api/mex/setup/health
 Boot-time setup health check. Unlike `/setup/status` (vanilla assets only), it
-also validates the saved vanilla ISO path the viewer keeps in localStorage
+also validates the shared vanilla ISO record
 (exists + size + GALE01 1.02 header — no hashing). The viewer shows a
 dismissible "re-run first-run setup" banner when problems come back.
 
 **Body:**
 ```json
-{ "isoPath": "/path/to/vanilla.iso" }
+{}
 ```
 
 **Response:**
@@ -1559,6 +1741,7 @@ dismissible "re-run first-run setup" banner when problems come back.
 }
 ```
 
+Callers can pass `isoPath` to check a specific file. The check leaves the record unchanged.
 Problem ids: `assets_<reason>` (from `/setup/status` reasons), `iso_not_configured`,
 `iso_missing`, `iso_invalid`.
 
@@ -1573,7 +1756,8 @@ Start first-run setup as a `first_run_setup` job (see Jobs Blueprint).
 **Response:** `{ "success": true, "message": "Setup started", "jobId": "<id>" }`
 
 It returns before the ISO is hashed: the job MD5-verifies the ISO, then
-extracts the vanilla assets. Progress, the final status and the result arrive as
+extracts the vanilla assets. The desktop setup wizard saves the disc choice
+through `/api/mex/settings/vanilla-iso` before it starts this job. Progress, the final status and the result arrive as
 `job` events and at `GET /api/jobs/{jobId}`. `extra.phase` is `verifying`, then
 the engine's phases; the engine's `complete` phase comes while it still cleans
 up, so only the job's `done` status ends setup. `result` is
@@ -1586,7 +1770,8 @@ it and marks the job `interrupted`. A missing `isoPath` returns 400; another
 running setup returns 409 with its `jobId`.
 
 ### GET /api/mex/setup/auto-detect
-Auto-detect Slippi path and ISO.
+Look for the ISO in the saved Slippi Dolphin installation, then use the default Slippi
+Launcher location if the saved installation is unavailable. This request only searches.
 
 **Response:**
 ```json
@@ -1597,6 +1782,17 @@ Auto-detect Slippi path and ISO.
   "isoFolderPath": "/path/to/iso/folder"
 }
 ```
+
+### GET, POST, DELETE /api/mex/settings/vanilla-iso
+Read, verify and save, or clear the shared Melee ISO. GET returns
+`{success, path, configured, alternatePath?}`. The recorded path remains available when its file
+moves. An explicit clear returns `path: null, configured: true` on later reads.
+POST accepts `{isoPath}` and adds the saved `path` to the successful verification
+response. During upgrade, POST `{legacyPath}` reconciles the old browser value
+with the saved record once and returns the GET snapshot. An existing file takes
+precedence, and the backend value breaks ties. A different old path is kept as
+`alternatePath`. DELETE clears the active path without touching the disc or extracted assets.
+Writes require the desktop window key.
 
 ### POST /api/mex/verify-iso
 Verify ISO is vanilla NTSC 1.02.
@@ -1634,25 +1830,52 @@ Dolphin's `Logs/` + `.dmp/.log/.txt` at known top levels under
 
 **Response:** the zip (`application/zip`, attachment).
 
-### POST /api/mex/bugreport
-Send a bug report privately: builds the same logs zip (budgeted to ~48 MB
-uncompressed, newest logs first) plus `report.json` / `electron-diagnostics.json`
-/ `renderer-errors.json`, and uploads it to the bugreport worker
-(`services/cloudflare/bugreport-worker` → R2 + a private Discord ping). The Discord
-session token is attached when present so the report can carry the
-reporter's username; anonymous otherwise.
+### POST /api/mex/bugreport/preview
 
-**Body:**
+Build the Unlocked report, save its ZIP and manifest in scratch, and return
+`{previewId, submitted, files, fields, gameSession, notSent}`.
+Each ZIP member has its path, uncompressed byte size and truncation flag. The fields describe the
+worker POST and the report time, with presence flags for the note, contact and Electron diagnostics
+and a count for renderer errors. Requires the window key. The id belongs to the requesting window
+and expires after 15 minutes. A missing card returns `404` with `code: "game_card_missing"`.
+This route sends nothing.
+
+**Request body**
+
 ```json
 {
   "description": "what happened (required, ≤4000 chars)",
   "contact": "optional",
-  "slippiPath": "optional — include Slippi Dolphin logs",
   "app_version": "fallback when NUCLEUS_APP_VERSION is unset (dev)",
-  "electron": { "...": "diagnostics from window.electron.getElectronDiagnostics()" },
-  "renderer_errors": [{ "ts": "...", "message": "...", "stack": "..." }]
+  "playReport": "problem or idea",
+  "gameSession": { "entryId": null }
 }
 ```
+
+The preview budget is about 48 MB uncompressed. The preview scrubs tokens and profile paths
+from the note before storing the ZIP and metadata.
+`playReport` and `gameSession` require Unlocked. A Problem attaches the scrubbed
+game files and `game/report.json` when available and otherwise only the newest
+512 KB of Nucleus's own newest log (`mex_api_*.log`, `GAME_REPORT_APP_LOG_TAIL`). An Idea goes as
+`kind: "suggestion"` and requests a game session only with `gameSession`. Use `entryId: null` to follow the latest game, or an explicit
+shelf id to select a card.
+
+### DELETE /api/mex/bugreport/preview
+
+Discard a preview with `{previewId}` and the same window key. Returns `204`. The form calls this
+when it closes or replaces a preview. The backend also deletes preview files on expiry and sweeps leftovers
+at startup.
+
+### POST /api/mex/bugreport
+Send a bug report privately. The Unlocked form sends only `{previewId}` with the window key.
+This consumes the id and uploads the saved ZIP and metadata to the bugreport worker
+(`services/cloudflare/bugreport-worker` → R2 + a private Discord ping). If signed in, the Discord
+session token lets the report carry the reporter's username. An expired, consumed or unavailable id returns
+`409` with `code: "report_preview_expired"` before any worker call.
+
+The Settings form sends `description`, `contact`, `app_version`, `electron`, `renderer_errors`
+and `slippiPath` directly. The endpoint bundles app logs, report and app diagnostics, and any
+Slippi Dolphin logs and crash dumps requested through `slippiPath`.
 
 **Response:** `{ "success": true, "id": "...", "notified": true, "size": 123, "truncated": false }`
 
@@ -1782,6 +2005,37 @@ below (the browser dev flow).
 }
 ```
 
+### GET /api/mex/storage/costumes/export-selection
+
+Return character groups for the Settings chooser. Each group has `key`, `name`,
+and `skins`. Skin rows have `id`, `name`, and an optional `portrait` URL. A
+paired Ice Climbers skin is listed once. The chooser includes regular
+fighters only. Entries remain visible if the files have gone missing, so
+export can report them by name.
+
+### POST /api/mex/storage/costumes/export-selection
+
+Export a ZIP of individual skin ZIPs grouped by character. Each selection uses
+a character key and skin ID looked up exactly in the Vault catalog. Unmatched
+IDs are skipped. The optional `destination` must be an absolute local ZIP path
+in an existing folder outside the Vault. Paths that resolve to a network share
+or device are refused for this export.
+
+```json
+{ "skins": [{ "character": "Fox", "skinId": "dusk" }], "destination": "C:/Backups/Skins.zip" }
+```
+
+Returns HTTP 202 with `job_id` for a `vault_skin_export` job. The shared jobs
+API reports completed selections. Cancellation is checked between skins and
+immediately before publishing the finished ZIP. While moving it into place,
+the job reports `extra.saving: true` and declines cancellation.
+The job result includes `exported`, a count, and `skipped`, a list of skin
+details and reasons. A missing Nana file is listed by name when the Popo half
+can still be saved. If at least one skin was exported the result also includes
+`filename` and, with a destination, the saved `path`. Without a destination,
+the backup download endpoint serves the file once for browser development.
+An empty or cancelled export creates no finished ZIP.
+
 ### GET /api/mex/storage/backup/download/{filename}
 The browser dev flow only; the app saves through `destination` above. A Chromium download
 showed its URL, backend token included, as the Save As title, and its Cancel deleted the backup.
@@ -1856,6 +2110,15 @@ so it never deletes files a merge is about to catalog.
 ---
 
 ## Slippi Blueprint
+
+### GET, POST, DELETE /api/mex/settings/slippi-path
+Read, verify and save, or clear the shared Slippi Dolphin folder. GET returns
+`{success, path, configured, alternatePath?}`. POST accepts `{slippiPath}` and uses the same
+validation as the verify endpoint. During upgrade, POST `{legacyPath}` reconciles
+the old browser value once using directory existence, with the same precedence
+and snapshot as the ISO setting. DELETE preserves the folder and records an
+explicit clear (`path: null, configured: true`). The compatibility MCP window route
+saves to the same record. Writes require the window key.
 
 ### POST /api/mex/settings/slippi-path/verify
 Verify Slippi Dolphin path.
@@ -2200,6 +2463,8 @@ Start a scan job over a list of ISO paths.
 **Response:** `{success, job_id, skipped}`. Follow `iso_scan` through `GET /api/jobs/{job_id}`
 and the shared `job` event. `extra` holds phase counts and stats; `result` holds
 candidates grouped by character, import data, stats and the summaries below.
+Candidate tiles include the source costume archive as `source_filename`.
+`csp_url` is null when a candidate has no usable portrait.
 `phase_current` and `phase_total` are nullable counts for the current phase.
 `skipped_vault` lists unique matched vault skins as `{id, character, name, csp_url,
 source_iso}`; `csp_url` is null when no saved portrait exists. Both original and
@@ -2213,10 +2478,12 @@ Failed, cancelled and interrupted scans remove their work directory; successful
 scans retain candidate files for import until dismissal or stale-file cleanup.
 
 ### GET /api/mex/iso-scan/{job_id}/csp/{key}/csp
-Serve a candidate skin's generated CSP PNG.
+Serve a candidate skin's extracted or rendered CSP PNG. Returns 404 for a
+candidate without a portrait.
 
 ### POST /api/mex/iso-scan/{job_id}/import
-Import the selected candidate keys into the vault.
+Import the selected candidate keys into the vault using the preview shown in
+the scan. A linked Ice Climbers pair counts as one selected and imported skin.
 
 ### DELETE /api/mex/iso-scan/{job_id}
 Drop a completed scan's candidate files. Active scans cannot be deleted; their
@@ -2748,6 +3015,22 @@ character/color/symbol/slippi_safe and named CSP/stock copies, and every image
 gets a `__thumb.webp`. `dryRun: true` stops before any remote call and returns
 the storage plan for inspection.
 
+Local files (`manual_<i>`) are read the way the website's upload page reads a
+post's `files.zip` (`upload/card_rows.py`, a port of the site's
+`clientUpload.js` and `datDetect.js`): a local `.zip` is opened, and so are the
+zips inside it (one level), with entries under the zip's stem. Each costume DAT
+gets a `character_dat` row (character, color, symbol, `slippi_safe: null`), with
+a CSP and stock icon only where the site's portrait matcher pairs one; Ice
+Climbers get a row for Popo and one for Nana. A DAT with a `map_head` root
+(not a Pokémon Stadium form) gets a `stage_dat` row with the cover screenshot as
+its preview, the row the site's **Add Card > Stage** makes. A loose `.dat` or
+`.usd` gets its row the same way. A local zip that holds a carded file becomes a
+nested archive (its exact bytes stay in `files.zip`, its entries are stored
+beside it); any other local file is stored as it is, with no row. Local zip
+names never collide with vault archive names. In the dry-run, rows for local
+files also carry `csp_preview`/`stock_preview` (`data:` thumbnails for the
+Review step's post preview); they are not sent to the site.
+
 **Response:** `{ "success": true, "postId": 123, "url": "https://ssbmnucleus.net/post/123", "status": "pending" }`
 
 ---
@@ -2825,6 +3108,12 @@ Delete an extra from the vault.
 ### POST /api/mex/storage/extras/install
 Install an extra into the open project. A unit mod also writes each nested part into its own target file (`EfCoData.dat` for charge flames, `PlMr.dat` for the fireball aura…); a part that could not be written is reported in `partErrors` without failing the primary. A mod whose only content is parts (imported from a parts-only website file) installs those parts and leaves the primary vanilla.
 
+Sword Trail, blaster lasers and Fox's Illusion resolve their write locations
+through the selected fighter's DAT structures. An unsupported layout returns
+409 before any write. Extra reads accept the `fighterId` query parameter, and
+install and restore accept `fighterId` in the JSON body to select a project
+slot. Extras serialize writes to the same project DAT.
+
 Falco afterimage installs replace only the validated article-3 model graph.
 Repeated installation of the same graph is idempotent. A color extra first
 restores the original afterimage shape. Unsupported structure or an unavailable
@@ -2839,20 +3128,42 @@ after native relocation it selectively copies the original graph from the
 vanilla reference. It never truncates using a stale rollback offset. Failure
 returns 409 with `failed_spans` and leaves the target unchanged.
 
-A model extra (Fox's and Falco's gun) is copied back from the vanilla reference
+A model extra is copied back from the vanilla reference
 DAT (`HSDRawViewer --model copy`, the model graph as the game ships it) and
 returns `restored_components: ["model"]`. No vanilla reference, or a copy that
 fails, returns 409 with the tool's reason and leaves the project DAT unchanged.
 
 ### POST /api/mex/storage/models/create
-Create a model-swap extra. Multipart: `file` (a `.dae`, or the fighter `.dat`
-that carries the model, e.g. `PlFc.dat`), `character`,
-`extraType`, `name`. A `.dat` without the model at the type's `model_path` (a
-costume file such as `PlFcNr.dat`) returns 400 naming the file to upload; other
-HSDRawViewer failures return 500 with the tool's `ERROR:` line.
+Create a model-swap extra. Multipart fields are `file` (one `.dae`, one ZIP
+containing a `.dae`, or the fighter `.dat` that carries the model),
+`character`, `extraType`, and `name`. Repeat `textures` for PNG or BMP
+companions to a DAE or ZIP. Image references and ZIP entries match by base
+name, and used images are saved beside the DAE under the model's Vault folder.
+The whole ZIP is checked before reading any member. The request is capped at
+128 MiB. DAE files and textures are capped at 32 MiB each, and ZIPs may expand
+to at most 128 MiB.
+
+Toad and Taunt imports compare the article's joint layout with the vanilla
+reference, with a compatible fighter in an open project as a fallback. Gun DATs
+are exported to COLLADA, and gun COLLADA uploads are test-imported when a
+reference is available. Unreadable DATs, empty models, invalid textures and
+incompatible Toad or Taunt layouts return 400.
+
+Missing DAE images return 422 with `missingTextures` (a list of basenames).
+Retry with those files or with `allowMissingTextures=true` to save the model
+with the images it has. Invalid uploads return 400. A `.dat` without the model
+at the type's `model_path` (such as a costume DAT) returns 400 naming the file
+to upload. Other HSDRawViewer failures return 500 with the tool's error.
+
+Toad and Taunt DAT imports, including website effect exports, keep the source DAT beside the exported
+DAE in the Vault.
 
 ### POST /api/mex/storage/models/install
-Install a model-swap extra.
+Install a model-swap extra. For a Toad or milk bottle extra with the saved
+source DAT, copy the model graph directly from it to preserve native
+materials. Existing entries with only a DAE install from that DAE. Toad and
+Taunt installs check joint compatibility against the selected project's fighter
+DAT. Gun installs use the native COLLADA importer's existing joint handling.
 
 ### POST /api/mex/storage/models/delete
 Delete a model-swap extra.
@@ -3004,13 +3315,26 @@ documented here:
   `date_to` are validated the same way.
 - `POST /api/nucleome/replays/watch` opens a replay with the OS `.slp`
   handler on every platform (`os.startfile` / `open` / `xdg-open`).
-- `POST /api/nucleome/replays/scan` (`{dir?}`, a folder the user typed, which
-  is remembered) starts a `replay_scan` job → `{started, job_id, dir}`; 400 when
-  the folder is missing, 409 `{error, job_id}` while one runs. The screen follows
-  the job record (`extra`/`result`: `total, done, added, updated, removed,
-  failed`; `result.warning` when part of the folder could not be listed, in
-  which case nothing is pruned). `GET /api/nucleome/replays/status` → `{index:
-  {indexed, parsed}}`.
+- `GET /api/nucleome/replays/folders` returns `{folders: [{path, source, name, available}]}`.
+  Sources are `slippi`, `unlocked`, `chosen`, and `added`. `chosen` ("Nucleus Unlocked (chosen folder)") is the
+  `replay_folder` saved in the game's settings: Play's shared `port-settings.ini`, a project game's profile
+  copy, or a start outside Nucleus (`%LOCALAPPDATA%\Nucleus Client\port-settings.ini` on Windows;
+  `$XDG_DATA_HOME/Nucleus Client` or `~/.local/share/Nucleus Client` on Linux; `$XDG_DATA_HOME/melee-unlocked/User/Slippi`
+  or `~/Library/Application Support/Melee Unlocked/User/Slippi` on macOS). `tracker/store/unlocked_replay_folder.py`
+  reads each file (a regular file of at most 1 MiB, else skipped) with rules that follow the game's
+  `read_setting` / `check_replay_folder`; the rare inputs where they differ are listed in its docstring. A
+  chosen folder is listed only while it exists, and not when the Slippi, Nucleus Unlocked or an added folder,
+  or another chosen folder, is it or contains it (compared by on-disk path, case-insensitively on Windows).
+  A Slippi or added folder inside a chosen folder stays listed. It cannot be removed here.
+  `POST` accepts `{action: "add" | "remove", path}`
+  and returns the updated folders plus `{started, job_id}`. Add starts a scan. Remove requires a
+  Boolean `keep_games` and deletes the folder's indexed games and their local history when it is false.
+- `POST /api/nucleome/replays/scan` starts a `replay_scan` job → `{started, job_id}` for the saved
+  and automatically discovered folders. Starts and edits return 409 `{error, job_id}` while a
+  scan runs. Folder paths use the local path gate. The job record carries `total, done, added, updated,
+  removed, failed`, with `result.warning` for folders the scan could not read completely or found empty
+  despite indexed games. Pruning is limited to listed folders with a complete, nonempty inventory.
+  `GET /api/nucleome/replays/status` → `{index: {indexed, parsed}}`.
 - `POST /api/nucleome/deep/start` (`{character?}`) starts a `deep_stats` job →
   `{started: true, job_id}`; 409 `{started: false, reason, job}` while one runs
   or when peppi-py is missing. `GET /api/nucleome/deep/status?character=` →

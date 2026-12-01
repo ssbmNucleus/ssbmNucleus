@@ -12,8 +12,7 @@ In the current setup flow, Nucleus tries auto-detect first and still allows manu
 
 At a high level, the detection flow is:
 
-1. Nucleus checks the default Slippi Dolphin folders under `AppData/Roaming/Slippi Launcher`
-   (macOS: `~/Library/Application Support/Slippi Launcher`)
+1. Nucleus checks your saved Slippi Dolphin folder, then the default Slippi Launcher location.
 2. if present, it reads `User/Config/Dolphin.ini` (macOS:
    `~/Library/Application Support/com.project-slippi.dolphin/netplay/User/Config/Dolphin.ini`)
 3. it collects configured ISO locations from Dolphin's settings
@@ -28,7 +27,7 @@ So the "is this really a vanilla 1.02 ISO?" check is hash-based, not filename-ba
 
 ## When The ISO Is Rejected
 
-Setup, **Settings → Vanilla ISO** and the startup notice all say why a file was
+Setup, **Settings → Files & setup → Vanilla ISO** and the startup notice all say why a file was
 refused, and the log records the same reason (`ISO rejected (<reason>)`):
 
 - **Cannot read this file / folder** (`unreadable`): the operating system refused
@@ -69,28 +68,81 @@ At a high level, setup prepares:
   installs that finished setup before this feature existed pick it up
   automatically.
 
-## Playing in Unlocked on Windows
+## Playing in Unlocked on Windows and Linux
 
-On a new Windows install, Nucleus opens in **Unlocked**. Click the wordmark to switch modes.
-Open the **Nucleus Unlocked** card to install the game client. You need your own Melee 1.02 disc
-image and a processor with AVX2. The app keeps the client up to date. Choose the **Vanilla**
-card to play Melee with nothing changed.
+On a new Windows or Linux install, Nucleus opens in **Unlocked**. The switch under the name in the top
+left (**Nucleus**, **Tracker**, **Unlocked**) changes modes.
+
+Use **Volume** and **Music** beside the tabs at the top of the window. Changes apply while you play.
+The bar also saves your choices for the next game you open. Turn **Music** back on to hear it at
+its previous level. If you change either setting again in a project game, its later save carries
+over when you close the game.
+
+In **Unlocked → Games**, click **Install** on the **Nucleus Unlocked** card to install the game client.
+You need your own Melee 1.02 disc image and a processor with AVX2. On Linux you also need 64-bit x86
+and a graphics driver with OpenGL 4.5.
+Installing or updating keeps your saves, settings, and Melee disc.
+Choose the **Vanilla** card to play Melee with nothing changed.
+
+The Linux client release determines its minimum glibc version (currently 2.38, which Ubuntu 24.04 meets).
+**Games** shows the requirement above the cards if your PC cannot run the client. Games with a Dolphin
+target can still run there. **Report a problem or idea** shows how the last game session ended.
+If **Open data folder** fails, the **Games** page shows the folder path so you can open it yourself.
+
+Under **Unlocked → Games**, a project exported with **Add Unlocked Game** has its own card.
+It starts on the clean disc with its own **Mods** catalog and uses the same client update check
+and Slippi account selection as your other added games. Expand **Changed** for costume color changes and **Left out** to see each omitted mod
+and its reason.
+
+When you start a game, the card briefly shows **Checking for updates…**. If a newer version is
+required, click **Update**, then click **Play** when it finishes. If the update fails or you cancel
+it, the card tells you what happened and offers **Play** to check again. If the server is unreachable,
+you can start the version you already have. When a card already shows **Update**, use **⋯ → Check and play**
+to check again. To check without launching a game, open **⋯ → Check for updates** on the **Nucleus Unlocked**
+card. If the check still finds the update, **Update** comes back and the message stays visible until you retry.
+**Client details** in the same menu shows when the client was installed, its CPU requirement, and
+whether Tracker can use it to watch replays. If an update finishes while a game is running, the card shows
+that it is ready for the next game.
+In **Tracker → Replays**, the replay's **▶ MU** button also shows **Checking for updates…**
+and stays disabled while its start is being checked.
+
+Unlocked does not need the first-time setup above. It only needs to know where your Melee ISO is.
+The first time the page opens it looks for the ISO in the folder your Slippi Dolphin uses. On a PC
+that cannot run the client, Games searches only if a game on the shelf can play in Dolphin. If the
+card shows **Choose ISO**, click it and pick the file. The file is checked the same way as in
+Settings. Change it later in **Settings → Files & setup → Vanilla ISO**.
+
+Nucleus also supplies Sheik's five character-select portraits from its vanilla assets whenever
+you start Unlocked, including before first-time setup by using the portraits bundled with the app.
+Missing or outdated copies are refreshed automatically. If the source portraits are unavailable,
+the game still starts.
 
 ## Finding Settings
 
-Settings keeps its existing cards in categories along the left: **General**,
-**Files & setup**, **AI**, and **Storage & backups**. Select a category
-to see its cards. Switching categories
-keeps your unfinished edits and running operations.
+Select **Settings** in the header from any mode. Settings opens on **Nucleus**,
+**Tracker**, or **Unlocked**, based on where you opened it. Pick any shared section
+or mode tab from the left. On narrow windows, the categories sit above the cards.
 
-**General** includes updates, help and credits. **Files & setup** includes your
-account, paths and setup. **AI** includes connecting your own AI (MCP), the
-download of the model import tools and the creation toolkit's setup guide (see
-[Assistant](Assistant.md)). Tracker has a separate **Cloud** category for Cloud
-vault and phone pairing. **Storage & backups** includes data location, backups and
-texture-pack storage. In Tracker, **Storage** contains the
-data-location card.
-On narrow windows, the category menu sits above the cards.
+**General** includes sound, updates, community, bug reports, and credits.
+**Files & setup** holds the Melee ISO and Slippi Dolphin paths used in setup, projects and Unlocked.
+Missing paths stay visible after an upgrade. Choose **Find ISO** or **Find Slippi Dolphin** to check
+another path saved before the upgrade and look in Slippi's usual locations, or use **Browse** to choose
+a replacement. **Files & setup** also has **Run Setup Again**. **Account** holds the Upload sign-in
+(an ssbmnucleus.net account or Discord, either one), Patreon, and the start.gg tournament profile.
+**Storage & backups** holds data location and Vault backup and restore.
+
+**Nucleus → Tools & Vault** has export tools, texture packs and Vault controls. **Nucleus → AI** has
+the MCP connection, model import tools and creation toolkit in builds with Randall. **Tracker** has
+replay folders, the Cloud library and phone pairing.
+
+### Unlocked game settings
+
+Select **Game settings** in **Settings → Unlocked** or on the **Games** page to open the game's own
+settings window. The button says **Settings window open** while it is open. If the window fails to start,
+the reason appears below the shortcut until you try again. **Settings → Unlocked** also shows the current
+client version and any update ready for the next game.
+
+Use the Unlocked top bar to adjust **Volume** and mute or unmute **Music** at its saved level.
 
 ## Keeping Nucleus Up To Date
 

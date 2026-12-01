@@ -25,6 +25,7 @@ BUTTON_INDICATOR_RE = re.compile(r'\s*\(([ABXYLRZ])\)$', re.IGNORECASE)
 WHITESPACE_RE = re.compile(r'\s+')
 PROJECT_VARIANT_WORD_RE = re.compile(r'[A-Za-z0-9]+')
 STADIUM_SHORT_HASH_RE = re.compile(r'H(?P<digest>[0-9A-F]{6})$', re.IGNORECASE)
+STAGE_SCREENSHOT_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'}
 
 # The longest per-variant Stadium stem proven through a complete natural
 # transform cycle in Dolphin is 17 characters.  Longer names can load the
@@ -229,6 +230,28 @@ def get_variant_match_key(name):
     return strip_button_indicator(normalized).lower() if normalized else ''
 
 
+def installed_variant_id(stage_code, stem, variants):
+    """Find the Vault id for an installed DAS filename, including shortened Stadium names."""
+    display_name = strip_button_indicator(stem)
+    stadium = stage_code == 'GrPs'
+    installed_key = stadium_variant_match_key(stem) if stadium else get_variant_match_key(display_name)
+    button = extract_button_indicator(stem) if stadium else None
+    for variant_id, meta in variants.items():
+        candidate = meta.get('name') or variant_id
+        if stadium:
+            if button:
+                candidate = add_button_indicator(candidate, button)
+            if installed_key.startswith('stadium-hash:'):
+                candidate_key = stadium_variant_hashed_match_key(candidate)
+            else:
+                candidate_key = stadium_variant_match_key(stadium_runtime_variant_name(candidate))
+        else:
+            candidate_key = get_variant_match_key(candidate)
+        if candidate_key == installed_key:
+            return variant_id
+    return display_name
+
+
 def sanitize_filename(name):
     """
     Sanitize a display name for use as a filename
@@ -270,10 +293,9 @@ def find_stage_screenshot(folder_path: Path, variant_id: str):
     "first glob match" returned .jpg before .png alphabetically, which made captured
     screenshots appear not to save.)
     """
-    pattern = str(folder_path / f"{variant_id}_screenshot.*")
-    image_extensions = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'}
+    pattern = glob.escape(str(folder_path / f"{variant_id}_screenshot")) + '.*'
     matches = [m for m in glob.glob(pattern)
-               if os.path.splitext(m)[1].lower() in image_extensions]
+               if os.path.splitext(m)[1].lower() in STAGE_SCREENSHOT_EXTENSIONS]
     if not matches:
         return False, None, None
 

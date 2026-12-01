@@ -16,6 +16,9 @@ Current storage-side workflows include:
 
 Those actions are about the library itself, not the active project build.
 
+While browsing a character's skins or a stage's variants, the name, **Back**
+button, and toolbar stay visible as you scroll.
+
 Click a costume or stage-variant card to open its editor. You can also focus
 the card and press Enter or Space. Dragging a card still reorders it when
 custom sorting is selected, without opening the editor when you drop it.
@@ -23,6 +26,21 @@ custom sorting is selected, without opening the editor when you drop it.
 Deleting a costume closes its editor and preview. If you open another costume
 while deletion finishes, that newer selection stays open. Concurrent imports
 of the same costume keep separate library entries and files.
+
+## Export Selected Skins
+
+Open **Export skins** beside **Bulk Retake CSPs** above the Vault’s **Characters**
+grid, or in **Settings → Nucleus → Tools & Vault**. Tick individual portrait cards,
+use **All** beside a character, or use **Select all** at the top.
+Choose **Export** and pick a local folder for the ZIP. You can see how many
+selections have been processed and cancel until **Saving ZIP…** appears. The result names any
+skipped skins, including Nana if her file was missing and Popo was saved.
+
+The chooser covers regular fighters. The ZIP has one folder per fighter with
+individual skin ZIPs inside. Drop the whole ZIP or an individual skin ZIP into
+the Vault to import it. If an identical Nana costume file is already in the Vault,
+Popo is paired with that copy. Costumes bundled with a custom fighter travel with
+that fighter’s **Export ZIP**.
 
 ## Vault Backup And Restore
 
@@ -48,7 +66,7 @@ your replay index, combos, stats and Tracker settings) has the sign-ins taken ou
 and recording folders. The AI connection settings (`assistant/mcp.json`), My game
 (`assistant/settings.json`: your project, game copies and Slippi Launcher or Dolphin),
 the records of what Randall delivered to your game (`assistant/deliveries/`, which
-"undo" uses to put your game back) and where your clean ISO is (`vanilla_iso.json`)
+"undo" uses to put your game back) and your clean ISO and Slippi Dolphin settings
 stay out, so sharing a backup does not share your account or point another PC at
 your folders.
 A restore never takes any of these from a backup; you keep your own, and on a new PC
@@ -82,6 +100,24 @@ previous directory before retrying. A merge publishes several files and catalogs
 an interrupted merge can leave some additions completed.
 
 This is about preserving your library state, not exporting an ISO or rebuilding a patch.
+
+## Export a Project to Unlocked
+
+Open the project in **Nucleus → Install → Export**. Set its name, description and optional cover,
+then click **Add Unlocked Game**. Its card appears under **Unlocked → Games** and runs your clean
+Melee disc with supported mods from the project's installed files in the game's **Mods** menu.
+A Pokémon Stadium skin and its four transformations appear together. **Mods → Manage → Stages**
+shows the skin's Nucleus screenshot on the pedestal when one is available. For Stadium sets, it
+shows the base skin's screenshot. Supported custom fighters can bring their own sound packs.
+The export result and card report **Left out** items, including changed team colors, installed
+menu and HUD mods, and unsupported changes to stage, fighter and menu records. Nucleus uses the
+project's menu install records to detect edits to graphics that m-ex rebuilds on save. The first
+export may take a few minutes to prepare a clean project for comparison. **Changed** shows costumes
+in a different color slot and older fighter installs built from the Vault's current source. Exporting the project
+again refreshes the same card after a move or rename. You can cancel until the final shelf save starts.
+A canceled export or a failed save preserves the current card. The card keeps its saves and replays and
+merges preferences saved during play into the shelf's shared settings. Choices in the game's
+**Mods** folder stay with that card.
 
 ## Separate Workflows
 

@@ -1,10 +1,12 @@
 """
-Where each effect's colors live in a fighter DAT, found by scanning the file
-(lasers, side-B, up-B, shine, laser ring), cached by file and mtime.
+Locate effect colors through fighter structures or the effect bank layout.
 """
 
 import os
 import logging
+
+from shared.rendering.dat_colours import HEADER, DatError
+from vault.extras.fighter_dat import article_model, fighter_root, pointer, read_fighter_dat
 
 logger = logging.getLogger(__name__)
 
@@ -17,137 +19,99 @@ logger = logging.getLogger(__name__)
 _dynamic_offset_cache = {}
 
 
-def find_laser_offsets(dat_path):
-    """Dynamically find laser color matrix offsets in a DAT file.
+FIGHTER_EFFECT_NAMES = {'sword': 'Sword Trail', 'laser': 'Laser Color', 'sideb': 'Side-B Color'}
+SWORD_ATTRIBUTES = {'ftDataLink': 0x64, 'ftDataClink': 0x64,
+                    'ftDataMars': 0x78, 'ftDataEmblem': 0x78}
 
-    Searches for three consecutive 98 00 17 matrices (23 entries each)
-    that are exactly 0xA0 (160 bytes) apart. This pattern is consistent
-    even when file structure changes due to model imports.
 
-    Args:
-        dat_path: Path to the .dat file (PlFc.dat or PlFx.dat)
+class FighterEffectError(ValueError):
+    pass
 
-    Returns:
-        Dict with wide/thin/outline offset info, or None if not found
-    """
+
+def _sword_offsets(dat):
+    symbols = [name for name, _ in dat.roots if name in SWORD_ATTRIBUTES]
+    if len(symbols) != 1:
+        raise DatError('Expected one sword fighter root.')
+    symbol = symbols[0]
+    field = SWORD_ATTRIBUTES[symbol] + 8  # ftafterimage: skip the two floats
+    attrs = pointer(dat, fighter_root(dat, symbol) + 4, field + 9)
+    start = HEADER + attrs + field
+    return {
+        'alpha_blade': {'start': start, 'size': 1, 'format': 'BYTE'},
+        'alpha_tail': {'start': start + 1, 'size': 1, 'format': 'BYTE'},
+        'inner': {'start': start + 2, 'size': 3, 'format': 'RGB'},
+        'outer': {'start': start + 6, 'size': 3, 'format': 'RGB'},
+    }
+
+
+def _laser_offsets(dat):
+    symbols = [name for name, _ in dat.roots if name in ('ftDataFox', 'ftDataFalco')]
+    if len(symbols) != 1:
+        raise DatError('Expected one Fox or Falco fighter root.')
+    model = article_model(dat, fighter_root(dat, symbols[0]), 0)  # blaster beam
+    joint = pointer(dat, model, 0x40)
+    dobj = pointer(dat, joint + 0x10, 0x10)
+    offsets = {}
+
+    def matrix(pobj, relative, layer, header, length, fmt):
+        display_size = dat.u16(pobj + 0x0E) * 32
+        display = pointer(dat, pobj + 0x10, display_size)
+        if relative + length > display_size or dat.raw(display + relative, 3) != header:
+            raise DatError('Unexpected blaster beam display list.')
+        start = HEADER + display + relative
+        offsets[layer] = {'start': start, 'end': start + length, 'format': fmt}
+
+    seen = set()
+    for layer in ('wide', 'thin', 'outline', 'tip'):
+        if dobj is None or dobj in seen:
+            raise DatError('Unexpected blaster beam mesh layout.')
+        seen.add(dobj)
+        pobj = pointer(dat, dobj + 0x0C, 0x18)
+        if pointer(dat, pobj + 4, 0x18, optional=True) is not None:
+            raise DatError('Unexpected blaster beam mesh layout.')
+        if layer == 'tip':
+            matrix(pobj, 0, 'tip', b'\x80\x00\x08', 0x23, 'RGB')
+            matrix(pobj, 0x23, 'center', b'\x98\x00\x12', 0x4B, 'RGB')
+        else:
+            matrix(pobj, 0, layer, b'\x98\x00\x17', 0x60, 'RGBY')
+        dobj = pointer(dat, dobj + 4, 0x10, optional=True)
+    if dobj is not None:
+        raise DatError('Unexpected blaster beam mesh layout.')
+    return offsets
+
+
+def _sideb_offsets(dat):
+    if any(name == 'ftDataFalco' for name, _ in dat.roots):
+        from vault.extras import sideb_model
+        try:
+            afterimage = sideb_model.read_model(dat.data())
+        except sideb_model.SideBModelError as error:
+            raise DatError(str(error)) from error
+        if afterimage.color_layout_signature() != sideb_model.COLOR_MODEL_SIGNATURE:
+            raise DatError('This Phantasm contains a replacement model.')
+        colors = HEADER + afterimage.material
+    else:
+        model = article_model(dat, fighter_root(dat, 'ftDataFox'), 2)
+        joint = pointer(dat, model, 0x40)
+        dobj = pointer(dat, joint + 0x10, 0x10)
+        if pointer(dat, dobj + 4, 0x10, optional=True) is not None:
+            raise DatError('Unexpected Illusion mesh layout.')
+        material = pointer(dat, dobj + 8, 0x18)
+        colors = HEADER + pointer(dat, material + 0x0C, 0x14)
+    return {layer: {'start': colors + index * 4, 'size': 4, 'format': 'RGBA'}
+            for index, layer in enumerate(('primary', 'secondary', 'tertiary'))}
+
+
+def fighter_effect_offsets(dat_path, extra_type_id):
+    """Resolve the entire writable layout for this DAT, with no offset fallback."""
     try:
-        with open(dat_path, 'rb') as f:
-            data = f.read()
-    except Exception as e:
-        logger.error(f"Failed to read {dat_path} for laser detection: {e}")
-        return None
-
-    # Find all 98 00 17 matrices (23 entries = 0x17)
-    candidates = []
-    pattern = bytes([0x98, 0x00, 0x17])
-    pos = 0
-    while True:
-        pos = data.find(pattern, pos)
-        if pos == -1:
-            break
-        candidates.append(pos)
-        pos += 1
-
-    logger.debug(f"Found {len(candidates)} potential 98 00 17 matrices in {dat_path}")
-
-    # Look for three consecutive matrices exactly 0xA0 apart
-    candidate_set = set(candidates)
-    for start in candidates:
-        second = start + 0xA0
-        third = start + 0x140
-        if second in candidate_set and third in candidate_set:
-            # Verify each matrix has uniform colors (same 2-byte color repeated)
-            # Matrix structure: 98 00 17 [VV CC CC] * 23 entries
-            # First color at offset 4 (after header + vertex byte)
-            valid = True
-            for matrix_start in [start, second, third]:
-                if matrix_start + 0x60 > len(data):
-                    valid = False
-                    break
-                first_color = data[matrix_start + 4:matrix_start + 6]
-                # Check a few more entries to verify uniformity
-                for i in range(1, 5):
-                    entry_color = data[matrix_start + 4 + (i * 4):matrix_start + 6 + (i * 4)]
-                    if entry_color != first_color:
-                        valid = False
-                        break
-                if not valid:
-                    break
-
-            if valid:
-                logger.info(f"Found laser offsets at 0x{start:X} (wide), 0x{second:X} (thin), 0x{third:X} (outline)")
-                result = {
-                    'wide': {'start': start, 'end': start + 0x60, 'format': 'RGBY'},
-                    'thin': {'start': second, 'end': second + 0x60, 'format': 'RGBY'},
-                    'outline': {'start': third, 'end': third + 0x60, 'format': 'RGBY'}
-                }
-                # The white center line follows the same cluster (audit
-                # 2026-07, live-poke verified): an 8-entry `80 00 08` RGB
-                # matrix (the line's leading tip) at third+0xA0, then an
-                # 18-entry `98 00 12` RGB matrix (the line body) at
-                # third+0xC3. Vanilla colors are FFFFFF. Validate headers
-                # before exposing -- omit the layers if the layout moved.
-                tip_start = third + 0xA0
-                center_start = third + 0xC3
-                if data[tip_start:tip_start + 3] == bytes([0x80, 0x00, 0x08]):
-                    result['tip'] = {'start': tip_start,
-                                     'end': tip_start + 0x23, 'format': 'RGB'}
-                else:
-                    logger.warning("Laser center-line tip header not at "
-                                   f"0x{tip_start:X}; omitting 'tip' layer")
-                if data[center_start:center_start + 3] == bytes([0x98, 0x00, 0x12]):
-                    result['center'] = {'start': center_start,
-                                        'end': center_start + 0x4B, 'format': 'RGB'}
-                else:
-                    logger.warning("Laser center-line header not at "
-                                   f"0x{center_start:X}; omitting 'center' layer")
-                return result
-
-    logger.warning(f"Could not find laser pattern in {dat_path}")
-    return None
-
-
-def find_sideb_offsets(dat_path):
-    """Dynamically find side-B RGBA color offsets in a DAT file.
-
-    Searches for the unique marker pattern 3E 99 99 9A 42 48 00 00 that follows
-    the side-B color data. The three 4-byte RGBA values are located
-    12 bytes before this marker.
-
-    Args:
-        dat_path: Path to the .dat file (PlFc.dat or PlFx.dat)
-
-    Returns:
-        Dict with primary/secondary/tertiary offset info, or None if not found
-    """
-    try:
-        with open(dat_path, 'rb') as f:
-            data = f.read()
-    except Exception as e:
-        logger.error(f"Failed to read {dat_path} for side-B detection: {e}")
-        return None
-
-    # Search for the unique marker that follows side-B colors
-    # This pattern (3E99999A42480000) appears right after the 12 color bytes
-    marker = bytes.fromhex('3E99999A42480000')
-    pos = data.find(marker)
-
-    if pos > 12:
-        # Colors are 12 bytes before the marker
-        color_start = pos - 12
-        # Verify it looks like RGBA colors (check alpha bytes are reasonable)
-        if (data[color_start + 3] == 0xFF and
-            data[color_start + 7] == 0xFF and
-            data[color_start + 11] == 0xFF):
-            logger.info(f"Found side-B offsets at 0x{color_start:X} (marker at 0x{pos:X})")
-            return {
-                'primary': {'start': color_start, 'size': 4, 'format': 'RGBA'},
-                'secondary': {'start': color_start + 4, 'size': 4, 'format': 'RGBA'},
-                'tertiary': {'start': color_start + 8, 'size': 4, 'format': 'RGBA'}
-            }
-
-    logger.warning(f"Could not find side-B pattern in {dat_path}")
-    return None
+        dat = read_fighter_dat(dat_path)
+        return {'sword': _sword_offsets, 'laser': _laser_offsets,
+                'sideb': _sideb_offsets}[extra_type_id](dat)
+    except (DatError, OSError) as error:
+        name = FIGHTER_EFFECT_NAMES[extra_type_id]
+        raise FighterEffectError(f'Could not find {name} in this fighter file. '
+                                 'Use a fighter file with its original effect layout.') from error
 
 
 def find_upb_offsets(dat_path):
@@ -441,8 +405,8 @@ def find_laser_ring_offsets(dat_path):
 def get_dynamic_offsets(dat_path, extra_type_id, fallback_offsets):
     """Get offsets for an extra type, using dynamic detection if applicable.
 
-    For laser, sideb, upb, shine, and laser_ring types, attempts dynamic detection first,
-    falling back to hardcoded offsets if detection fails.
+    Fighter effects require a structural match. Effect banks can fall back to
+    their configured offsets when detection fails.
 
     Results are cached by (file_path, mtime) to avoid re-scanning.
 
@@ -454,8 +418,12 @@ def get_dynamic_offsets(dat_path, extra_type_id, fallback_offsets):
     Returns:
         Dict of offset info for each layer
     """
-    # Check if this type needs dynamic detection
-    if extra_type_id not in ('laser', 'sideb', 'upb', 'shine', 'laser_ring'):
+    if extra_type_id in FIGHTER_EFFECT_NAMES:
+        try:
+            return fighter_effect_offsets(dat_path, extra_type_id)
+        except FighterEffectError:
+            return {}
+    if extra_type_id not in ('upb', 'shine', 'laser_ring'):
         return fallback_offsets
 
     # Check cache
@@ -470,11 +438,7 @@ def get_dynamic_offsets(dat_path, extra_type_id, fallback_offsets):
 
     # Attempt dynamic detection
     detected = None
-    if extra_type_id == 'laser':
-        detected = find_laser_offsets(dat_path)
-    elif extra_type_id == 'sideb':
-        detected = find_sideb_offsets(dat_path)
-    elif extra_type_id == 'upb':
+    if extra_type_id == 'upb':
         detected = find_upb_offsets(dat_path)
     elif extra_type_id == 'shine':
         detected = find_shine_offsets(dat_path)
@@ -485,7 +449,7 @@ def get_dynamic_offsets(dat_path, extra_type_id, fallback_offsets):
         logger.info(f"Using dynamically detected offsets for {extra_type_id}")
         # MERGE detected over the config offsets instead of replacing them:
         # layers that only exist in the config (e.g. upb small_trail/dots/
-        # charge_lines/flare, laser center/tip) must survive detection, or
+        # charge_lines/flare) must survive detection, or
         # saved mods silently skip them (audit 2026-07: the driver patches
         # from config and verified those layers, but this path dropped them).
         merged = {**(fallback_offsets or {}), **detected}

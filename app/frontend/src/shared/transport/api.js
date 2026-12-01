@@ -98,6 +98,9 @@ const WINDOW_ONLY = [
   (url, write) => write && url.includes('/api/mcp/account'),
   // Play: start a game, choose the folder it runs from, change the shelf
   (url, write) => write && url.includes('/api/play/'),
+  (url, write) => write && /\/settings\/(vanilla-iso|slippi-path)$/.test(url),
+  // Reviewing or confirming a report in the app window.
+  (url, write) => write && /\/api\/mex\/bugreport(?:\/preview)?(?:[?#]|$)/.test(url),
   // the Melee Unlocked export: compiles fighter C and runs the kit's Python
   (url, write) => write && url.includes('/melee-unlocked/'),
   // the person's yes or no to what the assistant asked to do
@@ -105,6 +108,21 @@ const WINDOW_ONLY = [
   // sending a chat report: the conversation leaves this computer
   (url, write) => write && url.includes('/chat-reports/submit'),
 ]
+
+async function readResponseData(res, { textErrors = false } = {}) {
+  const type = res.headers.get('content-type') || ''
+  if (type.includes('application/json')) {
+    try { return await res.json() } catch { /* invalid JSON */ }
+  } else if (textErrors && !res.ok) {
+    try { return { error: (await res.text()).slice(0, 500) } } catch { /* empty body */ }
+  }
+  return null
+}
+
+function responseError(res, data, url) {
+  const message = explainAppControl(data?.error || data?.message || (res.ok ? '' : `HTTP ${res.status}`))
+  return new ApiError(message, { status: res.status, data, url })
+}
 
 async function request(path, { method = 'GET', body, headers, signal, query } = {}) {
   const url = withQuery(apiUrl(path), query)
@@ -129,21 +147,13 @@ async function request(path, { method = 'GET', body, headers, signal, query } = 
     throw new ApiError('Backend unreachable', { status: 0, url })
   }
 
-  let data = null
-  const type = res.headers.get('content-type') || ''
-  if (type.includes('application/json')) {
-    try { data = await res.json() } catch { data = null }
-  } else if (!res.ok) {
-    try { data = { error: (await res.text()).slice(0, 500) } } catch { /* empty body */ }
-  }
-
+  const data = await readResponseData(res, { textErrors: true })
   if (!res.ok || (data && data.success === false)) {
     // A 2xx {success:false} envelope with no error text gets an EMPTY message
     // so call sites' own fallbacks (`err.message || 'Save failed'`) still win,
     // exactly as `data.error || 'Save failed'` did before the migration.
     // A tool Windows refused to load (Smart App Control) is explained, not dumped.
-    const message = explainAppControl(data?.error || data?.message || (res.ok ? '' : `HTTP ${res.status}`))
-    throw new ApiError(message, { status: res.status, data, url })
+    throw responseError(res, data, url)
   }
   return data
 }
@@ -160,7 +170,7 @@ export const api = {
   async blob(path, opts = {}) {
     const url = withQuery(apiUrl(path), opts.query)
     const res = await authenticatedFetch(url, { signal: opts.signal })
-    if (!res.ok) throw new ApiError(`HTTP ${res.status}`, { status: res.status, url })
+    if (!res.ok) throw responseError(res, await readResponseData(res), url)
     return res.blob()
   },
 }

@@ -46,7 +46,7 @@ one exists. **Recolor whole effect** at the top pushes one color through every
 row, keeping each part's relative brightness; adjust any row after. Name the
 mod in the header and Save.
 
-Laser, side-B, shine, sword trails, the blaster flash, gun models and the
+Laser, side-B, shine, sword trails, the blaster flash, model extras and the
 shield texture keep their own editors, which open as dialogs from the same
 cards.
 
@@ -113,11 +113,45 @@ afterimage shape before applying your colors. **Restore Vanilla** restores the
 original shape and colors. If the required original game data is unavailable,
 the app reports the problem without replacing the fighter file.
 
-**Unreleased — gun models:** a gun can come from a `.dae` model or from the
+**Unreleased — gun models:** a gun can come from a COLLADA model or from the
 fighter file that carries it (`PlFc.dat` for Falco, `PlFx.dat` for Fox). A costume file such as `PlFcNr.dat` has no gun in it; the
 app now says so instead of failing silently. Guns built from skinned meshes no
 longer stop the game when the fighter loads. **Restore Vanilla** (the × on the
 Currently in MEX card) puts the original blaster back from your vanilla ISO.
+
+In the next release, Peach's **Toad** Extra replaces the model she holds up
+during her neutral special, and Young Link's **Taunt** Extra replaces the milk
+bottle he drinks from during his taunt. Open the Extra and pick **New Model**
+to import a COLLADA model or the fighter DAT shown in the editor. Each
+replacement applies to every costume color for that fighter.
+
+A fighter DAT imported through **New Model** keeps the model's native
+materials, including the milk bottle's transparent glass. **Add to Nucleus**
+on a website effect card tagged **Toad** or **Taunt** saves the model to the
+matching Extra and keeps those materials. If you previously imported one of
+these mods, re-import it from the original fighter DAT to keep its materials.
+COLLADA imports can change how layered materials render, including the
+bottle's glass.
+
+Young Link's **Taunt** and **Sword Trail** install in either order. The × on
+the **Currently in MEX** card for **Taunt** restores the bottle and keeps the
+trail colors. An untagged fighter DAT can offer individual Extras and a group
+for changes of the same kind. On Fox and Falco, choose **Laser Color and
+Side-B Color** to save both recolors. Choose **Gun Model** to save the blaster.
+
+Nucleus checks website downloads and shows the reason when it refuses one.
+If several members could be the effect, pick the intended fighter DAT and
+import it by itself. You can save **Gun Model** Extras in the Vault before
+choosing a project. For **Toad** and **Taunt**, Nucleus checks the model's joints
+against a vanilla reference or a compatible fighter in an open project. If an
+import reports different joints, use a model for that fighter and game revision.
+
+For any COLLADA model extra, select or drop the `.dae` with its PNG or BMP
+textures, or choose a ZIP containing one `.dae` and its textures. If the editor
+lists missing files, choose **Add Texture Files** and try the import again.
+Choose **Import Without Missing Textures** if you're happy for parts of the
+model to appear white. The Vault keeps the textures with the model for later
+installs and includes them when you back up and restore the Vault.
 
 ## Shared effects
 
@@ -174,8 +208,8 @@ right now, found the same way an install finds it:
 - Effects colored by a texture (coins, the charge ball, Firefox's flight
   puffs...) say Vanilla or Custom from the texture itself; the swatch is the
   texture's main hue, so it is marked approximate.
-- Model swaps (Fox/Falco's blaster) say **Can't detect**: which model is in
-  the file can't be read back, so pick one below to replace it, or (Unreleased)
-  click × to put the vanilla blaster back.
+- Model swaps say **Can't detect** for the currently installed model. Pick a
+  saved model below to replace it, or (Unreleased) click × to restore the
+  original model from your vanilla ISO.
 - **Couldn't read** means the file itself couldn't be opened; nothing is
   assumed.

@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from core import bundled_tools
 from core.config import RESOURCES_DIR
 from core.safe_archive import ArchiveLimits, DEFAULT_LIMITS, safe_extract_rar
 
@@ -47,13 +48,8 @@ def get_unrar_exe():
     executable = RESOURCES_DIR / "utility" / sub / name
     if executable.exists():
         # electron-builder and the tarball/zip round trips can drop the
-        # execute bit; restoring it here beats failing the first import.
-        if os.name != "nt" and not os.access(executable, os.X_OK):
-            try:
-                executable.chmod(executable.stat().st_mode | 0o111)
-            except OSError:
-                pass
-        return executable
+        # execute bit, and an AppImage is read-only (issue 63).
+        return bundled_tools.runnable(executable)
     return "unrar"
 
 

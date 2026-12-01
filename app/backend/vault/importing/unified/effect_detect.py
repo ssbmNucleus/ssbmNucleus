@@ -14,8 +14,8 @@ and comparing each reading against the vanilla reference DAT:
          'differs': True}, {'character': 'Fox', 'extra_type': 'laser', ...,
          'differs': False}, ...]
 
-`differs` is None when no vanilla reference is available (no ISO recorded
-yet) -- the caller then asks the user instead of guessing. Pure with respect
+`differs` is None when comparison is unavailable or the model needs user
+confirmation. The caller asks the user in these cases. Pure with respect
 to the vault: reads temp files only, never writes metadata.
 """
 
@@ -80,7 +80,12 @@ def _signature(dat_path, cfg):
         except Exception:
             return None
     if cfg.get('type') == 'model':
-        # A replacement model (gun) has no cheap byte-level tell.
+        from vault.extras.fighter_dat import article_joint_layout, read_fighter_dat
+        try:
+            article_joint_layout(read_fighter_dat(dat_path), cfg['model_path'])
+        except (ValueError, OSError):
+            return None
+        # The article exists. Its appearance may require user confirmation.
         return ('model', None)
     from vault.extras.derive import derive_modifications_from_dat
     try:
@@ -141,6 +146,7 @@ def candidate_effects(dat_bytes, basename):
                 'extra_type': cfg['id'],
                 'name': cfg.get('name', cfg['id']),
                 'differs': differs,
+                'kind': 'model' if sig[0] == 'afterimage' else sig[0],
             })
     finally:
         try:

@@ -44,6 +44,7 @@ def test_tlut_count_is_read_at_0x0c(tmp_path):
     assert tlut.data == b''.join(struct.pack('>H', c) for c in colors)
 
 
+@pytest.mark.usefixtures('checkout_vanilla_refs')
 def test_vanilla_mario_eye_track_has_full_ci8_palette():
     try:
         from shared.vanilla_extract.vanilla_refs import ensure_vanilla_ref

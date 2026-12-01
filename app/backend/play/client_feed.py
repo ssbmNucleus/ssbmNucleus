@@ -42,8 +42,15 @@ is the packaged program's own --print-info answer), every file's path, size and 
 hash, so the per-file list is as trusted as the feed. The ZIP holds exactly one folder, ``<name>/``,
 with every listed file and ``<name>/release-manifest.json`` (the sidecar without ``zip``).
 
-Trust: every URL is HTTPS on releases.ssbmnucleus.net under /client/windows/, redirects
-included. A development backend (never a frozen one) can be pointed at a local stand-in with
+Linux has a feed of its own beside it, ``https://releases.ssbmnucleus.net/client/linux/latest.json``,
+in the same format with the one platform key ``linux-x86_64`` (play/platforms.py says what differs
+between the two). Its package is a ZIP with a sidecar as well, ``NucleusClient-<version>-linux-x86_64``;
+the sidecar says ``"platform": "linux-x86_64"`` and marks the programs ``"executable": true``, and those
+files (which must start as an ELF program or a ``#!`` script) are the only ones installed with the
+executable bit. Nothing in the ZIP's own mode bits is used.
+
+Trust: every URL is HTTPS on releases.ssbmnucleus.net under the platform's own folder
+(/client/windows/ or /client/linux/), redirects included. A development backend (never a frozen one) can be pointed at a local stand-in with
 ``NUCLEUS_CLIENT_FEED_URL=http://127.0.0.1:<port>/...``, and only then does it take
 ``NUCLEUS_CLIENT_FEED_PUBLIC_KEY`` (a PEM file) as the key, and only URLs on that same
 address and port (``source``). A packaged build reads neither variable.
@@ -56,19 +63,24 @@ import logging
 import os
 import queue
 import re
+import select
+import socket
 import sys
 import threading
+import time
 import unicodedata
 import zipfile
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
-from play import ed25519
+from play import ed25519, platforms
 
 logger = logging.getLogger(__name__)
 
-#: The one place the client feed lives (production).
+#: The one place the Windows client feed lives (production). These four are the Windows platform's
+#: values (platforms.WINDOWS, which a test keeps equal); the Linux ones are platforms.LINUX's.
 CLIENT_FEED_URL = 'https://releases.ssbmnucleus.net/client/windows/latest.json'
 RELEASES_HOST = 'releases.ssbmnucleus.net'
 CLIENT_PATH_PREFIX = '/client/windows/'
@@ -78,8 +90,12 @@ FEED_SCHEMA = 'nucleus-client-feed'
 FEED_FORMAT = 1
 MANIFEST_FORMAT = 1
 MANIFEST_KIND = 'nucleus-client'
-#: The packager's folder name, also the stem of the ZIP and its sidecar (client_release.py NAME).
+#: The Windows packager's folder name, also the stem of the ZIP and its sidecar (client_release.py NAME).
 PACKAGE_NAME = 'NucleusClient-{version}-win64'
+#: What an installed file gets where file modes exist: a program the sidecar marks, and everything else.
+MODE_PROGRAM, MODE_FILE = 0o755, 0o644
+#: How a file the sidecar marks executable must begin: an ELF program or library, or a script.
+PROGRAM_STARTS = (b'\x7fELF', b'#!')
 INNER_MANIFEST = 'release-manifest.json'
 
 #: electron/updates/update-public-key.pem, the app's update key (the test keeps them equal).
@@ -142,28 +158,35 @@ class Source:
     port: int
     path_prefix: str
     test: bool = False
+    platform: platforms.ClientPlatform = platforms.WINDOWS    # whose client this feed must offer
 
 
-def production_source() -> Source:
-    return Source(CLIENT_FEED_URL, ed25519.public_key_from_pem(PRODUCTION_PUBLIC_KEY_PEM),
-                  'https', RELEASES_HOST, 443, CLIENT_PATH_PREFIX, False)
+def production_source(platform=None) -> Source:
+    """The real feed of `platform` (default: this computer's, play/platforms.py)."""
+    platform = platform or platforms.host()
+    return Source(platform.feed_url, ed25519.public_key_from_pem(PRODUCTION_PUBLIC_KEY_PEM),
+                  'https', RELEASES_HOST, 443, platform.path_prefix, False, platform)
 
 
 def _frozen() -> bool:
     return bool(getattr(sys, 'frozen', False))
 
 
-def source(env=None) -> Source:
-    """The production feed, unless this is a development backend whose TEST_FEED_ENV names a feed on
+def source(env=None, platform=None) -> Source:
+    """The production feed of `platform` (default: this computer's), unless this is a development backend whose TEST_FEED_ENV names a feed on
     127.0.0.1 and whose TEST_KEY_ENV names a readable Ed25519 key: then that stand-in and its key, and
     nothing else. A frozen (packaged) backend never reads either variable."""
+    def real():
+        # No argument when none was given: production_source() then answers for this computer itself.
+        return production_source() if given is None else production_source(given)
+    given, platform = platform, platform or platforms.host()
     if _frozen():
-        return production_source()
+        return real()
     env = os.environ if env is None else env
     url = (env.get(TEST_FEED_ENV) or '').strip()
     key_path = (env.get(TEST_KEY_ENV) or '').strip()
     if not url and not key_path:
-        return production_source()
+        return real()
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -173,24 +196,25 @@ def source(env=None) -> Source:
             or parts.username or parts.password or parts.fragment):
         logger.warning('Play: %s is not a feed on http://%s:<port>; the real client feed is used', TEST_FEED_ENV,
                        LOOPBACK)
-        return production_source()
+        return real()
     try:
         key = ed25519.public_key_from_pem(Path(key_path).read_text(encoding='ascii'))
     except (OSError, ValueError, UnicodeDecodeError):
         logger.warning('Play: %s is not a readable Ed25519 public key; the real client feed is used', TEST_KEY_ENV)
-        return production_source()
+        return real()
     if url not in _warned:
         _warned.add(url)
         logger.warning('Play: the client feed is the local stand-in %s, signed with a test key', url)
-    return Source(url, key, 'http', LOOPBACK, port, '/', True)
+    return Source(url, key, 'http', LOOPBACK, port, '/', True, platform)
 
 
 _warned = set()
 
 
 def checked_url(url, src: Source, *, suffix=None) -> str:
-    """`url` when it is on the trusted origin of `src` (HTTPS on releases.ssbmnucleus.net under
-    /client/windows/, or the stand-in's own address and port), else FeedError."""
+    """`url` when it is on the trusted origin of `src` (HTTPS on releases.ssbmnucleus.net under the
+    platform's own folder, /client/windows/ or /client/linux/, or the stand-in's own address and port),
+    else FeedError."""
     if not isinstance(url, str) or not url or len(url) > 2048:
         raise FeedError('The client feed names a download address Nucleus does not trust.')
     try:
@@ -274,6 +298,8 @@ class Offer:
     commit: str = None
     notes: str = ''
     pub_date: str = None
+    platform: platforms.ClientPlatform = platforms.WINDOWS
+    min_glibc: tuple | None = None
 
     def public(self, app_version=None) -> dict:
         """What the Play page is told about it."""
@@ -300,10 +326,11 @@ def parse_feed(unsigned: dict, src: Source) -> Offer:
     min_app = unsigned.get('minAppVersion')
     if parse_version(min_app) is None:
         raise bad('its minimum app version is not X.Y.Z')
-    platform = (unsigned.get('platforms') or {}).get(PLATFORM_KEY) if isinstance(unsigned.get('platforms'), dict) \
+    wanted = src.platform
+    platform = (unsigned.get('platforms') or {}).get(wanted.key) if isinstance(unsigned.get('platforms'), dict) \
         else None
     if not isinstance(platform, dict):
-        raise bad('it has no Windows client')
+        raise bad(f'it has no {wanted.label} client')
     size = _size(platform.get('size'), MAX_ZIP_BYTES)
     sha = platform.get('sha256')
     manifest = platform.get('manifest')
@@ -320,11 +347,16 @@ def parse_feed(unsigned: dict, src: Source) -> Offer:
     commit = unsigned.get('commit')
     notes = unsigned.get('notes')
     pub_date = unsigned.get('pub_date')
+    min_glibc = None
+    if wanted.posix and 'minGlibc' in platform:
+        min_glibc = platforms.glibc_version(platform['minGlibc'])
+        if min_glibc is None:
+            raise bad('its minimum glibc version is not major.minor')
     return Offer(version=version, min_app_version=min_app, url=url, size=size, sha256=sha,
                  manifest_url=manifest_url, manifest_size=manifest_size, manifest_sha256=manifest_sha,
                  commit=commit if isinstance(commit, str) and _COMMIT.fullmatch(commit) else None,
                  notes=notes[:MAX_NOTES] if isinstance(notes, str) else '',
-                 pub_date=pub_date[:64] if isinstance(pub_date, str) else None)
+                 pub_date=pub_date[:64] if isinstance(pub_date, str) else None, platform=wanted, min_glibc=min_glibc)
 
 
 def read_feed(data: bytes, src: Source) -> Offer:
@@ -364,6 +396,9 @@ class FileList:
     total: int
     commit: str = None
     inner: dict = None        # the sidecar without 'zip': what release-manifest.json in the ZIP must say
+    executables: frozenset = frozenset()    # the paths installed with the executable bit (POSIX platforms)
+    platform: platforms.ClientPlatform = platforms.WINDOWS
+    min_glibc: tuple | None = None
 
     def folded(self):
         return {path.casefold() for path in self.files}
@@ -382,7 +417,16 @@ def read_manifest(data: bytes, offer: Offer) -> FileList:
         raise bad(f'it is not a format {MANIFEST_FORMAT} {MANIFEST_KIND} manifest')
     if raw.get('version') != offer.version:
         raise bad(f"it is for version {raw.get('version')!r}, the feed offers {offer.version}")
-    name = PACKAGE_NAME.format(version=offer.version)
+    platform = offer.platform
+    min_glibc = None
+    if platform.posix and 'min_glibc' in raw:
+        min_glibc = platforms.glibc_version(raw['min_glibc'])
+        if min_glibc is None:
+            raise bad('its minimum glibc version is not major.minor')
+    said = raw.get('platform')
+    if said != platform.key and (platform.sidecar_names_platform or said is not None):
+        raise bad(f'it is for {str(said)[:40]!r}, not for {platform.key}')
+    name = platform.package_name(offer.version)
     if raw.get('name') != name:
         raise bad(f'it names its folder {str(raw.get("name"))[:80]!r}, not {name!r}')
     zip_facts = raw.get('zip')
@@ -394,7 +438,7 @@ def read_manifest(data: bytes, offer: Offer) -> FileList:
     entries = raw.get('files')
     if not isinstance(entries, list) or not entries or len(entries) > MAX_FILES:
         raise bad('it lists no files')
-    files, folded, total = {}, set(), 0
+    files, folded, total, executables = {}, set(), 0, set()
     for entry in entries:
         if not isinstance(entry, dict):
             raise bad('a file entry is not one')
@@ -407,18 +451,28 @@ def read_manifest(data: bytes, offer: Offer) -> FileList:
             raise bad(f'{path!r} has no size')
         if not isinstance(sha, str) or not _SHA256.fullmatch(sha):
             raise bad(f'{path!r} has no SHA-256')
+        if platform.posix:
+            marked = entry.get('executable', False)
+            if not isinstance(marked, bool):
+                raise bad(f'{path!r} does not say plainly whether it is a program')
+            if marked:
+                executables.add(path)
         files[path] = (size, sha)
         folded.add(path.casefold())
         total += size
     if total > MAX_TOTAL_BYTES:
         raise bad('the client is larger than Nucleus installs')
-    for required in ('melee_source.exe', 'melee_game.dll'):
+    for required in platform.required_files:
         if required not in files:
             raise bad(f'it has no {required}')
+    for required in platform.required_executables:
+        if required not in executables:
+            raise bad(f'it does not mark {required} as a program')
     inner = {key: value for key, value in raw.items() if key != 'zip'}
     commit = raw.get('git_commit')
     return FileList(name=name, version=raw['version'], files=files, total=total, inner=inner,
-                    commit=commit if isinstance(commit, str) and _COMMIT.fullmatch(commit) else None)
+                    commit=commit if isinstance(commit, str) and _COMMIT.fullmatch(commit) else None,
+                    executables=frozenset(executables), platform=platform, min_glibc=min_glibc)
 
 
 def check_bytes(data: bytes, size: int, sha256: str, what: str):
@@ -440,7 +494,17 @@ def _inside(folder: Path, target: Path) -> bool:
     return os.path.commonpath([base, path]) == base and path != base
 
 
-def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: False, progress=None):
+def default_set_mode(platform):
+    """How an installed file's mode is set: os.chmod for a POSIX platform's client on a POSIX computer,
+    None (file modes are left alone) everywhere else."""
+    return os.chmod if platform.posix and os.name == 'posix' else None
+
+
+_DEFAULT = object()
+
+
+def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: False, progress=None,
+            set_mode=_DEFAULT):
     """Unpack the downloaded client into the empty folder `dest`, checking as it goes.
 
     Every entry must sit in the one folder the file list names, have a path ``safe_member_path``
@@ -448,7 +512,13 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
     written by streaming, never more bytes than listed, and its SHA-256 is compared as it is written.
     release-manifest.json must be there and say what the sidecar says. A file the list does not name,
     one named twice, or one the list names that the ZIP lacks fails the whole unpack (FeedError). `should_stop`
-    is asked between chunks (a Cancel); `progress(done_bytes, total_bytes)` is told as it goes."""
+    is asked between chunks (a Cancel); `progress(done_bytes, total_bytes)` is told as it goes.
+
+    File modes (a Linux client): nothing in the ZIP's own mode bits is used. A file the sidecar marks
+    ``"executable": true`` must begin as a program (PROGRAM_STARTS) and is given MODE_PROGRAM; every
+    other file gets MODE_FILE, through `set_mode(path, mode)` (default_set_mode; tests hand one in)."""
+    if set_mode is _DEFAULT:
+        set_mode = default_set_mode(files.platform)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     if any(dest.iterdir()):
@@ -505,6 +575,8 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
                 target = dest / rel
                 with open(target, 'xb') as out:
                     out.write(inner)
+                if set_mode is not None:
+                    set_mode(target, MODE_FILE)
                 continue
             expected = files.files.get(rel)
             if expected is None:
@@ -517,6 +589,7 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
             target.parent.mkdir(parents=True, exist_ok=True)
             if not _inside(dest, target.parent / '_') or not _inside(dest, target):
                 raise FeedError(f'{rel!r} would be written outside the client folder. Nothing was installed.')
+            program = rel in files.executables
             digest, count = hashlib.sha256(), 0
             with archive.open(info) as stream, open(target, 'xb') as out:
                 while True:
@@ -525,6 +598,9 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
                     chunk = stream.read(_CHUNK)
                     if not chunk:
                         break
+                    if program and count == 0 and not chunk.startswith(PROGRAM_STARTS):
+                        raise FeedError(f'{rel!r} in the download is marked as a program but is not one. '
+                                        'Nothing was installed.')
                     count += len(chunk)
                     if count > size:
                         raise FeedError(f'{rel!r} in the download is larger than its file list says. '
@@ -536,6 +612,11 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
                         progress(written, files.total)
             if count != size or digest.hexdigest() != sha:
                 raise FeedError(f'{rel!r} in the download is not the file its file list names. Nothing was installed.')
+            if program and count == 0:
+                raise FeedError(f'{rel!r} in the download is marked as a program but is empty. '
+                                'Nothing was installed.')
+            if set_mode is not None:
+                set_mode(target, MODE_PROGRAM if program else MODE_FILE)
     if INNER_MANIFEST.casefold() not in seen:
         raise FeedError(f'The download has no {INNER_MANIFEST} in its folder. Nothing was installed.')
     missing = sorted(path for path in files.files if path.casefold() not in seen)
@@ -547,42 +628,166 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
 
 # --------------------------------------------------------------------------- the network
 
-_STOP_POLL = 0.25          # seconds between looks at a Cancel while the download waits for the server
+_STOP_POLL = 0.25          # seconds between looks at a Cancel while waiting for the server
 _AHEAD = 8                 # chunks the reader may hold before the writer takes them
 _END = object()
+_HEADERS = object()
+TIMEOUT_MESSAGE = 'The download server took too long to respond. Try again.'
+
+
+class _ConnectionLimit:
+    """Own the deadline and a handle that can wake a blocked HTTP or TLS read on either OS."""
+
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.socket = None
+
+    def check(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0 or self.stopped.is_set():
+            raise TimeoutError(TIMEOUT_MESSAGE)
+        return left
+
+    def connect(self, connection):
+        from urllib3.util.connection import allowed_gai_family
+
+        host, port = connection.host, connection.port
+        create_socket = socket.socket
+        proxy = getattr(connection, '_socks_options', None)
+        if proxy:
+            from socks import DEFAULT_PORTS, socksocket
+            host, port = proxy['proxy_host'], proxy['proxy_port'] or DEFAULT_PORTS[proxy['socks_version']]
+            create_socket = socksocket
+        # A DNS lookup cannot be interrupted portably. It runs on the reader thread and
+        # cannot open a socket after it returns if the deadline or Cancel has intervened.
+        self.check()
+        addresses = socket.getaddrinfo(host.strip('[]'), port, allowed_gai_family(), socket.SOCK_STREAM)
+        connect_until = min(self.deadline, time.monotonic() + connection.timeout)
+        last_error = None
+        for family, kind, protocol, _, address in addresses:
+            self.check()
+            sock = create_socket(family, kind, protocol)
+            tracked = False
+            try:
+                for option in connection.socket_options or ():
+                    sock.setsockopt(*option)
+                if connection.source_address:
+                    sock.bind(connection.source_address)
+                sock.setblocking(False)
+                try:
+                    socket.socket.connect(sock, address)
+                except BlockingIOError:
+                    while True:
+                        left = min(self.check(), connect_until - time.monotonic())
+                        if left <= 0:
+                            raise TimeoutError('Connecting to the download server timed out.')
+                        _, writable, failed = select.select([], [sock], [sock], min(left, 0.05))
+                        if writable or failed:
+                            error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                            if error:
+                                raise OSError(error, os.strerror(error))
+                            break
+                sock.settimeout(connection.timeout)
+                with self.lock:
+                    self.check()
+                    # TLS takes ownership of the original socket. Shutting down a duplicate
+                    # wakes its reads too, without touching the buffered response from here.
+                    self.socket = sock.dup()
+                    tracked = True
+                if proxy:
+                    proxy_type = proxy['socks_version']
+                    sock.set_proxy(proxy_type, host, port, proxy['rdns'], proxy['username'], proxy['password'])
+                    # TCP is already connected. Negotiate now that Cancel can close the socket.
+                    sock._proxy_negotiators[proxy_type](sock, connection.host, connection.port)
+                return sock
+            except OSError as exc:
+                if tracked:
+                    self.close_socket()
+                sock.close()
+                last_error = exc
+        raise last_error or OSError('No address for the download server.')
+
+    def close_socket(self):
+        with self.lock:
+            if self.socket is not None:
+                try:
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # already disconnected
+                finally:
+                    self.socket.close()
+                    self.socket = None
+
+    def stop(self):
+        self.stopped.set()
+        self.close_socket()
+
+    def watch(self, should_stop):
+        while not should_stop():
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                break
+            if self.stopped.wait(min(left, _STOP_POLL)):
+                return
+        self.stop()
+
+
+def _feed_adapter(limit):
+    """Keep requests' certificate and proxy handling, with a socket owned by the read."""
+    from requests.adapters import HTTPAdapter
+
+    class FeedAdapter(HTTPAdapter):
+        def _limit_connections(self, manager):
+            pools = {}
+            for scheme, pool in manager.pool_classes_by_scheme.items():
+                class Connection(pool.ConnectionCls):
+                    def _new_conn(self):
+                        return limit.connect(self)
+
+                class Pool(pool):
+                    ConnectionCls = Connection
+
+                pools[scheme] = Pool
+            manager.pool_classes_by_scheme = pools
+
+        def init_poolmanager(self, *args, **kwargs):
+            super().init_poolmanager(*args, **kwargs)
+            self._limit_connections(self.poolmanager)
+
+        def proxy_manager_for(self, proxy, **kwargs):
+            existing = proxy in self.proxy_manager
+            manager = super().proxy_manager_for(proxy, **kwargs)
+            if not existing:
+                self._limit_connections(manager)
+            return manager
+
+    return FeedAdapter(pool_connections=1, pool_maxsize=1)
 
 
 class _BodyReader(threading.Thread):
-    """Reads a reply's body on its own thread into a short queue, so the download notices a Cancel
-    within _STOP_POLL even while the server sends nothing (a read blocked on a stalled connection
-    cannot be woken from another thread on Windows). Once abandoned it reads no further: it ends when
-    its blocked read returns (data, or the read timeout) and closes the reply itself. It never touches
-    the file: the download closes that at once and its caller removes it."""
+    """Read on a helper thread so DNS cannot keep the caller waiting and output stays with the caller."""
 
-    def __init__(self, chunks):
+    def __init__(self, chunks, limit):
         super().__init__(name='client-download-reader', daemon=True)
-        self.chunks, self.reply = chunks, None
+        self.chunks = chunks
+        self.limit = limit
         self.items = queue.Queue(maxsize=_AHEAD)
-        self.abandoned = threading.Event()
 
     def run(self):
         last = _END
         try:
-            for chunk in self.chunks:
-                if not self._hand(chunk):
-                    return
+            with self.chunks() as chunks:
+                for chunk in chunks:
+                    if not self._hand(chunk):
+                        return
         except BaseException as e:  # noqa: BLE001 - handed to the download, which raises it
             last = e
-        finally:
-            if self.reply is not None:           # closed before the end is handed over
-                try:
-                    self.reply.close()
-                except Exception:  # noqa: BLE001 - closing a dead connection
-                    pass
         self._hand(last)
 
     def _hand(self, item):
-        while not self.abandoned.is_set():
+        while not self.limit.stopped.is_set():
             try:
                 self.items.put(item, timeout=_STOP_POLL)
                 return True
@@ -591,57 +796,90 @@ class _BodyReader(threading.Thread):
         return False
 
     def next(self, should_stop):
-        """The next chunk, _END, or the exception the read raised; None once `should_stop` says so."""
         while not should_stop():
+            left = self.limit.deadline - time.monotonic()
+            if left <= 0:
+                raise FeedError(TIMEOUT_MESSAGE)
             try:
-                return self.items.get(timeout=_STOP_POLL)
+                item = self.items.get(timeout=min(left, _STOP_POLL))
             except queue.Empty:
                 continue
+            if time.monotonic() >= self.limit.deadline:
+                raise FeedError(TIMEOUT_MESSAGE)
+            if should_stop():
+                return None
+            if isinstance(item, BaseException):
+                raise item
+            return item
         return None
 
 
 class Fetcher:
-    """HTTP GETs that stay on the trusted origin: redirects are followed by hand (three at most), each one
-    checked like the first address. `session` is a requests.Session (tests hand in a stand-in)."""
+    """HTTP GETs with one deadline through redirects and the entire body, on the trusted origin."""
 
-    TIMEOUT = (15, 60)
+    TIMEOUT = (15, 30)
+    FILE_LIST_TIMEOUT = 30
+    DOWNLOAD_TIMEOUT = 60 * 60
 
-    def __init__(self, src: Source, session=None):
+    def __init__(self, src: Source, session=None, *, timeout=None):
         self.src = src
-        if session is None:
-            import requests
-            session = requests.Session()
-            if src.test:
-                session.trust_env = False        # a proxy must not see the loopback stand-in
-        self.session = session
+        self.timeout = self.TIMEOUT if timeout is None else timeout
+        self._test_session = session
 
-    def _open(self, url, *, suffix):
+    @contextmanager
+    def _session(self, limit):
+        if self._test_session is not None:
+            yield lambda url: self._test_session.get(url, stream=True, allow_redirects=False, timeout=self.timeout,
+                                                     headers={'Cache-Control': 'no-cache'})
+            return
+        from requests import Request, Session
+
+        with Session() as session, closing(_feed_adapter(limit)) as adapter:
+            session.trust_env = not self.src.test       # a proxy must not see the loopback stand-in
+
+            def get(url):
+                request = session.prepare_request(Request('GET', url, headers={
+                    'Cache-Control': 'no-cache', 'Connection': 'close',
+                }))
+                settings = session.merge_environment_settings(request.url, {}, True, None, None)
+                # Session.send reads the body of a redirect even when redirects are disabled.
+                return adapter.send(request, timeout=self.timeout, **settings)
+
+            yield get
+
+    @contextmanager
+    def _open(self, url, *, suffix, limit):
         target = checked_url(url, self.src, suffix=suffix)
-        for _ in range(4):
-            try:
-                reply = self.session.get(target, stream=True, allow_redirects=False, timeout=self.TIMEOUT,
-                                         headers={'Cache-Control': 'no-cache'})
-            except Exception as e:  # noqa: BLE001 - requests' errors, said plainly
-                raise FeedError('Nucleus could not reach the download server. Check your internet connection '
-                                f'and try again. ({type(e).__name__})')
-            if reply.status_code in (301, 302, 303, 307, 308) and reply.headers.get('Location'):
-                from urllib.parse import urljoin
-                location = urljoin(target, reply.headers['Location'])
-                reply.close()
-                target = checked_url(location, self.src, suffix=suffix)
-                continue
-            if reply.status_code != 200:
-                reply.close()
-                raise FeedError(f'The download server answered HTTP {reply.status_code}. Try again later.')
-            return reply
+        with self._session(limit) as get:
+            for _ in range(4):
+                limit.check()
+                try:
+                    reply = get(target)
+                except FeedError:
+                    raise
+                except Exception as e:  # noqa: BLE001 - requests' errors, said plainly
+                    raise FeedError('Nucleus could not reach the download server. Check your internet connection '
+                                    f'and try again. ({type(e).__name__})') from e
+                try:
+                    with closing(reply):
+                        if reply.status_code in (301, 302, 303, 307, 308) and reply.headers.get('Location'):
+                            target = checked_url(urljoin(target, reply.headers['Location']), self.src, suffix=suffix)
+                            continue
+                        if reply.status_code != 200:
+                            raise FeedError(f'The download server answered HTTP {reply.status_code}. Try again later.')
+                        yield reply
+                        return
+                finally:
+                    limit.close_socket()
         raise FeedError('The download server redirected too many times.')
 
     @staticmethod
-    def _chunks(reply, size):
+    def _chunks(reply, size, limit):
         """The body of `reply` in chunks of `size`. A connection that drops or stalls partway (requests'
         ChunkedEncodingError, ConnectionError, a read timeout) is a FeedError that says to try again."""
         body = reply.iter_content(size)
         while True:
+            limit.check()
             try:
                 chunk = next(body)
             except StopIteration:
@@ -651,43 +889,60 @@ class Fetcher:
                                 f'Try again. ({type(e).__name__})') from e
             yield chunk
 
-    def get_bytes(self, url, *, limit, suffix=None) -> bytes:
-        """The body of `url`, at most `limit` bytes (FeedError beyond)."""
-        reply = self._open(url, suffix=suffix)
+    @contextmanager
+    def _reader(self, url, size, *, suffix, deadline, should_stop, expected=None):
+        if should_stop():
+            yield iter((None,))
+            return
+        limit = _ConnectionLimit(deadline)
+
+        @contextmanager
+        def open_body():
+            with self._open(url, suffix=suffix, limit=limit) as reply:
+                declared = reply.headers.get('Content-Length')
+                if expected is not None and declared is not None and declared.isdigit() and int(declared) != expected:
+                    raise FeedError('The download is not the size the client feed names. Nothing was installed.')
+                def chunks():
+                    if expected is not None:
+                        yield _HEADERS           # the download can now open the output file
+                    yield from self._chunks(reply, size, limit)
+                yield chunks()
+
+        reader = _BodyReader(open_body, limit)
+        threading.Thread(target=limit.watch, args=(should_stop,), name='client-download-deadline', daemon=True).start()
+        reader.start()
         try:
+            yield iter(lambda: reader.next(should_stop), _END)
+        finally:
+            limit.stop()
+
+    def get_bytes(self, url, *, limit, suffix=None, deadline=None, should_stop=lambda: False) -> bytes | None:
+        """Read up to `limit` bytes. A cancellable read returns None on Cancel."""
+        if deadline is None:
+            deadline = time.monotonic() + self.FILE_LIST_TIMEOUT
+        with self._reader(url, 64 * 1024, suffix=suffix, deadline=deadline, should_stop=should_stop) as chunks:
             data = bytearray()
-            for chunk in self._chunks(reply, 64 * 1024):
+            for chunk in chunks:
+                if chunk is None:
+                    return None
                 data += chunk
                 if len(data) > limit:
                     raise FeedError('The download server sent more than the client feed allows.')
             return bytes(data)
-        finally:
-            reply.close()
 
     def download(self, url, path: Path, *, size, sha256, should_stop=lambda: False, progress=None, suffix=None):
         """Stream `url` into the new file `path`: never more than `size` bytes, its SHA-256 compared at the
-        end. Returns False when `should_stop` said so, within _STOP_POLL even while the server sends
-        nothing (the body is read on a _BodyReader thread; the partial file is closed and left for the
-        caller). FeedError when the length or hash is not the feed's."""
-        reply = self._open(url, suffix=suffix)
-        reader = None
-        try:
-            declared = reply.headers.get('Content-Length')
-            if declared is not None and declared.isdigit() and int(declared) != size:
-                raise FeedError('The download is not the size the client feed names. Nothing was installed.')
+        end. Returns False on Cancel, leaving any partial file closed for the caller to remove."""
+        deadline = time.monotonic() + self.DOWNLOAD_TIMEOUT
+        with self._reader(url, _CHUNK, suffix=suffix, deadline=deadline, should_stop=should_stop,
+                          expected=size) as chunks:
             digest, count = hashlib.sha256(), 0
+            if next(chunks) is None:
+                return False
             with open(path, 'xb') as out:
-                reader = _BodyReader(self._chunks(reply, _CHUNK))
-                reader.reply = reply             # from here on the reader closes it, on its own thread
-                reader.start()
-                while True:
-                    chunk = reader.next(should_stop)
+                for chunk in chunks:
                     if chunk is None:
                         return False
-                    if chunk is _END:
-                        break
-                    if isinstance(chunk, BaseException):
-                        raise chunk
                     count += len(chunk)
                     if count > size:
                         raise FeedError('The download is larger than the client feed says. Nothing was installed.')
@@ -701,23 +956,21 @@ class Fetcher:
                 raise FeedError('The download is not the one the client feed names (its SHA-256 differs). '
                                 'Nothing was installed.')
             return True
-        finally:
-            if reader is None:
-                reply.close()
-            else:
-                reader.abandoned.set()           # it stops at its next chunk or read timeout
 
 
-def fetch_offer(fetcher: Fetcher) -> Offer:
+def fetch_offer(fetcher: Fetcher, *, deadline=None, should_stop=lambda: False) -> Offer | None:
     """The signed, checked offer of the feed `fetcher` reads."""
-    import time
     url = fetcher.src.feed_url
     sep = '&' if '?' in url else '?'
-    data = fetcher.get_bytes(f'{url}{sep}t={int(time.time())}', limit=MAX_FEED_BYTES)   # past any cache
-    return read_feed(data, fetcher.src)
+    data = fetcher.get_bytes(f'{url}{sep}t={int(time.time())}', limit=MAX_FEED_BYTES, deadline=deadline,
+                             should_stop=should_stop)
+    return read_feed(data, fetcher.src) if data is not None else None
 
 
-def fetch_file_list(fetcher: Fetcher, offer: Offer) -> FileList:
-    data = fetcher.get_bytes(offer.manifest_url, limit=offer.manifest_size, suffix='.json')
+def fetch_file_list(fetcher: Fetcher, offer: Offer, *, deadline=None, should_stop=lambda: False) -> FileList | None:
+    data = fetcher.get_bytes(offer.manifest_url, limit=offer.manifest_size, suffix='.json',
+                             deadline=deadline, should_stop=should_stop)
+    if data is None:
+        return None
     check_bytes(data, offer.manifest_size, offer.manifest_sha256, 'file list')
     return read_manifest(data, offer)

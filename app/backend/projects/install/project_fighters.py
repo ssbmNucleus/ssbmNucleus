@@ -11,14 +11,16 @@ import json
 from pathlib import Path
 
 from core.constants import CHAR_PREFIXES, VANILLA_CSS_COLOR_ORDER
+from core.safe_extract import member_parts
 from core.state import get_current_project_path
+from mexcli.project import fighter_files
 
 
-def find_fighter_json_by_name(fighter_name):
+def find_fighter_json_by_name(fighter_name, *, project_path=None, unique=False):
     """Find fighter JSON file by scanning data/fighters/ directory.
     Returns (path, data) tuple or (None, None) if not found.
     This avoids calling MexCLI which can cause file locking issues."""
-    current_project_path = get_current_project_path()
+    current_project_path = project_path or get_current_project_path()
     if current_project_path is None:
         return None, None
 
@@ -27,17 +29,47 @@ def find_fighter_json_by_name(fighter_name):
         return None, None
 
     # Scan the project's fighter JSON files to find matching name
-    from mexcli.project import fighter_files
+    match = (None, None)
     for json_file in fighter_files(current_project_path):
         try:
-            with open(json_file, 'r', encoding='utf-8') as f:
+            with open(json_file, 'r', encoding='utf-8-sig') as f:
                 data = json.load(f)
-                if data.get('name', '').lower() == fighter_name.lower():
-                    return json_file, data
+                if isinstance(data, dict) and str(data.get('name', '')).casefold() == fighter_name.casefold():
+                    if not unique:
+                        return json_file, data
+                    if match[0] is not None:
+                        raise ValueError(f'More than one fighter is named {fighter_name}. Give each fighter a unique name first.')
+                    match = (json_file, data)
         except (json.JSONDecodeError, IOError):
             continue
 
-    return None, None
+    return match
+
+
+def fighter_extra_dat(character, type_config, project_path, fighter_id=None):
+    """Use the exact fighter data path the selected fighter registers with m-ex."""
+    if fighter_id is None:
+        _, fighter = find_fighter_json_by_name(character, project_path=project_path, unique=True)
+    else:
+        slots = fighter_files(project_path)
+        slot = str(fighter_id)
+        if not slot.isascii() or not slot.isdecimal() or len(slot) > 8 or int(slot) >= len(slots):
+            raise ValueError('Choose a fighter slot from the open project and try again.')
+        fighter = json.loads(slots[int(slot)].read_text(encoding='utf-8-sig'))
+        if not isinstance(fighter, dict) or str(fighter.get('name')).casefold() != character.casefold():
+            raise ValueError('The selected fighter slot changed. Select the fighter again and retry.')
+    files = (fighter or {}).get('files') or {}
+    filename = files.get('fighterDataPath')
+    if not filename:
+        raise FileNotFoundError(f'The project has no fighter data file registered for {character}.')
+    symbol = (type_config.get('model_path') or '').split('/')[0]
+    if symbol and files.get('fighterDataSymbol') != symbol:
+        raise ValueError(f'This Extra needs the original {character} article layout. Choose a compatible fighter in the project.')
+    files_dir = (Path(project_path).parent / 'files').resolve()
+    dat_path = files_dir.joinpath(*member_parts(filename)).resolve()
+    if not dat_path.is_relative_to(files_dir) or not dat_path.is_file():
+        raise FileNotFoundError(f'The project is missing the fighter data file registered for {character}.')
+    return dat_path
 
 
 def vanilla_replacement_target(fighter, costume):

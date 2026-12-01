@@ -145,8 +145,9 @@ test('a page the main process refuses gets no secrets, and a failing IPC does no
   assert.equal(loadPreload(['electron'], () => '', { backendToken: 7 }).bridge.uiApprovalKey, '');
 });
 
-test('Export Vault asks main for its save dialog and passes nothing, no URL or token', async () => {
+test('Export Vault asks main for its save dialog and passes only which export it is, no URL or token', async () => {
   const { bridge, calls } = loadPreload([], () => '', { backendToken: 'synthetic-session-token' });
-  await bridge.saveVaultBackupDialog('ignored');
-  assert.deepEqual(calls, [['save-vault-backup-dialog']]);
+  await bridge.saveVaultBackupDialog('https://example.invalid/?token=synthetic-session-token');
+  await bridge.saveVaultBackupDialog('skins');
+  assert.deepEqual(calls, [['save-vault-backup-dialog', undefined], ['save-vault-backup-dialog', 'skins']]);
 });

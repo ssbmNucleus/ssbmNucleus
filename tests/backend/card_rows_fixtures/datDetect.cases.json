@@ -1,0 +1,107 @@
+{
+ "about": "Synthetic DAT headers. datDetect.test.js and scripts/test_card_index_backfill.py both check their detector against these; written by a one-off script, edit by hand.",
+ "cases": [
+  {
+   "name": "Dr. Mario costume in a nested zip, color from the symbol",
+   "filename": "Designer Doc/PlDrBk Doc Jncos.dat",
+   "base64": "AAAAfgAAABAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAG1BseURybWFyaW81S0JrX1NoYXJlX2pvaW50AFBseURybWFyaW81S0JrX1NoYXJlX21hdGFuaW1fam9pbnQA",
+   "expected": {
+    "character": "Dr. Mario",
+    "color": "Black",
+    "symbol": "PlyDrmario5KBk_Share_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "Fox's fighter data file is not a costume",
+   "filename": "PlFx.dat",
+   "base64": "AAAAQgAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmdERhdGFGb3gA",
+   "expected": {
+    "character": "Fox",
+    "color": null,
+    "symbol": "ftDataFox",
+    "is_costume": false,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "reference nodes sit before the string table",
+   "filename": "PlFxRe.dat",
+   "base64": "AAAAawAAABAAAAADAAAAAQAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUGx5Rm94NUtSZV9TaGFyZV9qb2ludAA=",
+   "expected": {
+    "character": "Fox",
+    "color": "Red",
+    "symbol": "PlyFox5KRe_Share_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "no color code in the symbol: Default",
+   "filename": "PlCaNr.dat",
+   "base64": "AAAAUQAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlDYXB0YWluNUtfU2hhcmVfam9pbnQA",
+   "expected": {
+    "character": "Captain Falcon",
+    "color": "Default",
+    "symbol": "PlyCaptain5K_Share_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "Nana",
+   "filename": "Ice Climbers/PlNnWh.dat",
+   "base64": "AAAAUAAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlOYW5hNUtXaF9TaGFyZV9qb2ludAA=",
+   "expected": {
+    "character": "Ice Climbers (Nana)",
+    "color": "White",
+    "symbol": "PlyNana5KWh_Share_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": true
+   }
+  },
+  {
+   "name": "color from the file name",
+   "filename": "marth gr.dat",
+   "base64": "AAAAVgAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlNYXJzNUtfU2hhcmVfbWF0YW5pbV9qb2ludAA=",
+   "expected": {
+    "character": "Marth",
+    "color": "Green",
+    "symbol": "PlyMars5K_Share_matanim_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "Mario is not Dr. Mario",
+   "filename": "PlMrRe.dat",
+   "base64": "AAAAUQAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlNYXJpbzVLUmVfU2hhcmVfam9pbnQA",
+   "expected": {
+    "character": "Mario",
+    "color": "Red",
+    "symbol": "PlyMario5KRe_Share_joint",
+    "is_costume": true,
+    "is_ice_climbers_nana": false
+   }
+  },
+  {
+   "name": "a fighter the game does not have",
+   "filename": "PlSnNr.dat",
+   "base64": "AAAAUQAAABAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlTb25pYzVLTnJfU2hhcmVfam9pbnQA",
+   "expected": null
+  },
+  {
+   "name": "shorter than a header",
+   "filename": "PlFxNr.dat",
+   "base64": "AAAAAAAAAAAAAAAAAAAAAA==",
+   "expected": null
+  },
+  {
+   "name": "a header that points past the end",
+   "filename": "PlFxNr.dat",
+   "base64": "AAAATwD///8AAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABQbHlGb3g1S05yX1NoYXJlX2pvaW50AA==",
+   "expected": null
+  }
+ ]
+}

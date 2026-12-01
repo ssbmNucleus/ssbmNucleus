@@ -76,7 +76,7 @@ def test_chat_preflight_rejects_the_nested_bomb(tmp_path):
     """
     path = tmp_path / 'mod.zip'
     path.write_bytes(_nested_fighter_package_bomb())
-    with pytest.raises(ValueError, match='safety-check limit'):
+    with pytest.raises(ValueError, match='website import safety limit'):
         website_safety.inspect_archive(path)
 
 
@@ -161,7 +161,7 @@ def test_a_deeper_fixture_is_refused_rather_than_silently_skipped(tmp_path):
     package = _zip_bytes({'fighter.yml': b'name: Deep', 'costume.zip': costume})
     path = tmp_path / 'mod.zip'
     path.write_bytes(_nest(package, 3))
-    with pytest.raises(ValueError, match='nests archives deeper|safety-check limit'):
+    with pytest.raises(ValueError, match='nests archives deeper|website import safety limit'):
         website_safety.inspect_archive(path)
 
 
@@ -217,7 +217,7 @@ def test_the_same_siblings_are_refused_once_the_cap_is_below_their_sum(tmp_path)
     path.write_bytes(_zip_bytes({'one.zip': inner_one, 'two.zip': inner_two}))
     budget = website_safety.download_budget()
     budget.max_bytes = 4 * 1024 * 1024 + 512 * 1024   # fits one, not two
-    with pytest.raises(ValueError, match='safety-check limit'):
+    with pytest.raises(ValueError, match='website import safety limit'):
         website_safety.inspect_archive(path, budget=budget)
 
 
@@ -309,7 +309,7 @@ def test_two_identical_siblings_cost_twice(tmp_path):
     path.write_bytes(_zip_bytes({'one.zip': inner, 'two.zip': inner}))
     budget = website_safety.download_budget()
     budget.max_bytes = int(4.5 * 1024 * 1024)
-    with pytest.raises(ValueError, match='safety-check limit'):
+    with pytest.raises(ValueError, match='website import safety limit'):
         website_safety.inspect_archive(path, budget=budget)
 
 

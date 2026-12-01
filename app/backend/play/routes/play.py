@@ -2,30 +2,45 @@
 Play routes (the engines are play/shelf.py, play/client.py, play/launch.py).
 
 GET    /api/play/shelf                 the shelf: every entry, plus what Play needs to know to start one
-GET    /api/play/client                the client games start from (the hand-picked folder, else the installed
-                                       Nucleus) and whether it is usable
-POST   /api/play/client                {folder}: verify and save a hand-picked folder ('' forgets it)
-POST   /api/play/client/verify         {folder}: verify without saving
 GET    /api/play/client/managed        the Nucleus client Play installs itself (play/managed.py status): not
                                        installed, installing (progress), installed (version), update
                                        available, failed (reason). Reads no network
 POST   /api/play/client/managed/check  {force}: read the signed client feed now (at most every 30 minutes
                                        unless force) and answer the status
 POST   /api/play/client/managed/install  install the newest Nucleus (a play_client_install job)
-POST   /api/play/client/managed/update   update the installed Nucleus (the same job; the installed one plays on)
+POST   /api/play/client/managed/update   update the installed Nucleus (the same job)
 POST   /api/play/client/managed/cancel   stop the running install or update (what it downloaded is removed)
+POST   /api/play/iso                   {path}: verify the Melee ISO (MD5) and record it as the disc games start
+POST   /api/play/iso/detect            look for it where first-time setup looks (Slippi Dolphin's ISO folder)
+                                       and record it when found; answers {found, retailIso, slippiPath}
 GET    /api/play/account               the Slippi account the games sign in with (name and code only)
-POST   /api/play/launch/<id>           {target, slippiPath}: start a play_launch job
+GET    /api/play/accounts              that account and every Slippi account Play remembers (play/accounts.py):
+                                       {active, accounts, chosen, busy, busyReason}; names and codes only.
+                                       Stores an account seen for the first time
+POST   /api/play/accounts/check        look again for a new account (the Slippi Launcher's file), also one
+                                       that was forgotten; answers the same
+POST   /api/play/accounts/active       {id}: the remembered account games sign in with from now on; 409
+                                       while a game runs
+DELETE /api/play/accounts/<id>         forget a remembered account that is not the active one (Play's own
+                                       copy only)
+POST   /api/play/launch/<id>           {target, slippiPath}: start a play_launch job; 409 client_update_required
+                                       with the verified offer if the managed client must be updated
+GET    /api/play/audio                 the game's volume and music mute state
+PATCH  /api/play/audio                 {volume?, music_muted?}: save audio preferences for the game
 POST   /api/play/settings-window       open the game's own settings window (a play_launch job)
 GET    /api/play/replay                whether a Tracker replay can be watched in Melee Unlocked now
-POST   /api/play/replay                {path}: watch a Tracker replay there (a play_launch job)
-POST   /api/play/reveal/<id>           open an entry's data folder (saves, log, crash files)
-POST   /api/play/shelf/add             {artifactId | patchId | bundleId, name, description, replace}: put a
-                                       finished export, or a Vault patch or bundle, on the shelf
+POST   /api/play/replay                {path}: watch a Tracker replay there (same launch check)
+POST   /api/play/reveal                open the games' data folder (one folder per game: saves, log, crash files)
+GET    /api/play/crash-report/<job>    what a report of that crash (an ended play_launch job) would send,
+                                       and whether it was sent already. Sends nothing
+POST   /api/play/crash-report/<job>    {appVersion}: send it to the developer through the app's report
+                                       pipeline (play/crash_report.py), once per crash
+GET    /api/play/report                preview a card's last session, or the last game played
+POST   /api/play/shelf/add             {project | patchId | bundleId, name, description, replace}:
+                                       put the current project or a Vault patch or bundle on the shelf
                                        (a shelf_add job, play/adding.py); multipart with a `cover`
                                        picture when one was chosen. 409 code already_on_shelf when
                                        an added game has that name; `replace` (its id) replaces it
-GET    /api/play/shelf/same?name=      the added game a new one of that name would replace, or null
 PATCH  /api/play/shelf/<id>          {name, description, engine}: rename or describe an added game,
                                      or choose its engine ('auto', 'source', 'compat')
 DELETE /api/play/shelf/<id>            remove an added game, its disc and its saves
@@ -48,7 +63,7 @@ from flask import Blueprint, jsonify, request, send_file
 
 from core import jobs, ui_channel
 from core.child_env import child_environment
-from play import adding, client, launch, managed, routing, shelf
+from play import accounts, adding, client, crash_report, launch, managed, project, report, routing, shelf
 
 logger = logging.getLogger(__name__)
 
@@ -78,10 +93,12 @@ def _body():
     return body if isinstance(body, dict) else {}
 
 
-def _platform():
-    if client.supported():
-        return {'supported': True, 'message': None}
-    return {'supported': False, 'message': 'Nucleus Unlocked is Windows only for now.'}
+def _retail_iso():
+    """The user's Melee disc as the page shows it: in use (`path`), or recorded but gone (`missing`)."""
+    disc = launch.retail_iso()
+    gone = None if disc is not None else launch.missing_iso()   # a recorded disc whose file is no longer there
+    return {'set': disc is not None, 'path': str(disc) if disc is not None else None,
+            'missing': str(gone) if gone is not None else None}
 
 
 @play_bp.route('/api/play/shelf', methods=['GET'])
@@ -91,40 +108,40 @@ def get_shelf():
         entries = [routing.with_engine(shelf.public(e), e, folder) for e in shelf.entries()]
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
-    has_disc = launch.retail_iso() is not None
-    gone = None if has_disc else launch.missing_iso()   # a recorded disc whose file is no longer there
     for entry in entries:
         if entry['id'] == shelf.VANILLA_ID:
-            entry['hasCover'] = has_disc        # the disc's banner, read when it is first asked for
-    return jsonify({'success': True, 'entries': entries, 'platform': _platform(),
-                    'client': client.status(), 'managed': managed.status(),
-                    'retailIso': {'set': has_disc, 'missing': str(gone) if gone is not None else None},
-                    'gameSettings': shelf.game_settings_status(folder),
+            entry['hasCover'] = launch.retail_iso() is not None   # the disc's banner, read when it is first asked for
+    status = managed.status(with_platform=True)
+    return jsonify({'success': True, 'entries': entries, 'platform': status.pop('platform'),
+                    'client': client.status(), 'managed': status,
+                    'retailIso': _retail_iso(),
                     'running': launch.running_entry()})
 
 
-@play_bp.route('/api/play/client', methods=['GET'])
-def get_client():
-    return jsonify({'success': True, 'client': client.status()})
-
-
-@play_bp.route('/api/play/client', methods=['POST'])
-def set_client():
+@play_bp.route('/api/play/iso', methods=['POST'])
+def set_iso():
     refused = _window_only()
     if refused:
         return refused
     try:
-        return jsonify({'success': True, 'client': client.save(_body().get('folder'))})
-    except client.ClientError as e:
-        return _error(str(e))
+        launch.set_retail_iso(_body().get('path'))
+    except launch.PlayError as e:
+        return _error(str(e), e.status)
+    return jsonify({'success': True, 'retailIso': _retail_iso()})
 
 
-@play_bp.route('/api/play/client/verify', methods=['POST'])
-def verify_client():
+@play_bp.route('/api/play/iso/detect', methods=['POST'])
+def detect_iso():
     refused = _window_only()
     if refused:
         return refused
-    return jsonify({'success': True, **client.verify(_body().get('folder'))})
+    try:
+        seen = launch.detect_retail_iso()
+    except Exception:  # noqa: BLE001 - nothing found: the card's button opens the file picker instead
+        logger.warning('Play: looking for the Melee ISO failed', exc_info=True)
+        seen = {'found': False, 'slippiPath': None, 'problem': None}
+    return jsonify({'success': True, 'found': seen['found'], 'slippiPath': seen.get('slippiPath'),
+                    'problem': seen.get('problem'), 'retailIso': _retail_iso()})
 
 
 @play_bp.route('/api/play/client/managed', methods=['GET'])
@@ -170,8 +187,57 @@ def managed_cancel():
     return jsonify({'success': True, 'cancelled': managed.cancel()})
 
 
+def _accounts(**how):
+    """accounts.listing for an answer. A store that cannot be read is an empty one (and the reason is
+    not logged with a traceback: it could carry a line of an account file)."""
+    try:
+        return accounts.listing(**how)
+    except Exception as e:  # noqa: BLE001
+        logger.warning('Play: the remembered Slippi accounts could not be read (%s)', type(e).__name__)
+        return {'active': None, 'accounts': [], 'chosen': False, 'busy': False, 'busyReason': None}
+
+
+@play_bp.route('/api/play/accounts', methods=['GET'])
+def get_accounts():
+    return jsonify({'success': True, **_accounts()})
+
+
+@play_bp.route('/api/play/accounts/check', methods=['POST'])
+def check_accounts():
+    refused = _window_only()
+    if refused:
+        return refused
+    return jsonify({'success': True, **_accounts(asked=True)})
+
+
+@play_bp.route('/api/play/accounts/active', methods=['POST'])
+def choose_account():
+    refused = _window_only()
+    if refused:
+        return refused
+    try:
+        return jsonify({'success': True, **accounts.choose(_body().get('id'))})
+    except accounts.AccountError as e:
+        return _error(str(e), e.status)
+
+
+@play_bp.route('/api/play/accounts/<account_id>', methods=['DELETE'])
+def forget_account(account_id):
+    refused = _window_only()
+    if refused:
+        return refused
+    try:
+        return jsonify({'success': True, **accounts.forget(account_id)})
+    except accounts.AccountError as e:
+        return _error(str(e), e.status)
+
+
 @play_bp.route('/api/play/account', methods=['GET'])
 def account():
+    active = _accounts(check=False)['active']
+    if active:
+        return jsonify({'success': True, 'signedIn': True, 'displayName': active['displayName'],
+                        'connectCode': active['connectCode']})
     from tracker.store.identity import get_netplay_identity
     try:
         identity = get_netplay_identity()
@@ -195,10 +261,36 @@ def launch_entry(entry_id):
     try:
         job_id = launch.launch(entry_id, target=target, slippi_path=body.get('slippiPath'))
         return jsonify({'success': True, 'job_id': job_id})
+    except managed.UpdateRequired as e:
+        return _error(str(e), 409, code='client_update_required', offer=e.offer,
+                      verifiedAt=e.verified_at, verdictAt=e.at)
     except jobs.JobBusy as busy:
         return _error('A game is already running. Close it first.', 409, job_id=busy.job_id)
     except (launch.PlayError, shelf.ShelfError) as e:
         return _error(str(e), e.status)
+
+
+@play_bp.route('/api/play/audio', methods=['GET', 'PATCH'])
+def game_audio():
+    changes = None
+    if request.method == 'PATCH':
+        refused = _window_only()
+        if refused:
+            return refused
+        changes = _body()
+        if not changes or changes.keys() - {'volume', 'music_muted'}:
+            return _error('Send volume or music_muted to change game audio.')
+        if 'volume' in changes and (type(changes['volume']) is not int or not 0 <= changes['volume'] <= 100):
+            return _error('Volume must be a whole number from 0 to 100.')
+        if 'music_muted' in changes and (type(changes['music_muted']) is not int or changes['music_muted'] not in (0, 1)):
+            return _error('Music mute must be 0 for on or 1 for off.')
+    try:
+        return jsonify({'success': True, **launch.game_audio(changes)})
+    except (launch.PlayError, shelf.ShelfError) as e:
+        return _error(str(e), e.status)
+    except OSError:
+        logger.exception('Play: could not access the game audio settings')
+        return _error('Could not save game audio.' if changes else 'Could not read game audio.', 500)
 
 
 @play_bp.route('/api/play/settings-window', methods=['POST'])
@@ -209,7 +301,11 @@ def settings_window():
     try:
         return jsonify({'success': True, 'job_id': launch.open_settings_window()})
     except jobs.JobBusy as busy:
-        return _error("A game is running. Its settings are in the game's own menu (F1).", 409, job_id=busy.job_id)
+        running = jobs.active_job(launch.LAUNCH_KIND)
+        if running is not None and running.params.get('settingsWindow'):
+            return _error('The game settings window is already open. Look for it in the taskbar.', 409,
+                          job_id=busy.job_id)
+        return _error("A game is running. Close it to change its settings.", 409, job_id=busy.job_id)
     except launch.PlayError as e:
         return _error(str(e), e.status)
 
@@ -217,7 +313,7 @@ def settings_window():
 @play_bp.route('/api/play/replay', methods=['GET'])
 def replay_status():
     if not client.supported():
-        return jsonify({'success': True, 'available': False, 'reason': 'Nucleus Unlocked is Windows only for now.'})
+        return jsonify({'success': True, 'available': False, 'reason': client.UNSUPPORTED})
     return jsonify({'success': True, **launch.replay_status()})
 
 
@@ -228,33 +324,73 @@ def watch_replay():
         return refused
     try:
         return jsonify({'success': True, 'job_id': launch.watch_replay(_body().get('path'))})
+    except managed.UpdateRequired as e:
+        return _error(f'{e} Open Unlocked, then Games, to update the client.',
+                      409, code='client_update_required', offer=e.offer, verifiedAt=e.verified_at, verdictAt=e.at)
     except jobs.JobBusy as busy:
         return _error('A game is running. Close it first.', 409, job_id=busy.job_id)
     except launch.PlayError as e:
         return _error(str(e), e.status)
 
 
-@play_bp.route('/api/play/reveal/<entry_id>', methods=['POST'])
-def reveal(entry_id):
+@play_bp.route('/api/play/reveal', methods=['POST'])
+def reveal():
+    refused = _window_only()
+    if refused:
+        return refused
+    folder = shelf.play_root() / shelf.DATA_DIR
+    path = os.path.normpath(str(folder))
+    error = f'Could not open the data folder. You can open it here: {path}'
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == 'win32':
+            # Explorer can return a nonzero status even when it hands the folder to the shell.
+            subprocess.Popen(['explorer', path], env=child_environment())
+        else:
+            opener = 'open' if sys.platform == 'darwin' else 'xdg-open'
+            process = subprocess.Popen([opener, path], env=client.program_environment(),
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if process.wait(timeout=10) != 0:
+                return _error(error, 500)
+    except OSError:
+        return _error(error, 500)
+    except subprocess.TimeoutExpired:
+        return _error(f'Could not confirm the data folder opened. You can open it here: {path}', 500)
+    return jsonify({'success': True})
+
+
+@play_bp.route('/api/play/crash-report/<job_id>', methods=['GET'])
+def crash_report_preview(job_id):
+    try:
+        return jsonify({'success': True, **crash_report.preview(job_id, given_app_version=request.args.get('appVersion'))})
+    except crash_report.CrashReportError as e:
+        return _error(str(e), e.status, **e.extra)
+
+
+@play_bp.route('/api/play/crash-report/<job_id>', methods=['POST'])
+def crash_report_send(job_id):
     refused = _window_only()
     if refused:
         return refused
     try:
-        folder = shelf.data_dir(shelf.get(entry_id))
+        return jsonify({'success': True, **crash_report.send(job_id, given_app_version=_body().get('appVersion'))})
+    except crash_report.CrashReportError as e:
+        return _error(str(e), e.status, **e.extra)
+    except Exception:  # noqa: BLE001 - the card says it failed and offers to try again
+        logger.error('Play: the crash report could not be sent', exc_info=True)
+        return _error('The crash report could not be sent.', 500)
+
+
+@play_bp.route('/api/play/report', methods=['GET'])
+def game_report_preview():
+    try:
+        preview, _bundle = report.collect(request.args.get('entryId'))
+        return jsonify({'success': True, **preview})
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = os.path.normpath(str(folder))
-    if sys.platform == 'win32':
-        subprocess.Popen(['explorer', path], env=child_environment())
-    elif sys.platform == 'darwin':
-        subprocess.Popen(['open', path], env=child_environment())
-    else:
-        subprocess.Popen(['xdg-open', path], env=child_environment())
-    return jsonify({'success': True})
 
 
-_ADD_FIELDS = ('artifactId', 'patchId', 'bundleId', 'name', 'description', 'replace')
+_ADD_FIELDS = ('artifactId', 'patchId', 'bundleId', 'name', 'description', 'replace', 'project', 'kitPath', 'gccBin')
 _TOO_LARGE = f'That picture is too large. The limit is {shelf.MAX_COVER_BYTES // (1024 * 1024)} MB.'
 
 
@@ -282,31 +418,28 @@ def add_entry():
         body, cover = _add_request()
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
-    sources = [key for key in ('artifactId', 'patchId', 'bundleId') if body.get(key) is not None]
-    if len(sources) != 1:
-        return _error('Say which export, Vault patch or Vault bundle to add.')
+    sources = [key for key in ('patchId', 'bundleId', 'project') if body.get(key) is not None]
+    # artifactId was Add Mod Disc (removed); refuse it even beside a supported source.
+    if body.get('artifactId') is not None or len(sources) != 1:
+        return _error('Say which project, Vault patch or Vault bundle to add.')
     common = {'name': body.get('name'), 'description': body.get('description'), 'cover': cover,
               'replace': body.get('replace')}
     try:
-        if sources[0] == 'artifactId':
-            job_id = adding.start(body['artifactId'], **common)
+        if sources[0] == 'project':
+            if body['project'] != 'current':
+                return _error('Choose the open project from its Export screen.')
+            job_id = project.start(name=common['name'], description=common['description'], cover=cover,
+                                   kit=body.get('kitPath'), gcc=body.get('gccBin'))
         else:
             job_id = adding.start_from_vault('patch' if sources[0] == 'patchId' else 'bundle', body[sources[0]],
                                              **common)
         return jsonify({'success': True, 'job_id': job_id})
     except jobs.JobBusy as busy:
         return _error('A game is already being added to the shelf. Wait for it to finish.', 409, job_id=busy.job_id)
+    except launch.PlayError as e:
+        return _error(str(e), e.status)
     except shelf.ShelfError as e:
         return _error(str(e), e.status, **e.details())
-
-
-@play_bp.route('/api/play/shelf/same', methods=['GET'])
-def same_game():
-    """The added game a new one called `name` would replace (the export page asks before it builds)."""
-    existing = shelf.same_game(request.args.get('name', ''))
-    if existing is not None:
-        existing = {**existing, 'running': existing['id'] == launch.running_entry()}
-    return jsonify({'success': True, 'existing': existing})
 
 
 @play_bp.route('/api/play/shelf/<entry_id>', methods=['PATCH'])

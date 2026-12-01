@@ -1,5 +1,5 @@
 """Account blueprint — /api/account: the Discord sign-in the backend holds (shared/account/).
-Settings > Files & setup > Account signs in and out here and the Upload tab reads the account as a
+Settings > Account signs in and out here and the Upload tab reads the account as a
 publishing identity. Not gated: publishing and bug reports use it."""
 
 from flask import Blueprint, jsonify

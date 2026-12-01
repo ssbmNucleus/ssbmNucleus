@@ -183,10 +183,10 @@ export const EXTRA_TYPES = {
       targetFile: 'PlMs.dat',
       icon: 'sword',
       offsets: {
-        inner: { start: 0x394A, size: 3, format: 'RGB' },
-        outer: { start: 0x394E, size: 3, format: 'RGB' },
-        alpha_blade: { start: 0x3948, size: 1, format: 'BYTE' },
-        alpha_tail: { start: 0x3949, size: 1, format: 'BYTE' }
+        inner: { size: 3, format: 'RGB' },
+        outer: { size: 3, format: 'RGB' },
+        alpha_blade: { size: 1, format: 'BYTE' },
+        alpha_tail: { size: 1, format: 'BYTE' }
       },
       vanilla: {
         inner: '00FFFF',     // Cyan
@@ -208,10 +208,10 @@ export const EXTRA_TYPES = {
       targetFile: 'PlFe.dat',
       icon: 'sword',
       offsets: {
-        inner: { start: 0x3AA2, size: 3, format: 'RGB' },
-        outer: { start: 0x3AA6, size: 3, format: 'RGB' },
-        alpha_blade: { start: 0x3AA0, size: 1, format: 'BYTE' },
-        alpha_tail: { start: 0x3AA1, size: 1, format: 'BYTE' }
+        inner: { size: 3, format: 'RGB' },
+        outer: { size: 3, format: 'RGB' },
+        alpha_blade: { size: 1, format: 'BYTE' },
+        alpha_tail: { size: 1, format: 'BYTE' }
       },
       vanilla: {
         inner: 'EB7850',     // Orange
@@ -233,10 +233,10 @@ export const EXTRA_TYPES = {
       targetFile: 'PlLk.dat',
       icon: 'sword',
       offsets: {
-        inner: { start: 0x35EE, size: 3, format: 'RGB' },
-        outer: { start: 0x35F2, size: 3, format: 'RGB' },
-        alpha_blade: { start: 0x35EC, size: 1, format: 'BYTE' },
-        alpha_tail: { start: 0x35ED, size: 1, format: 'BYTE' }
+        inner: { size: 3, format: 'RGB' },
+        outer: { size: 3, format: 'RGB' },
+        alpha_blade: { size: 1, format: 'BYTE' },
+        alpha_tail: { size: 1, format: 'BYTE' }
       },
       vanilla: {
         inner: '00FFFF',     // Cyan
@@ -280,7 +280,27 @@ export const EXTRA_TYPES = {
       ]
     }
   ],
+  Peach: [
+    {
+      id: 'toad',
+      name: 'Toad',
+      description: 'Replace the Toad model Peach holds up during her neutral special',
+      targetFile: 'PlPe.dat',
+      icon: 'effect',
+      type: 'model',
+      modelPath: 'ftDataPeach/Articles/Articles_3/Model_/RootModelJoint'
+    }
+  ],
   'Young Link': [
+    {
+      id: 'milk',
+      name: 'Taunt',
+      description: 'Replace the milk bottle Young Link drinks from during his taunt',
+      targetFile: 'PlCl.dat',
+      icon: 'effect',
+      type: 'model',
+      modelPath: 'ftDataClink/Articles/Articles_5/Model_/RootModelJoint'
+    },
     {
       id: 'sword',
       name: 'Sword Trail',
@@ -288,10 +308,10 @@ export const EXTRA_TYPES = {
       targetFile: 'PlCl.dat',
       icon: 'sword',
       offsets: {
-        inner: { start: 0x3792, size: 3, format: 'RGB' },
-        outer: { start: 0x3796, size: 3, format: 'RGB' },
-        alpha_blade: { start: 0x3790, size: 1, format: 'BYTE' },
-        alpha_tail: { start: 0x3791, size: 1, format: 'BYTE' }
+        inner: { size: 3, format: 'RGB' },
+        outer: { size: 3, format: 'RGB' },
+        alpha_blade: { size: 1, format: 'BYTE' },
+        alpha_tail: { size: 1, format: 'BYTE' }
       },
       vanilla: {
         inner: '00FFFF',     // Cyan
@@ -694,15 +714,12 @@ export const EXTRA_TYPES = {
       description: 'Change laser beam colors',
       targetFile: 'PlFc.dat',
       icon: 'laser',
-      // Offset definitions for the 98 matrix format (Falco-specific).
-      // center/tip = the bright white core line down the beam (RGB-format
-      // matrices, audit 2026-07); mirrors backend/core/extra_types.py.
       offsets: {
-        wide: { start: 0x13440, end: 0x134A0 },
-        thin: { start: 0x134E0, end: 0x13540 },
-        outline: { start: 0x13580, end: 0x135E0 },
-        tip: { start: 0x13620, end: 0x13643, format: 'RGB' },
-        center: { start: 0x13643, end: 0x1368E, format: 'RGB' }
+        wide: {},
+        thin: {},
+        outline: {},
+        tip: { format: 'RGB' },
+        center: { format: 'RGB' }
       },
       properties: [
         { id: 'wide', name: 'Wide Layer', description: 'Transparent outer glow' },
@@ -720,11 +737,10 @@ export const EXTRA_TYPES = {
       afterimageModel: true,
       icon: 'sideb',
       format: '42_48',
-      // 42_48 format: 3 RGBA colors
       offsets: {
-        primary: { start: 0x1EC48, size: 4 },
-        secondary: { start: 0x1EC4C, size: 4 },
-        tertiary: { start: 0x1EC50, size: 4 }
+        primary: { size: 4 },
+        secondary: { size: 4 },
+        tertiary: { size: 4 }
       },
       vanilla: {
         primary: '0099FFFF',
@@ -754,15 +770,12 @@ export const EXTRA_TYPES = {
       description: 'Change laser beam colors',
       targetFile: 'PlFx.dat',
       icon: 'laser',
-      // Offset definitions for the 98 matrix format (Fox-specific).
-      // center/tip = the bright white core line down the beam (RGB-format
-      // matrices, audit 2026-07); mirrors backend/core/extra_types.py.
       offsets: {
-        wide: { start: 0x13E20, end: 0x13E80 },
-        thin: { start: 0x13EC0, end: 0x13F20 },
-        outline: { start: 0x13F60, end: 0x13FC0 },
-        tip: { start: 0x14000, end: 0x14023, format: 'RGB' },
-        center: { start: 0x14023, end: 0x1406E, format: 'RGB' }
+        wide: {},
+        thin: {},
+        outline: {},
+        tip: { format: 'RGB' },
+        center: { format: 'RGB' }
       },
       properties: [
         { id: 'wide', name: 'Wide Layer', description: 'Transparent outer glow' },
@@ -779,11 +792,10 @@ export const EXTRA_TYPES = {
       targetFile: 'PlFx.dat',
       icon: 'sideb',
       format: '42_48',
-      // 42_48 format: 3 RGBA colors
       offsets: {
-        primary: { start: 0x2204C, size: 4 },
-        secondary: { start: 0x22050, size: 4 },
-        tertiary: { start: 0x22054, size: 4 }
+        primary: { size: 4 },
+        secondary: { size: 4 },
+        tertiary: { size: 4 }
       },
       vanilla: {
         primary: '0099FFFF',

@@ -598,11 +598,8 @@ def test_autostart_runs_the_chain_in_order(tmp_path, monkeypatch):
     monkeypatch.setattr(vault_jobs, "NUCLEOME_ENABLED", True)
     monkeypatch.setattr(vault_jobs, "_POLL_S", 0.01)
 
-    replay_dir = tmp_path / "slp"
-    replay_dir.mkdir()
     conn = indexer.connect()
     try:
-        indexer.kv_set(conn, "replay_root_override", str(replay_dir))
         indexer.kv_set(conn, vault_jobs.AUTO_SCAN_KEY, True)
         indexer.kv_set(conn, vault_jobs.AUTO_SYNC_KEY, True)
         indexer.kv_set(conn, vault_jobs.TOKEN_KEY, "tok")
@@ -610,7 +607,7 @@ def test_autostart_runs_the_chain_in_order(tmp_path, monkeypatch):
         conn.close()
 
     order = []
-    monkeypatch.setattr(indexer, "start_scan", lambda d: order.append("scan"))
+    monkeypatch.setattr(indexer, "start_scan", lambda: order.append("scan"))
     monkeypatch.setattr(combo_index, "start_scan", lambda: order.append("combos"))
     # Raw upload is the default chain: raw push, combos, then their metadata.
     monkeypatch.setattr(vault_jobs, "start_sync", lambda token, **kw: order.append(
@@ -618,7 +615,7 @@ def test_autostart_runs_the_chain_in_order(tmp_path, monkeypatch):
 
     # the chain runs inline; maybe_autostart's own thread is what we skip
     record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-        job, True, True, "tok", str(replay_dir)))
+        job, True, True, "tok"))
     assert record["status"] == "done"
     assert order == ["scan", "raw:tok", "combos", "metadata:tok"]
 
@@ -666,11 +663,8 @@ def test_loop_cycle_runs_the_chain(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "_jobs", {})
     monkeypatch.setattr(vault_jobs, "_POLL_S", 0.01)
 
-    replay_dir = tmp_path / "slp"
-    replay_dir.mkdir()
     conn = indexer.connect()
     try:
-        indexer.kv_set(conn, "replay_root_override", str(replay_dir))
         indexer.kv_set(conn, vault_jobs.AUTO_SCAN_KEY, True)
         indexer.kv_set(conn, vault_jobs.AUTO_SYNC_KEY, True)
         indexer.kv_set(conn, vault_jobs.TOKEN_KEY, "tok")
@@ -678,7 +672,7 @@ def test_loop_cycle_runs_the_chain(tmp_path, monkeypatch):
         conn.close()
 
     order = []
-    monkeypatch.setattr(indexer, "start_scan", lambda d: order.append("scan"))
+    monkeypatch.setattr(indexer, "start_scan", lambda: order.append("scan"))
     monkeypatch.setattr(combo_index, "start_scan", lambda: order.append("combos"))
     # Raw upload is the default chain: raw push, combos, then their metadata.
     monkeypatch.setattr(vault_jobs, "start_sync", lambda token, **kw: order.append(

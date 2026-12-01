@@ -6,7 +6,7 @@ Click **Add to Nucleus** on a post at [ssbmnucleus.net](https://ssbmnucleus.net)
 
 ![Add to Nucleus button on a website post](../img/03-web-add-button.png)
 
-If nothing happens, download the archive and drop it on the app instead.
+If Nucleus refuses a website download, the import dialog shows the reason. If nothing happens when you open the link, download the file and drop it on the app.
 
 ## From files
 
@@ -26,7 +26,9 @@ Every import is checked for [Slippi safety](07-slippi.md) on the way in. Bulk im
 
 ## From an old modded ISO
 
-Import a modded `.iso` or `.gcm`. Pick what to look for (skins, stage variants, custom characters, custom stages) and click **Scan ISOs**. Nucleus finds everything that isn't vanilla and isn't already in your Vault, renders a portrait for each, and lets you choose what to keep.
+In the Vault, choose a modded `.iso` or `.gcm` with **Import**. Pick what to look for and click **Start scan**.
+The **Character skins** tab shows one tile per new skin, with the matched disc portrait or a render of the costume.
+A **No portrait** tile can still be selected. The selection count shows how many skins **Import & finish** will save.
 
 ## From a bundle
 

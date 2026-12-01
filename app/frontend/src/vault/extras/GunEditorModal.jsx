@@ -5,9 +5,12 @@ import { playSound } from '../../shared/audio/sounds'
 import { appConfirm } from '../../shared/ui/appDialogs'
 import { api } from '../../shared/transport/api'
 
+const MODEL_FILES = /\.(dae|dat|zip)$/i
+const TEXTURE_FILES = /\.(png|bmp)$/i
+const canAddTextures = (file) => file && !/\.dat$/i.test(file.name)
+
 /**
- * GunEditorModal - Modal for importing custom gun models
- * Accepts .dae (COLLADA) or .dat (modified PlFc.dat with gun already imported)
+ * Import a model extra from COLLADA with its textures or the fighter DAT.
  */
 export default function GunEditorModal({
   show,
@@ -20,51 +23,51 @@ export default function GunEditorModal({
 }) {
   const [name, setName] = useState(editingMod?.name || '')
   const [file, setFile] = useState(null)
+  const [textures, setTextures] = useState([])
+  const [missingTextures, setMissingTextures] = useState([])
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState(null)
   const [dragOver, setDragOver] = useState(false)
   const fileInputRef = useRef(null)
+  const textureInputRef = useRef(null)
 
   if (!show) return null
 
-  const handleFileSelect = (e) => {
-    const selectedFile = e.target.files?.[0]
-    if (selectedFile) {
-      const ext = selectedFile.name.split('.').pop().toLowerCase()
-      if (ext === 'dae' || ext === 'dat') {
-        setFile(selectedFile)
-        setError(null)
-        // Auto-fill name from filename if empty
-        if (!name) {
-          const baseName = selectedFile.name.replace(/\.(dae|dat)$/i, '')
-          setName(baseName)
-        }
-      } else {
-        setError('Please select a .dae or .dat file')
-        setFile(null)
-      }
+  const selectFiles = (files) => {
+    if (saving || deleting || files.length === 0) return
+    const selectedModels = files.filter((entry) => MODEL_FILES.test(entry.name))
+    const images = files.filter((entry) => TEXTURE_FILES.test(entry.name))
+    const [model] = selectedModels
+    if (selectedModels.length > 1 || selectedModels.length + images.length !== files.length) {
+      setError('Choose one .dae, .zip or .dat model. Use PNG or BMP for textures.')
+      return
     }
+    if (images.length && !canAddTextures(model || file)) {
+      setError('Choose a .dae or .zip model to add texture files.')
+      return
+    }
+    if (model) {
+      setFile(model)
+      if (!name) setName(model.name.replace(MODEL_FILES, ''))
+    }
+    const updated = new Map((model ? [] : textures).map((entry) => [entry.name.toLowerCase(), entry]))
+    for (const image of images) updated.set(image.name.toLowerCase(), image)
+    setTextures([...updated.values()])
+    setMissingTextures([])
+    setError(null)
+  }
+
+  const handleFileSelect = (e) => {
+    selectFiles(Array.from(e.target.files))
+    e.target.value = ''
   }
 
   const handleDrop = (e) => {
     e.preventDefault()
     setDragOver(false)
 
-    const droppedFile = e.dataTransfer.files?.[0]
-    if (droppedFile) {
-      const ext = droppedFile.name.split('.').pop().toLowerCase()
-      if (ext === 'dae' || ext === 'dat') {
-        setFile(droppedFile)
-        setError(null)
-        if (!name) {
-          const baseName = droppedFile.name.replace(/\.(dae|dat)$/i, '')
-          setName(baseName)
-        }
-      } else {
-        setError('Please select a .dae or .dat file')
-      }
-    }
+    selectFiles(Array.from(e.dataTransfer.files))
   }
 
   const handleDragOver = (e) => {
@@ -77,7 +80,7 @@ export default function GunEditorModal({
     setDragOver(false)
   }
 
-  const handleSave = async () => {
+  const handleSave = async (allowMissingTextures = false) => {
     if (!file) {
       setError('Please select a model file')
       return
@@ -96,13 +99,18 @@ export default function GunEditorModal({
       formData.append('character', character)
       formData.append('extraType', extraType.id)
       formData.append('name', name.trim())
+      for (const texture of textures) formData.append('textures', texture)
+      if (allowMissingTextures) formData.append('allowMissingTextures', 'true')
 
       await api.post('/storage/models/create', formData)
       onSave?.()
       onClose()
     } catch (err) {
-      console.error('[GunEditorModal] Save error:', err)
-      setError(err.message || 'Failed to import model')
+      if (err.data?.missingTextures?.length) {
+        setMissingTextures(err.data.missingTextures)
+      } else {
+        setError(err.message || 'Failed to import model')
+      }
     } finally {
       setSaving(false)
     }
@@ -155,7 +163,7 @@ export default function GunEditorModal({
     >
       <div className="gun-editor-modal" onClick={e => e.stopPropagation()}>
         <div className="gun-editor-header">
-          <h3>{editingMod ? 'Edit Gun Model' : 'Import Gun Model'}</h3>
+          <h3>{editingMod ? 'Edit' : 'Import'} {extraType.name}</h3>
           <button className="gun-editor-close" onClick={handleClose}>&times;</button>
         </div>
 
@@ -174,10 +182,19 @@ export default function GunEditorModal({
 
           {/* File drop zone */}
           <div className="form-group">
-            <label>Model File</label>
+            <label>Model Files</label>
             <div
               className={`file-drop-zone ${dragOver ? 'drag-over' : ''} ${file ? 'has-file' : ''}`}
+              role="button"
+              tabIndex={saving || deleting ? -1 : 0}
+              aria-label="Choose model files"
               onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  fileInputRef.current?.click()
+                }
+              }}
               onDrop={handleDrop}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
@@ -210,33 +227,68 @@ export default function GunEditorModal({
                     <polyline points="17 8 12 3 7 8"/>
                     <line x1="12" y1="3" x2="12" y2="15"/>
                   </svg>
-                  <p>Drop .dae or .dat file here</p>
+                  <p>Drop a .dae with its textures, a .zip or a fighter .dat</p>
                   <p className="drop-zone-hint">or click to browse</p>
                 </div>
               )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".dae,.dat"
-                onChange={handleFileSelect}
-                style={{ display: 'none' }}
-              />
             </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".dae,.dat,.zip,.png,.bmp"
+              multiple
+              disabled={saving || deleting}
+              onChange={handleFileSelect}
+              hidden
+            />
+            {canAddTextures(file) && (
+              <div className="model-texture-files">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={saving || deleting}
+                  onClick={() => textureInputRef.current?.click()}
+                >
+                  Add Texture Files
+                </button>
+                {textures.length > 0 && (
+                  <span>{textures.length} texture {textures.length === 1 ? 'file' : 'files'} selected</span>
+                )}
+                <input
+                  ref={textureInputRef}
+                  type="file"
+                  accept=".png,.bmp"
+                  multiple
+                  onChange={handleFileSelect}
+                  hidden
+                />
+              </div>
+            )}
           </div>
 
-          {/* File type info */}
-          <div className="file-type-info">
-            <div className="file-type">
-              <strong>.dae</strong> - COLLADA model file (exported from Blender, etc.)
+          {!file && (
+            <div className="file-type-info">
+              <div className="file-type">
+                <strong>.dae</strong> - COLLADA model with its PNG or BMP textures
+              </div>
+              <div className="file-type">
+                <strong>.zip</strong> - one COLLADA model and its textures
+              </div>
+              <div className="file-type">
+                <strong>.dat</strong> - {extraType.targetFile} containing the replacement model
+              </div>
             </div>
-            <div className="file-type">
-              <strong>.dat</strong> - Modified PlFc.dat with custom gun already imported
-            </div>
-          </div>
+          )}
 
           {/* Error message */}
           {error && (
-            <div className="error-message">{error}</div>
+            <div className="error-message" role="alert">{error}</div>
+          )}
+          {missingTextures.length > 0 && (
+            <div className="error-message model-missing-textures" role="alert">
+              <p>Missing texture files. Parts may appear white without them.</p>
+              <ul>{missingTextures.map((texture) => <li key={texture}>{texture}</li>)}</ul>
+            </div>
           )}
         </div>
 
@@ -250,8 +302,12 @@ export default function GunEditorModal({
             <button className="btn-secondary" onClick={handleClose} disabled={saving || deleting}>
               Cancel
             </button>
-            <button className="btn-primary" onClick={handleSave} disabled={saving || deleting || !file}>
-              {saving ? 'Importing...' : 'Import Model'}
+            <button
+              className="btn-primary"
+              onClick={() => handleSave(missingTextures.length > 0)}
+              disabled={saving || deleting || !file}
+            >
+              {saving ? 'Importing...' : missingTextures.length > 0 ? 'Import Without Missing Textures' : 'Import Model'}
             </button>
           </div>
         </div>
@@ -339,7 +395,7 @@ export default function GunEditorModal({
             background: #1a1a2e;
           }
 
-          .file-drop-zone:hover {
+          .file-drop-zone:hover, .file-drop-zone:focus-visible {
             border-color: #666;
             background: #1e1e32;
           }
@@ -352,6 +408,7 @@ export default function GunEditorModal({
           .file-drop-zone.has-file {
             border-style: solid;
             border-color: #4a9eff;
+            padding: 10px 12px;
           }
 
           .drop-zone-content svg {
@@ -373,8 +430,8 @@ export default function GunEditorModal({
 
           .file-info {
             display: flex;
-            flex-direction: column;
             align-items: center;
+            flex-wrap: wrap;
             gap: 8px;
           }
 
@@ -423,6 +480,34 @@ export default function GunEditorModal({
             margin-top: 12px;
           }
 
+          .model-texture-files {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 12px;
+            margin-top: 10px;
+            color: #ccc;
+            font-size: 13px;
+          }
+
+          .model-missing-textures {
+            margin-top: 0;
+            padding-block: 6px;
+            line-height: 1.35;
+          }
+
+          .model-missing-textures p {
+            margin: 0;
+          }
+
+          .model-missing-textures ul {
+            margin: 8px 0;
+            padding-inline-start: 20px;
+            overflow-wrap: anywhere;
+            max-height: 8.25em;
+            overflow-y: auto;
+          }
+
           .modal-footer {
             display: flex;
             justify-content: space-between;
@@ -433,6 +518,8 @@ export default function GunEditorModal({
 
           .modal-footer-right {
             display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
             gap: 10px;
             margin-left: auto;
           }

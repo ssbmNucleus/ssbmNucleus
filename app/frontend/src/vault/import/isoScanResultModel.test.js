@@ -47,10 +47,13 @@ test('a later skin scan failure retains earlier custom additions', () => {
   assert.equal(result.categories[0].issues, 1)
 })
 
-test('unavailable previews are reported as issues, not a successful empty scan', () => {
-  const result = describeScanResults({ scanSkins: true, stats: { preview_failed: 2 } })
-  assert.equal(result.title, 'Scan needs attention')
-  assert.equal(result.issues, 2)
+test('a skin with no portrait still counts as ready to import', () => {
+  const result = describeScanResults({ scanSkins: true,
+    characters: { Fox: [{ key: 'a', csp_url: '/a.png' }, { key: 'b', csp_url: null }] },
+    stats: { preview_failed: 1 } })
+  assert.equal(result.title, '2 character skins ready to import')
+  assert.equal(result.categories[0].ready, 2)
+  assert.equal(result.issues, 0)
 })
 
 test('stage variants precede custom content without changing the category counts', () => {

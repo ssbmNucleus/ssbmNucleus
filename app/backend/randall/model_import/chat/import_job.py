@@ -399,19 +399,19 @@ def _setting(name):
 # the user's request. Not there, or not the ones this app pins: the import says so (``tools_reply``) and starts
 # nothing.
 TOOLS_MISSING = ("model import needs its tools (Blender and the importer's Python), and they are not downloaded "
-                 'yet. Download them in Settings > AI > Model import tools')
+                 'yet. Download them in Settings > Nucleus > AI > Model import tools')
 TOOLS_OUTDATED = ('model import needs an update of its tools (Blender and the importer\'s Python) for this version '
-                  'of the app. Update them in Settings > AI > Model import tools')
+                  'of the app. Update them in Settings > Nucleus > AI > Model import tools')
 TOOLS_DOWNLOADING = 'model import\'s tools are still downloading; it can run once the download has finished'
 TOOLS_UNSUPPORTED = 'model import is not available on this computer yet'
 # {download}: the size and where the files come from, this platform's (``_download``: the Settings card's sources).
 TOOLS_NEXT = (
     'Nothing ran and nothing was saved: {words}. The card above your reply has a Download button for them '
-    '({download}; also in Settings > AI). Say this in one '
+    '({download}; also in Settings > Nucleus > AI). Say this in one '
     'or two plain sentences: the tools need downloading first, and once that has finished they can ask you to '
     'import it again. Do not call import_model again this turn.')
 TOOLS_NEXT_MCP = (
-    'Nothing was started: {words}. Tell the user to open SSBM Nucleus, go to Settings > AI > Model import '
+    'Nothing was started: {words}. Tell the user to open SSBM Nucleus, go to Settings > Nucleus > AI > Model import '
     'tools and press Download ({download}), then call '
     'import_model again. Do not try to download them yourself.')
 

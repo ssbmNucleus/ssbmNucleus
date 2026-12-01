@@ -33,7 +33,7 @@ def isolated_scan(monkeypatch, tmp_path):
     monkeypatch.setattr(scanner, '_load_vault_hashes', lambda: {})
     monkeypatch.setattr(scanner, '_load_vanilla_hashes', lambda: set())
     monkeypatch.setattr(scanner, '_build_stock_maps', lambda *_: {})
-    monkeypatch.setattr(scanner, '_build_csp_maps', lambda *_: {})
+    monkeypatch.setattr(scanner, '_build_csp_map_for_iso', lambda *_: {})
     monkeypatch.setattr(scanner, '_detect_diet_sources', lambda *_: set())
     monkeypatch.setattr(scanner, 'active_pool', lambda **_: nullcontext())
     return tmp_path
@@ -106,6 +106,20 @@ def test_existing_skin_previews_are_unique_and_vanilla_stays_hidden(isolated_sca
     assert job['result']['stats']['existing'] == 2
     assert job['result']['stats']['vanilla'] == 1
     assert job['result']['skipped_vault'] == [{**preview, 'source_iso': 'first'}]
+
+
+def test_discs_with_the_same_name_are_scanned_independently(isolated_scan, monkeypatch):
+    first = isolated_scan / 'first'
+    second = isolated_scan / 'second'
+    first.mkdir()
+    second.mkdir()
+    a, a_data = mini_iso(first / 'Melee.iso', b'first costume')
+    b, b_data = mini_iso(second / 'Melee.iso', b'second costume')
+    monkeypatch.setattr(scanner, '_load_vanilla_hashes', lambda: {
+        known_hashes._md5(a_data), known_hashes._md5(b_data)})
+    job, _ = run_scan(isolated_scan, [a, b])
+    assert job['status'] == 'done', job['error']
+    assert job['result']['stats']['vanilla'] == 2
 
 
 def test_slippi_equivalent_vault_skin_keeps_its_preview(isolated_scan, monkeypatch):

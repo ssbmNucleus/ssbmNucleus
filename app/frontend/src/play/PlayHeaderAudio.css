@@ -1,0 +1,121 @@
+.play-header-audio {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  position: relative;
+  margin-left: auto;
+  margin-right: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.play-header-volume,
+.play-header-music {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+}
+
+.play-header-volume input {
+  width: clamp(60px, 7vw, 96px);
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-play);
+  cursor: pointer;
+}
+
+.play-header-volume input,
+.play-header-volume input:focus {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.play-header-volume span {
+  width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.play-header-music {
+  padding: 0 0 0 var(--space-2);
+  border: 0;
+  border-left: 1px solid var(--color-border-subtle);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.play-header-music span {
+  display: flex;
+  align-items: center;
+  width: 30px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--color-bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+
+.play-header-music span::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+}
+
+.play-header-music[aria-checked='true'] span {
+  justify-content: flex-end;
+  background: color-mix(in srgb, var(--color-play) 35%, var(--color-bg-deep));
+  box-shadow: inset 0 0 0 1px var(--color-play);
+}
+
+.play-header-music[aria-checked='true'] span::before {
+  background: var(--color-play);
+}
+
+.play-header-audio :is(input, button):focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.play-header-audio :disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.play-header-audio-error {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  width: max-content;
+  max-width: 260px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-deep);
+  color: var(--color-text-primary);
+  white-space: normal;
+}
+
+/* Give the audio controls and tabs their own row before they reach the window buttons. */
+@media (max-width: 1080px) {
+  .app-header:has(> .play-header-audio) {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .app-header:has(> .play-header-audio) > .header-identity {
+    flex-basis: 100%;
+  }
+}

@@ -70,7 +70,7 @@ function liteTitle(g) {
   return [...ps].sort((a, b) => mine(b) - mine(a)).map(name).join(' vs ')
 }
 
-export default function ReplaysPage() {
+export default function ReplaysPage({ onOpenReplaySettings }) {
   const [identity, setIdentity] = useState(null)
   const [status, setStatus] = useState(null) // {index}
   const [facets, setFacets] = useState(null)
@@ -85,7 +85,6 @@ export default function ReplaysPage() {
   // Play builds: "Watch in Nucleus Unlocked" on each row (null when Play is off).
   const muReplay = useMuReplay(PLAY_ENABLED)
   const [liteGame, setLiteGame] = useState(null)
-  const [rootDraft, setRootDraft] = useState(null) // null = untouched, show detected root
   const [scanError, setScanError] = useState(null)
   const [ranks, setRanks] = useState({}) // code -> {tier, rating, ...}
   const [stocks, setStocks] = useState({}) // game_id -> {port: stocks_left}
@@ -291,21 +290,16 @@ export default function ReplaysPage() {
     }
   })
 
-  // `dir` (optional) = a manually entered folder; the backend remembers it
-  const startScan = async (dir) => {
+  const startScan = async () => {
     playSound('boop')
     setScanError(null)
     try {
-      const { job_id: jobId } = await fetchJson(`${API}/replays/scan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dir ? { dir } : {}),
-      })
+      const { job_id: jobId } = await api.post(`${API}/replays/scan`, {})
       startedScan.current = jobId
       refreshJob(jobId).catch(() => {})
     } catch (e) {
-      // 409 = already running (fine); 400 = the folder doesn't exist
-      if (e.message === '400') setScanError('Folder not found')
+      if (e.data?.job_id) refreshJob(e.data.job_id).catch(() => {})
+      else setScanError(e.message)
     }
   }
 
@@ -401,35 +395,21 @@ export default function ReplaysPage() {
   const [allAliases, setAllAliases] = useState(false)
 
   if (!scanRunning && indexed === 0) {
-    const effectiveRoot = (rootDraft ?? identity?.replay_root ?? '').trim()
-    // only pass the folder along when the user actually changed it, so an
-    // untouched auto-detected path never freezes into a manual override
-    const manualDir = rootDraft != null && effectiveRoot !== identity?.replay_root
-      ? effectiveRoot : undefined
     return (
       <div className="replays-page">
         <div className="replays-empty">
           <h2>No replays found</h2>
-          <input
-            className="replays-empty-path"
-            type="text"
-            spellCheck={false}
-            value={rootDraft ?? identity?.replay_root ?? ''}
-            placeholder="Path to your Slippi replay folder…"
-            onChange={(e) => { setRootDraft(e.target.value); setScanError(null) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && effectiveRoot) startScan(manualDir) }}
-          />
+          <p>Scan your replay folders or add a folder in Tracker Settings.</p>
           {(scanError || scan.error) && (
             <p className="replays-empty-error">{scanError || `Scan failed: ${scan.error}`}</p>
           )}
-          <button
-            className="replays-scan-btn"
-            onMouseEnter={playHoverSound}
-            onClick={() => startScan(manualDir)}
-            disabled={!effectiveRoot}
-          >
-            Scan replays
-          </button>
+          {scan.warning && <p role="status" className="replays-scan-warning">{scan.warning}</p>}
+          <div className="replays-empty-actions">
+            <button className="replays-scan-btn" onMouseEnter={playHoverSound} onClick={startScan}>
+              Scan replays
+            </button>
+            <button className="btn-secondary" onClick={onOpenReplaySettings}>Replay folders</button>
+          </div>
         </div>
       </div>
     )
@@ -547,7 +527,7 @@ export default function ReplaysPage() {
               )}
             </div>
           </div>
-          <button className="replays-rescan" onMouseEnter={playHoverSound} onClick={() => startScan()} disabled={scanRunning}>
+          <button className="replays-rescan" onMouseEnter={playHoverSound} onClick={startScan} disabled={scanRunning}>
             {scanRunning ? 'Scanning…' : 'Rescan'}
           </button>
         </div>
@@ -564,9 +544,11 @@ export default function ReplaysPage() {
           </span>
         </div>
       )}
-      {!scanRunning && scan.error && (
-        <p className="replays-scan-failed">Scan failed: {scan.error}</p>
+      {!scanRunning && (scanError || scan.error) && (
+        <p className="replays-scan-failed">{scanError || `Scan failed: ${scan.error}`}</p>
       )}
+
+      {!scanRunning && scan.warning && <p role="status" className="replays-scan-warning">{scan.warning}</p>}
 
       <div className="replays-filters">
         <IconSelect

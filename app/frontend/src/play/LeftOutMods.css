@@ -1,0 +1,16 @@
+.left-out-mods {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.left-out-mods summary {
+  cursor: pointer;
+}
+
+.left-out-mods ul {
+  padding-inline-start: 1.25em;
+}
+
+.left-out-mods li + li {
+  margin-block-start: 0.4em;
+}

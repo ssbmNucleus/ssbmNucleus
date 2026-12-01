@@ -26,6 +26,9 @@ from core.log_redaction import redact_log_text as _redact_log_text
 
 logger = logging.getLogger(__name__)
 
+GAME_REPORT_NOT_SENT = ('replays', 'your Melee ISO', 'your Slippi account files', 'settings files', 'saves',
+                        'the crash dump (.dmp)')
+
 
 # Caps so a logs zip can't balloon (Slippi crash .dmp files can be large, and the
 # User tree also holds replays/ISOs we must NEVER sweep in).
@@ -49,28 +52,77 @@ _SLIPPI_NON_LOG_FILES = frozenset({
 _REDACT_TEXT_SUFFIXES = frozenset({'.log', '.txt', '.ini'})
 
 
-def _is_redactable_text(p: Path) -> bool:
+def _is_redactable_text(p: Path, allowed=_REDACT_TEXT_SUFFIXES) -> bool:
     """True for .log/.txt/.ini files, including rotated variants (.log.1)."""
     suffix = p.suffix.lower()
-    if suffix in _REDACT_TEXT_SUFFIXES:
+    if suffix in allowed:
         return True
     # RotatingFileHandler renames to mex_api.log.1 — suffix becomes '.1'
     suffixes = p.suffixes
     return (len(suffixes) >= 2 and suffix[1:].isdigit()
-            and suffixes[-2].lower() in _REDACT_TEXT_SUFFIXES)
+            and suffixes[-2].lower() in allowed)
 
 
-def _zip_add_redacted(zf: zipfile.ZipFile, p: Path, arc: str) -> None:
+def _zip_add_redacted(zf: zipfile.ZipFile, p: Path, arc: str, *, scrub=_redact_log_text) -> None:
     """Add one file to the zip, redacting it first when it's a text log."""
     if _is_redactable_text(p):
         text = p.read_text(encoding='utf-8', errors='replace')
-        zf.writestr(arc, _redact_log_text(text))
+        zf.writestr(arc, scrub(text))
     else:
         zf.write(p, arc)
 
 
+#: An Unlocked report with no game session to attach sends Nucleus's own newest log, only this much
+#: of its end, instead of every app log.
+GAME_REPORT_APP_LOG_TAIL = 512 * 1024
+_TAIL_NOTE = b'...[older lines left out]\n'
+
+
+def _read_report_tail(path, limit, scrub=None):
+    """The newest part of a text log within `limit` bytes, starting at a whole line, scrubbed."""
+    room = limit - len(_TAIL_NOTE)
+    if room <= 0:
+        return None
+    size = path.stat().st_size
+    with path.open('rb') as stream:
+        if size > room:
+            stream.seek(size - room)
+        data = stream.read(room)
+    cut = size > room
+    text = data.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
+    if cut:
+        text = text.split('\n', 1)[-1]
+    data = (scrub(text) if scrub else text).encode()
+    if len(data) > room:            # redaction made it longer: keep its newest whole lines
+        data, cut = data[-room:].split(b'\n', 1)[-1], True
+    return _TAIL_NOTE + data if cut else data
+
+
+def _newest_app_log(files):
+    """Nucleus's own newest log (mex_api_<date>.log) among `files`, as a list of at most one."""
+    own = [p for p in files if p.parent == LOGS_PATH and p.name.startswith('mex_api') and p.suffix == '.log']
+    def mtime(p):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0
+    return sorted(own, key=lambda p: (mtime(p), p.name))[-1:]
+
+
+def _read_report_member(path, limit, scrub=None):
+    """Sample a file within its budget, even if it grows or redaction expands it."""
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        return None
+    if scrub:
+        text = data.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
+        data = scrub(text).encode()
+    return data if len(data) <= limit else None
+
+
 def _add_slippi_dolphin_logs(zf: zipfile.ZipFile, slippi_path: str,
-                             budget_bytes: int | None = None) -> tuple[int, bool]:
+                             budget_bytes: int | None = None, *, previewed=False) -> tuple[int, bool]:
     """Add the user's Slippi Dolphin logs + crash dumps to the zip under
     slippi-dolphin/. Only known log/dump locations are touched (Dolphin's Logs
     folder + .dmp/.log/.txt at known top levels) so we never pull in replays or
@@ -93,14 +145,26 @@ def _add_slippi_dolphin_logs(zf: zipfile.ZipFile, slippi_path: str,
     def _add(p: Path, arc: str):
         nonlocal added, total, capped
         try:
+            if previewed and (p.is_symlink() or p.resolve() != root.parent.resolve() / p.relative_to(root.parent)
+                              or p.stat().st_nlink != 1):
+                return
             sz = p.stat().st_size
-        except OSError:
+        except (OSError, RuntimeError):
             return
-        if sz > _SLIPPI_LOG_MAX_FILE or total + sz > cap_total:
+        limit = min(_SLIPPI_LOG_MAX_FILE, cap_total - total)
+        if sz > limit:
             capped = True
             return
         try:
-            _zip_add_redacted(zf, p, arc)
+            if previewed:
+                data = _read_report_member(p, limit, _redact_log_text if _is_redactable_text(p) else None)
+                if data is None:
+                    capped = True
+                    return
+                zf.writestr(arc, data)
+                sz = len(data)
+            else:
+                _zip_add_redacted(zf, p, arc)
         except OSError:
             return
         total += sz
@@ -110,7 +174,7 @@ def _add_slippi_dolphin_logs(zf: zipfile.ZipFile, slippi_path: str,
     logs_dir = user / 'Logs'
     if logs_dir.is_dir():
         for p in sorted(logs_dir.rglob('*')):
-            if p.is_file():
+            if p.is_file() and (not previewed or _dolphin_report_file(p)):
                 _add(p, f"slippi-dolphin/Logs/{p.relative_to(logs_dir).as_posix()}")
 
     # Crash dumps / stray logs at known top levels (non-recursive so we don't
@@ -119,22 +183,26 @@ def _add_slippi_dolphin_logs(zf: zipfile.ZipFile, slippi_path: str,
     for base, prefix in ((root, 'netplay'), (user, 'User'), (root.parent, 'launcher')):
         if base.is_dir():
             for p in sorted(base.iterdir()):
-                if (p.is_file()
-                        and p.suffix.lower() in ('.dmp', '.log', '.txt')
-                        and p.name.lower() not in _SLIPPI_NON_LOG_FILES):
+                if p.is_file() and _dolphin_report_file(p, rotated=previewed):
                     _add(p, f"slippi-dolphin/{prefix}/{p.name}")
 
     return added, capped
 
 
+def _dolphin_report_file(path, *, rotated=True):
+    return path.name.lower() not in _SLIPPI_NON_LOG_FILES and (
+        path.suffix.lower() in ('.dmp', '.log', '.txt') or
+        (rotated and _is_redactable_text(path, {'.log', '.txt'})))
+
+
 def _build_diagnostics_text(slippi_path: str = '', app_logs: int = 0,
-                            slippi_logs: int = 0) -> str:
+                            slippi_logs: int = 0, *, submitted=None) -> str:
     """A short system summary bundled alongside the logs so a bug report has
     context (app paths, OS, python, what was gathered) without the user having
     to describe it."""
     lines = [
         'SSBM Nucleus diagnostics',
-        f'Generated: {datetime.now().isoformat()}',
+        f'Generated: {submitted or datetime.now().isoformat()}',
         f'App version: {os.environ.get("NUCLEUS_APP_VERSION") or "unknown (dev)"}',
         f'Platform: {platform.platform()}',
         f'Python: {sys.version.split()[0]}',
@@ -161,10 +229,14 @@ def _build_diagnostics_text(slippi_path: str = '', app_logs: int = 0,
 
 
 def _build_logs_zip(slippi_path: str = '', extra_files: dict | None = None,
-                    budget_bytes: int | None = None) -> tuple[io.BytesIO, int, int, bool]:
+                    budget_bytes: int | None = None, *,
+                    include_app_logs: bool = True, app_log_scrub=None,
+                    submitted=None, app_log_tail: int | None = None) -> tuple[io.BytesIO, int, int, bool]:
     """Build the diagnostics zip in memory: logs/**, optional slippi-dolphin/**,
-    any extra_files ({arcname: text}), and diagnostics.txt last so it can report
-    what was gathered. Text logs are redacted (see _redact_log_text).
+    any extra_files ({arcname: text or already-scrubbed bytes}), and diagnostics.txt
+    when app logs are requested. Text logs are redacted (see _redact_log_text).
+    A preview timestamp identifies when the report was assembled. With app_log_tail
+    set, the app logs are only Nucleus's own newest log, its newest app_log_tail bytes.
 
     With budget_bytes set (the bug-report path — the upload endpoint caps the
     zip), app logs are added NEWEST first and adding stops at the budget;
@@ -174,14 +246,31 @@ def _build_logs_zip(slippi_path: str = '', extra_files: dict | None = None,
     added = 0
     slippi_added = 0
     truncated = False
+    previewed = submitted is not None
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
-        files = [p for p in LOGS_PATH.rglob('*') if p.is_file()] if LOGS_PATH.is_dir() else []
+        files = []
+        if include_app_logs and LOGS_PATH.is_dir():
+            files = [p for p in LOGS_PATH.rglob('*') if p.is_file()]
+        if app_log_scrub or previewed:
+            log_root = LOGS_PATH.resolve()
+            def eligible(path):
+                try:
+                    return (_is_redactable_text(path, {'.log'}) and not path.is_symlink()
+                            and path.resolve() == log_root / path.relative_to(LOGS_PATH)
+                            and path.stat().st_nlink == 1)
+                except (OSError, RuntimeError):
+                    return False
+            files = [p for p in files if eligible(p)]
+        if app_log_tail is not None:
+            files = _newest_app_log(files)
         if budget_bytes is not None:
             def _mtime(p):
                 try:
                     return p.stat().st_mtime
                 except OSError:
                     return 0
+            if previewed:
+                files.sort()  # Give snapshots a consistent order for matching timestamps.
             files.sort(key=_mtime, reverse=True)
         else:
             files.sort()
@@ -195,23 +284,42 @@ def _build_logs_zip(slippi_path: str = '', extra_files: dict | None = None,
                 truncated = True
                 continue
             try:
-                _zip_add_redacted(zf, log_file, f'logs/{log_file.relative_to(LOGS_PATH).as_posix()}')
+                arc = f'logs/{log_file.relative_to(LOGS_PATH).as_posix()}'
+                scrub = app_log_scrub or _redact_log_text
+                if app_log_tail is not None:
+                    limit = app_log_tail if budget_bytes is None else min(app_log_tail, budget_bytes - used)
+                    data = _read_report_tail(log_file, limit, scrub)
+                    if data is None:
+                        truncated = True
+                        continue
+                    zf.writestr(arc, data)
+                    size = len(data)
+                elif previewed:
+                    data = _read_report_member(log_file, budget_bytes - used, scrub)
+                    if data is None:
+                        truncated = True
+                        continue
+                    zf.writestr(arc, data)
+                    size = len(data)
+                else:
+                    _zip_add_redacted(zf, log_file, arc, scrub=scrub)
                 added += 1
                 used += size
             except OSError as e:
                 logger.warning(f"Could not add log to zip: {log_file} ({e})")
         if slippi_path:
             slippi_budget = None if budget_bytes is None else max(0, budget_bytes - used)
-            slippi_added, slippi_capped = _add_slippi_dolphin_logs(zf, slippi_path, slippi_budget)
+            slippi_added, slippi_capped = _add_slippi_dolphin_logs(
+                zf, slippi_path, slippi_budget, previewed=previewed)
             truncated = truncated or slippi_capped
-        # extra_files carry machine-generated text too (electron stdout echoes
-        # absolute paths); redact them like any log. The un-redacted
-        # description/contact still reach the worker via the report meta.
+        # Text extras carry machine-generated diagnostics. Bytes have already
+        # been prepared for upload, including the previewed report metadata.
         for arcname, content in (extra_files or {}).items():
-            zf.writestr(arcname, _redact_log_text(content))
+            zf.writestr(arcname, _redact_log_text(content) if isinstance(content, str) else content)
         # diagnostics written last so it can report what was gathered
-        zf.writestr('diagnostics.txt',
-                    _build_diagnostics_text(slippi_path, added, slippi_added))
+        if include_app_logs:
+            zf.writestr('diagnostics.txt',
+                        _build_diagnostics_text(slippi_path, added, slippi_added, submitted=submitted))
     buf.seek(0)
     return buf, added, slippi_added, truncated
 

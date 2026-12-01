@@ -1,8 +1,5 @@
-from tests.paths import REPO
 import io
 import json
-import shutil
-import uuid
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,17 +12,11 @@ from vault.importing import custom_stage_package as stage_package
 
 
 @pytest.fixture
-def custom_stage_vault():
-    parent = REPO / 'app' / 'scratch' / 'custom-stage-export-tests'
-    parent.mkdir(parents=True, exist_ok=True)
-    child = parent / str(uuid.uuid4())
+def custom_stage_vault(tmp_path):
+    # The test's own folder, not the checkout's app/scratch (issue 70).
+    child = tmp_path / 'custom_stages'
     child.mkdir()
-    try:
-        yield child
-    finally:
-        resolved = child.resolve()
-        if resolved.parent == parent.resolve() and resolved.name:
-            shutil.rmtree(resolved, ignore_errors=True)
+    return child
 
 
 def test_export_serializes_current_name_playlist_and_audio_without_losing_package_fields(

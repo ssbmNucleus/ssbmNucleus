@@ -21,6 +21,7 @@
 
 import { useState } from 'react'
 import { playSound } from '../../shared/audio/sounds'
+import { readIsoPath, readSlippiPath } from '../../shared/config/gamePaths'
 import { api } from '../../shared/transport/api'
 
 // What each successful import type means for UI refresh + summary counting.
@@ -73,8 +74,8 @@ export function useFileImport({
 
     // Let the backend capture an in-game screenshot for stage variants that
     // ship without one (background job; needs the ISO + Dolphin to boot).
-    const vanillaIsoPath = localStorage.getItem('vanilla_iso_path')
-    const slippiDolphinPath = localStorage.getItem('slippi_dolphin_path')
+    const vanillaIsoPath = readIsoPath()
+    const slippiDolphinPath = readSlippiPath()
     if (vanillaIsoPath) formData.append('vanillaIsoPath', vanillaIsoPath)
     if (slippiDolphinPath) formData.append('slippiDolphinPath', slippiDolphinPath)
 

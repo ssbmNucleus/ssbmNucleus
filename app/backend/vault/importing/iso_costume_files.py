@@ -14,7 +14,7 @@ from typing import Optional
 # ---------- Constants ----------
 
 CHAR_EXTENSIONS = {
-    '.dat', '.lat', '.rat', '.uat', '.vat', '.wat', '.xat', '.yat', '.zat',
+    '.dat', '.usd', '.lat', '.rat', '.uat', '.vat', '.wat', '.xat', '.yat', '.zat',
     '.aat', '.bat', '.cat', '.eat', '.fat', '.gat', '.hat', '.iat', '.jat', '.kat',
     '.1at', '.2at', '.3at', '.4at', '.5at', '.6at', '.7at', '.8at', '.9at', '.0at',
 }
@@ -69,6 +69,7 @@ CHAR_CODE_TO_NAME = {
     'Ys': 'Yoshi',
     'Zd': 'Zelda',
 }
+_CHAR_CODE_LOWER = {code.lower(): name for code, name in CHAR_CODE_TO_NAME.items()}
 
 
 # Characters the user never wants surfaced in scan results. Wireframes and
@@ -89,7 +90,7 @@ def _character_from_filename(path: str) -> Optional[str]:
     stem = os.path.splitext(name)[0]
     if len(stem) < 4 or not stem.lower().startswith('pl'):
         return None
-    return CHAR_CODE_TO_NAME.get(stem[2:4])
+    return _CHAR_CODE_LOWER.get(stem[2:4].lower())
 
 
 def _is_custom_fighter_file(path: str) -> bool:
@@ -110,7 +111,7 @@ def _is_custom_fighter_file(path: str) -> bool:
     stem = os.path.splitext(name)[0]
     if len(stem) < 4 or not stem.lower().startswith('pl'):
         return False
-    return stem[2:4] not in CHAR_CODE_TO_NAME
+    return stem[2:4].lower() not in _CHAR_CODE_LOWER
 
 
 def _is_character_file(path: str) -> bool:

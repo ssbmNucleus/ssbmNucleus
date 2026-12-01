@@ -33,9 +33,10 @@ const slotColorFor = (replacement) => {
 }
 
 export default function ReplacementBar({ cm }) {
-  const { replacement, replacementBusy, replacementError, cancelReplacement } = cm
+  const { replacement, replacementBusy, replacementRenders, replacementError, cancelReplacement } = cm
   const slotColor = slotColorFor(replacement)
   const status = replacementError ? replacementError
+    : replacementBusy && replacementRenders ? 'Making a portrait for this costume (about 20 s)…'
     : replacementBusy ? 'Converting and replacing costume…'
     : !replacement.version ? 'Checking destination…'
     : `Click a ${replacement.fighter} costume below to replace it`

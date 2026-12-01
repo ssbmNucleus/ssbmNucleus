@@ -251,8 +251,8 @@ def test_pair_link_acknowledgement_requires_reciprocal_records_and_commit(monkey
     import vault.importing.unified.characters as characters
 
     infos = [
-        {'costume_code': 'PlPpRe', 'pair_costume_code': 'PlNnWh', 'is_popo': True},
-        {'costume_code': 'PlNnWh', 'pair_costume_code': 'PlPpRe', 'is_nana': True},
+        {'dat_file': 'PlPpRe.dat', 'pair_dat_file': 'PlNnWh.dat', 'is_popo': True},
+        {'dat_file': 'PlNnWh.dat', 'pair_dat_file': 'PlPpRe.dat', 'is_nana': True},
     ]
     skins = [{'id': 'p', 'costume_code': 'PlPpRe'}, {'id': 'n', 'costume_code': 'PlNnWh'}]
     if scenario == 'missing_partner':
@@ -265,7 +265,7 @@ def test_pair_link_acknowledgement_requires_reciprocal_records_and_commit(monkey
             raise OSError('Synthetic metadata commit failure')
 
     monkeypatch.setattr(characters, 'metadata_transaction', transaction)
-    assert characters.fix_ice_climbers_pairing(infos, {'PlPpRe': 'p', 'PlNnWh': 'n'}) is (scenario == 'complete')
+    assert characters.fix_ice_climbers_pairing(infos, {'PlPpRe.dat': 'p', 'PlNnWh.dat': 'n'}) is (scenario == 'complete')
 
 
 @pytest.mark.parametrize('popo,nana', [('Nr', 'Nr'), ('Re', 'Wh'), ('Or', 'Aq'), ('Gr', 'Ye')])

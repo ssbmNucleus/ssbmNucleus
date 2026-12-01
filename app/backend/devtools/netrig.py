@@ -1,10 +1,22 @@
-r"""netrig.py -- scripted two-client Slippi netplay rig for desync testing.
+r"""netrig.py -- scripted Slippi netplay rig for desync testing.
 
 Runs TWO real Slippi Dolphin instances on this machine, each signed into a
 different Slippi account, direct-connects them over real Slippi matchmaking,
 plays scripted sequences (e.g. Falcon dthrow spam), and yields a desync
 verdict by diffing the two clients' own .slp recordings of the SAME game --
 the finalized frames diverge if and only if the simulations diverged.
+
+Teams runs a private four-player match on the stock 1.02 disc with the
+doubles-real-test fixture. It uses Dolphins c\User (X/red) and d\User
+(Y/blue) on ViGEm pads and the scripted Nucleus Unlocked A/red and B/blue
+clients. The first Teams history entry must match --code on all four.
+The rig verifies the Dolphin menu, team, character, typed code and lobby
+roster in RAM. It plays to a natural finish and compares the finalized
+post-frame data from all four recordings, plus the two Unlocked logs.
+--matches cold-boots all four clients for each game so the Unlocked input
+scripts start from the menu again. --keep leaves the final game's windows
+open after a completed run. The pads are released when Python exits.
+Reports, per-match logs and Dolphin replays go to app/scratch/netrig-teams/.
 
 Instances (persistent, under NETRIG_ROOT, default ~/slippi-desync-rig):
   instance-a\        exe + User dir, account frozen at clone time
@@ -23,8 +35,10 @@ Phases (CLI):
             them running for manual poking; default terminates.
   kill      terminate any rig-launched Dolphins (from rig-state.json).
   status    scene + pid + log tail of whatever the rig has running.
+  teams     play four-player private Teams and report one verdict per match.
 
 Run from backend/:  python devtools/netrig.py smoke
+                    C:\Python313\python.exe devtools/netrig.py teams
 """
 
 import argparse
@@ -44,6 +58,8 @@ from shared.ingame.melee_mem import Dolphin  # noqa: E402
 from shared.ingame import melee_pipe  # noqa: E402
 from shared.ingame.nav import SCENE_MAJOR, SCENE_MINOR  # noqa: E402
 from shared.ingame import dolphin_lock  # noqa: E402
+from shared.ingame.char_select import CSS_INDEX  # noqa: E402
+from shared.ingame.melee_css import Cursor  # noqa: E402
 
 RIG_ROOT = Path(os.environ.get("NETRIG_ROOT") or Path.home() / "slippi-desync-rig")
 # Client B's default ISO (smoke/connect/play --iso-b): a vanilla 1.02 disc.
@@ -358,7 +374,7 @@ def to_fullwidth(code):
                    for c in code)
 
 
-def _patch_logger_ini(user_dir):
+def _patch_logger_ini(user_dir, teams=False):
     """Force Dolphin file logging with the netplay-relevant categories on."""
     path = os.path.join(user_dir, "Config", "Logger.ini")
 
@@ -369,7 +385,7 @@ def _patch_logger_ini(user_dir):
         # text bottom-right) when the build logs them -- scan-worthy.
         for cat in ("SLIPPI", "SLIPPI_ONLINE", "NETPLAY", "OSREPORT",
                     "BRAWLBACK", "EXI", "OSD"):
-            upsert("Logs", cat, "True")
+            upsert("Logs", cat, "False" if teams and cat == "EXI" else "True")
         # Info verbosity makes these fire hoses; the desync story never
         # needs interpreter/JIT internals.
         for cat in ("CORE", "POWERPC", "DYNA_REC", "MASTER"):
@@ -2330,6 +2346,707 @@ def build_instances(iso_a, iso_b, dump=False):
     return a, b
 
 
+TEAMS_FIXTURE = Path.home() / "projects/meleeunlocked/pm-test/doubles-real-test"
+# The Teams run's disc and the rig whose instance-a/-b keep the old accounts' history: set
+# NETRIG_TEAMS_ISO (else NUCLEUS_VANILLA_ISO) and NETRIG_TEAMS_RIG (else NETRIG_ROOT).
+TEAMS_ISO = Path(os.environ.get("NETRIG_TEAMS_ISO") or VANILLA_ISO or "NETRIG_TEAMS_ISO-not-set.iso")
+TEAMS_RIG = Path(os.environ.get("NETRIG_TEAMS_RIG") or RIG_ROOT)
+TEAMS_CODE = "AKU0UKA"
+TEAMS_PLAYERS = {"5G Warrior": 0, "no skill": 1, "sc00p": 0, "testerrr": 1}
+TEAMS_CSS = (ONLINE_CSS_MAJOR, 0)
+TEAMS_GAME = (ONLINE_CSS_MAJOR, IN_MATCH_MINOR)
+
+# Stock GALE01 + the Slippi 3.7.0 netplay codes. See Online/Online.s,
+# TitleMenu/OnMenuPrep, Teams/InitTeamToggleButton and TextEntryScreen.
+MENU_FLOW = 0x804A04F0
+CSS_DATA_PTR = 0x80005614
+SDA_BASE = 0x804DB6A0
+ONLINE_MODE_ADDR = SDA_BASE - 0x5060
+CODE_ENTRY_MODE = SDA_BASE - 0x505D
+CSS_TOKEN_PLACED = SDA_BASE - 0x49A9
+CSS_TEAM_OFFSET = 26
+CSS_ICON_TABLE = 0x803F0B24
+CSS_HAND_PTR = 0x804A0BC0
+CSS_TOKEN_PTR = 0x804A0BD0
+MSRB_NAME_OFFSET = 46
+MSRB_NAME_SIZE = 31
+NAME_ENTRY_TEXT = 0x804A0740
+NAME_ENTRY_AUTOFILL = 0x8023CCA4
+NAME_ENTRY_CONFIRM_ROW = 57
+MODE_TEAMS = 3
+
+
+class TeamsFailure(RuntimeError):
+    def __init__(self, verdict, detail):
+        super().__init__(detail)
+        self.verdict = verdict
+
+
+class TeamsCursor(Cursor):
+    """Read the actual Slippi hand or token position and steer into a hitbox."""
+
+    def __init__(self, mem, pad, pointer, xy_offset):
+        super().__init__(mem, pad)
+        self.pointer = pointer
+        self.xy_offset = xy_offset
+
+    def pos(self):
+        ptr = self.d.deref(self.pointer, self.xy_offset)
+        if ptr and 0x80000000 <= ptr < 0x817FFFF0:
+            x, y = self.d.f32(ptr), self.d.f32(ptr + 4)
+            if x is not None and y is not None and abs(x) < 45 and abs(y) < 40:
+                return x, y
+        return None, None
+
+    def move_inside(self, left, right, bottom, top, timeout=6):
+        from math import copysign
+
+        # Stop inside the hitbox. A centre-only approach can stall on the
+        # stick dead zone even when the hand is already on the button.
+        def axis(value, low, high):
+            if low + 0.3 < value < high - 0.3:
+                return 0.5
+            error = (low + high) / 2 - value
+            return 0.5 + copysign(min(0.5, max(0.15, abs(error) * 0.07)), error)
+
+        deadline = time.monotonic() + timeout
+        try:
+            while time.monotonic() < deadline:
+                x, y = self.pos()
+                if x is not None:
+                    sx, sy = axis(x, left, right), axis(y, bottom, top)
+                    if sx == sy == 0.5:
+                        return True
+                    self.p.main(sx, sy)
+                time.sleep(0.02)
+        finally:
+            self.p.center()
+        return False
+
+
+def teams_launch(argv, cwd):
+    # The window's initial show must not activate it. Input is background
+    # XInput or the Unlocked input script for the entire run.
+    info = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW,
+                                  wShowWindow=4)  # SW_SHOWNOACTIVATE
+    return subprocess.Popen(argv, cwd=cwd, startupinfo=info,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+
+def teams_check_alive(clients):
+    for name, proc in clients.items():
+        rc = proc.poll()
+        if rc is not None:
+            raise TeamsFailure("CRASH", f"{name} exited during the match run ({rc:#x})")
+
+
+def teams_wait(check, label, clients, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        teams_check_alive(clients)
+        result = check()
+        if result:
+            return result
+        time.sleep(0.05)
+    raise TeamsFailure("INCOMPLETE", f"timed out waiting for {label}")
+
+
+class TeamsDolphin(RigInstance):
+    def launch(self):
+        self.proc = teams_launch(
+            [str(self.exe), "-u", str(self.user_dir), "-b", "-e", str(self.iso)],
+            self.exe.parent)
+        log(f"[{self.name}] Dolphin pid {self.proc.pid}, XInput slot {self.xinput_index}")
+
+    def patch_configs(self):
+        user_dir = str(self.user_dir)
+        _patch_dolphin_ini(user_dir, f"slippibot{self.pipe_index}", render_size=(640, 528))
+        _patch_xinput_pad(user_dir, self.xinput_index)
+        _patch_hotkeys(user_dir)
+        _patch_logger_ini(user_dir, teams=True)
+        _patch_framedump(user_dir, False)
+        # This helper pins both memory cards inside this exact User folder.
+        _patch_slippi_ports(user_dir, self.netplay_port, self.spectator_port,
+                            self.replay_dir)
+        self.replay_dir.mkdir()
+
+    def css_data(self):
+        ptr = self.mem.u32(CSS_DATA_PTR)
+        return ptr if ptr is not None and 0x80000000 <= ptr < 0x817FFF00 else None
+
+    def team(self):
+        ptr = self.css_data()
+        return self.mem.u8(ptr + CSS_TEAM_OFFSET) if ptr else None
+
+    def lobby_names(self):
+        if self.scene() != TEAMS_CSS:
+            return set()
+        ptr = self.css_data()
+        state = self.mem.deref(ptr) if ptr else None
+        if not state or not 0x80000000 <= state < 0x817FFF00:
+            return set()
+        buf = self.mem.bytes(state, MSRB_NAME_OFFSET + 4 * MSRB_NAME_SIZE)
+        if not buf or buf[0] not in (3, 4):  # connecting or connected
+            return set()
+        names = []
+        for i in range(MSRB_NAME_OFFSET, len(buf), MSRB_NAME_SIZE):
+            name = buf[i:i + MSRB_NAME_SIZE].split(b"\0", 1)[0]
+            if name:
+                names.append(name.decode("cp932", errors="replace"))
+        if len(names) != len(set(names)) or set(names) - TEAMS_PLAYERS.keys():
+            raise TeamsFailure("UNEXPECTED PLAYER", f"{self.name} lobby roster outside the four rig players")
+        return set(names)
+
+    def select_teams(self, clients):
+        def menu_row():
+            flow = self.mem.bytes(MENU_FLOW, 4)
+            if self.scene()[0] == MENU_MAJOR and flow and flow[0] == 8:
+                # Return a tuple so row zero is truthy.
+                return (int.from_bytes(flow[2:4], "big"),)
+            return None
+
+        for _ in range(8):
+            row, = teams_wait(menu_row, f"{self.name} Online Play menu", clients)
+            if row == MODE_TEAMS:
+                self.pipe().tap("A")
+                teams_wait(lambda: self.scene() == TEAMS_CSS
+                           and self.mem.u8(ONLINE_MODE_ADDR) == MODE_TEAMS
+                           and self.team() in (1, 2, 3), f"{self.name} Teams select", clients)
+                return
+            if row not in range(5):
+                break
+            self.pipe().tap("D_DOWN" if (MODE_TEAMS - row) % 5 <= 2 else "D_UP")
+            time.sleep(0.25)
+        raise TeamsFailure("INCOMPLETE", f"{self.name} could not select the Teams menu row")
+
+    def pick_teams_character(self, team, char, clients):
+        import struct
+
+        pad = self.pipe()
+        hand = TeamsCursor(self.mem, pad, CSS_HAND_PTR, 0xC)
+        teams_wait(lambda: hand.pos()[0] is not None, f"{self.name} CSS hand", clients)
+        if self.team() != team:
+            if not hand.move_inside(-23.5, -17.5, -5, -2.5):
+                raise TeamsFailure("INCOMPLETE", f"{self.name} could not reach the Teams tag")
+            for _ in range(3):  # red -> blue -> green -> red
+                if self.team() == team:
+                    break
+                x, y = hand.pos()
+                if x is None or not (-23.5 < x < -17.5 and -5 < y < -2.5):
+                    break
+                pad.tap("A")
+                time.sleep(0.25)
+        if self.team() != team:
+            raise TeamsFailure("INCOMPLETE", f"{self.name} team selection could not be verified")
+
+        token = TeamsCursor(self.mem, pad, CSS_TOKEN_PTR, 0x8)
+        index = CSS_INDEX[char]
+        bounds = self.mem.bytes(CSS_ICON_TABLE + 28 * index + 0xC, 16)
+        if not bounds or len(bounds) != 16:
+            raise TeamsFailure("INCOMPLETE", f"{self.name} CSS icon bounds unavailable")
+        left, right, top, bottom = struct.unpack(">4f", bounds)
+        if not token.move_inside(left, right, bottom, top):
+            raise TeamsFailure("INCOMPLETE", f"{self.name} could not reach the {char} icon")
+        time.sleep(0.12)  # the CSS hover byte is updated on the next retrace
+        for _ in range(3):
+            x, y = token.pos()
+            if (x is None or not (left < x < right and bottom < y < top)
+                    or token.hovered() != index or self.mem.u8(CSS_TOKEN_PLACED) != 0):
+                break
+            pad.tap("A")
+            time.sleep(0.25)
+            teams_check_alive(clients)
+            if self.mem.u8(CSS_TOKEN_PLACED) == 1:
+                break
+        if (self.team() != team or token.hovered() != index
+                or self.mem.u8(CSS_TOKEN_PLACED) != 1):
+            raise TeamsFailure("INCOMPLETE", f"{self.name} selected team or character changed")
+        log(f"[{self.name}] selected {char} on {'red' if team == 1 else 'blue'}")
+
+    def code_verified(self, code):
+        if (self.scene() != TEAMS_CSS or self.mem.u8(ONLINE_MODE_ADDR) != MODE_TEAMS
+                or self.mem.u8(CODE_ENTRY_MODE) != 1
+                or self.mem.u16(MENU_FLOW + 2) != NAME_ENTRY_CONFIRM_ROW):
+            return False
+        # The Gecko branch targets an injection whose data contains a pointer
+        # to the name-entry autocomplete buffer. Its +4 byte is the typed
+        # length that the confirm handler uses, excluding suggested letters.
+        branch = self.mem.u32(NAME_ENTRY_AUTOFILL)
+        if branch is None or branch & 0xFC000003 != 0x48000000:
+            return False
+        delta = branch & 0x03FFFFFC
+        if delta & 0x02000000:
+            delta -= 0x04000000
+        buf = self.mem.deref(NAME_ENTRY_AUTOFILL + delta + 12, 4)
+        if not buf or not 0x80000000 <= buf < 0x817FFFF0 or self.mem.u8(buf) != len(code):
+            return False
+        typed = self.mem.bytes(NAME_ENTRY_TEXT, 3 * len(code))
+        if typed is None:
+            return False
+        encoded = b"".join(typed[i:i + 2] for i in range(0, len(typed), 3))
+        return encoded == to_fullwidth(code).encode("cp932")
+
+    def prepare_code(self, code, clients):
+        self.pipe().tap("START")
+        teams_wait(lambda: self.mem.u8(CODE_ENTRY_MODE) == 1,
+                   f"{self.name} code entry", clients)
+        time.sleep(0.5)
+        self.pipe().tap("Z")
+        time.sleep(0.25)
+        self.require_code(code)
+
+    def require_code(self, code):
+        if not self.code_verified(code):
+            self.pipe().tap("B")
+            raise TeamsFailure("INCOMPLETE", f"{self.name} backed out of unverified Teams code entry")
+
+
+def teams_history(user_dir, code):
+    from unicodedata import normalize
+
+    path = user_dir / "teams-codes.json"
+    try:
+        first = json.loads(path.read_text(encoding="utf-8-sig"))[0]["connectCode"]
+        valid = normalize("NFKC", first) == code
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise TeamsFailure("INCOMPLETE", f"expected private Teams code is not first in {path}")
+
+
+def teams_unlocked(exe, slot, user_dir, match_dir):
+    folder = TEAMS_FIXTURE / slot
+    script = "online_teams_skin.txt" if slot == "a" else "online_teams_blue_skin.txt"
+    for name in ("Replays", "Card", "sysgen"):
+        (folder / name).mkdir(exist_ok=True)
+    settings = folder / "port-settings.ini"
+    if not settings.exists():
+        settings.write_text("port0 1\nport1 0\nport2 0\nport3 0\nbackgroundinput 0\nopponentskins 1\n",
+                            encoding="ascii")
+    proc = teams_launch([
+        str(exe), "--no-dialogs", "--iso", str(TEAMS_ISO),
+        "--settings-path", str(settings), "--user-dir", str(user_dir),
+        "--replay-dir", str(folder / "Replays"), "--card-dir", str(folder / "Card"),
+        "--sysgen-data-dir", str(folder / "sysgen"),
+        "--log-file", str(match_dir / f"{slot}-port.log"), "--window", "640x528",
+        "--script", str(TEAMS_FIXTURE / script), "--allow-matchmaking",
+    ], folder)
+    try:
+        (folder / "pid.txt").write_text(f"{proc.pid}\n", encoding="ascii")
+    except OSError:
+        proc.terminate()
+        proc.wait()
+        raise
+    log(f"[{slot}] Unlocked pid {proc.pid}")
+    return proc
+
+
+def teams_play(dolphins, clients):
+    from shared.ingame.observe import FRAME_COUNTER
+
+    accepted = set()
+    deadline = time.monotonic() + 100
+    while time.monotonic() < deadline:
+        teams_check_alive(clients)
+        for inst in dolphins:
+            if inst.lobby_names() == TEAMS_PLAYERS.keys():
+                accepted.add(inst.name)
+        if all(inst.scene() == TEAMS_GAME for inst in dolphins):
+            if len(accepted) != len(dolphins):
+                raise TeamsFailure("INCOMPLETE", "both Dolphins must verify all four lobby players")
+            break
+        time.sleep(0.05)
+    else:
+        raise TeamsFailure("INCOMPLETE", "timed out waiting for the private Teams match")
+
+    log("match live on both Dolphins with the expected four players")
+    start = time.monotonic()
+    # Dash, jump, attack, shield, then cross the stage. The long sweeps let
+    # the game reach a stock loss naturally if the bots fall offstage.
+    moves = ((0.75, 0.5, ("A",)), (0.5, 0.5, ()), (0.85, 0.5, ("X",)),
+             (0.5, 0.05, ("A",)), (0.5, 0.5, ("L",)), (1.0, 0.5, ()),
+             (1.0, 0.5, ()), (1.0, 0.5, ()), (1.0, 0.5, ()))
+    ended = set()
+    progress = {inst.name: (None, start) for inst in dolphins}
+    step = -1
+    while time.monotonic() - start < 720:
+        teams_check_alive(clients)
+        now = time.monotonic()
+        next_step = int((now - start) / 0.42)
+        for i, inst in enumerate(dolphins):
+            if inst.name in ended:
+                inst.lobby_names()  # check any postgame lobby that appears
+                continue
+            pad = inst.pipe()
+            if inst.scene() != TEAMS_GAME:
+                pad.neutral()
+                ended.add(inst.name)
+                log(f"[{inst.name}] left the match scene")
+                continue
+            frame = inst.mem.u32(FRAME_COUNTER)
+            prev, last = progress[inst.name]
+            if frame is not None and frame != prev:
+                progress[inst.name] = frame, now
+            elif now - last > 20:
+                raise TeamsFailure("HANG", f"{inst.name} game frame counter stopped")
+            if next_step != step:
+                segment = next_step + 2 * i
+                x, y, buttons = moves[segment % len(moves)]
+                if (segment // len(moves) + i) % 2:
+                    x = 1 - x
+                pad.neutral()
+                pad.main(x, y)
+                pad.press_many(buttons)
+        if len(ended) == len(dolphins):
+            return
+        step = next_step
+        time.sleep(0.035)
+    raise TeamsFailure("HANG", "Teams match exceeded the play deadline")
+
+
+# Offsets include the event command byte. Compare the wire data (including
+# floats bit for bit) so parser APIs do not hide newer post-frame fields.
+POST_FIELDS = dict(zip(
+    (0x07, 0x08, 0x0A, 0x0E, 0x12, 0x16, 0x1A, 0x1E, 0x1F, 0x20, 0x21,
+     0x22, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2F, 0x30, 0x32, 0x33,
+     0x34, 0x35, 0x39, 0x3D, 0x41, 0x45, 0x49, 0x4D, 0x51, 0x53,
+     0x55, 0x56, 0x57, 0x58, 0x59),
+    ("character", "action state", "position.x", "position.y", "direction",
+     "percent", "shield", "last hitting attack", "combo count", "last hit by",
+     "stocks", "action state frame", "state flags 1", "state flags 2",
+     "state flags 3", "state flags 4", "state flags 5", "misc action state",
+     "airborne", "ground", "jumps", "L-cancel", "hurtbox state",
+     "self air speed.x", "self speed.y", "attack speed.x", "attack speed.y",
+     "self ground speed.x", "hitlag", "animation index", "instance hit by",
+     "instance ID", "stored charge", "spent ability flags", "wall jumps",
+     "character-specific byte", "character-specific value"),
+))
+
+
+def teams_post_frames(path):
+    import struct
+
+    raw = path.read_bytes()
+    header = b"{U\x03raw[$U#l"
+    if not raw.startswith(header) or len(raw) < 17:
+        raise ValueError("SLP raw header unavailable")
+    raw_end = 15 + struct.unpack_from(">I", raw, 11)[0]
+    if raw_end >= len(raw) or raw[15] != 0x35:
+        raise ValueError("SLP raw stream was not finalized")
+    payload_end = 16 + raw[16]
+    sizes = {raw[i]: struct.unpack_from(">H", raw, i + 1)[0]
+             for i in range(17, payload_end, 3)}
+    if sizes.get(0x3C, 0) < 8 or sizes.get(0x38, 0) < 0x21:
+        raise ValueError("SLP lacks post-frame or rollback bookend data")
+
+    rows = {}
+    pending = {}
+    finalized = -124
+    offset = payload_end
+    while offset < raw_end:
+        command = raw[offset]
+        end = offset + 1 + sizes[command]
+        if command == 0x38:
+            frame, port, follower = struct.unpack_from(">iBB", raw, offset + 1)
+            pending.setdefault(frame, {})[port, follower] = offset
+        elif command == 0x3C:
+            frame, watermark = struct.unpack_from(">ii", raw, offset + 1)
+            if frame in pending:
+                rows[frame] = pending.pop(frame)
+            finalized = max(finalized, watermark)
+        offset = end
+    if offset != raw_end or finalized < 0:
+        raise ValueError("SLP has no finalized gameplay")
+    size = sizes[0x38] + 1
+    return finalized, size, {
+        (frame, port, follower): raw[i + 7:i + size]
+        for frame, entries in rows.items() if frame <= finalized
+        for (port, follower), i in entries.items()
+    }
+
+
+def teams_compare_replays(replays):
+    """Return the first disagreement in (frame, port, leader/follower, field) order."""
+    series = {name: teams_post_frames(path) for name, path in replays.items()}
+    last_common = min(end for end, _, _ in series.values())
+    width = min(size for _, size, _ in series.values()) - 7
+    checked = set()
+    for frame in range(-123, last_common + 1):
+        for port in range(4):
+            for follower in (0, 1):
+                values = [rows.get((frame, port, follower)) for _, _, rows in series.values()]
+                present = [value for value in values if value is not None]
+                if not present:
+                    continue
+                checked.add(port)
+                role = " follower" if follower else ""
+                at = f"frame {frame}, port {port + 1}{role}"
+                if len(present) != len(series):
+                    missing = ", ".join(n for n, v in zip(series, values) if v is None)
+                    return f"{at}, post-frame record missing on {missing}", last_common
+                common = [value[:width] for value in present]
+                if len(set(common)) > 1:
+                    delta = next(i for i, octets in enumerate(zip(*common))
+                                 if len(set(octets)) > 1) + 7
+                    if delta < 0x5D:
+                        start = max(i for i in POST_FIELDS if i <= delta)
+                        stop = min((i for i in POST_FIELDS if i > delta), default=0x5D)
+                        field = POST_FIELDS[start]
+                    else:
+                        start, stop = delta, delta + 1
+                        field = f"post-frame byte {delta:#x}"
+                    evidence = ", ".join(f"{n}=0x{value[start - 7:stop - 7].hex()}"
+                                         for n, value in zip(series, common))
+                    return f"{at}, {field} ({evidence})", last_common
+    if len(checked) != 4:
+        raise ValueError("SLP overlap did not cover all four ports")
+    if len({size for _, size, _ in series.values()}) != 1:
+        raise ValueError("recordings use different post-frame field layouts")
+    for port in range(4):
+        for follower in (0, 1):
+            key = last_common + 1, port, follower
+            if any(key in rows for _, _, rows in series.values()):
+                missing = ", ".join(n for n, (_, _, rows) in series.items() if key not in rows)
+                role = " follower" if follower else ""
+                return (f"frame {key[0]}, port {port + 1}{role}, finalized post-frame "
+                        f"record missing on {missing}", last_common)
+    return None, last_common
+
+
+def teams_replays(replay_dirs, old_replays):
+    return {name: path for name, folder in replay_dirs.items()
+            if (path := newest_slp(folder)) and path not in old_replays[name]}
+
+
+def teams_unlocked_evidence(match_dir):
+    mismatches = []
+    incomplete = []
+    for name in ("a", "b"):
+        p = match_dir / f"{name}-port.log"
+        log(f"[{name}] log: {p}")
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines() if p.is_file() else []
+        summary = next((line for line in reversed(lines)
+                        if re.fullmatch(r"netplay summary: mode \w+ frames \d+ secs [\d.]+ "
+                                        r"[a-z\d. -]+ desyncs \d+ result [a-z_-]+", line)), None)
+        checks = next((m for line in reversed(lines)
+                       if (m := re.fullmatch(r"slippi: checksums agree through frame (-?\d+) "
+                                             r"\((\d+) compared, (\d+) mismatched\)", line))), None)
+        if summary:
+            log(f"[{name}] {summary}")
+            if int(re.search(r"desyncs (\d+)", summary)[1]):
+                mismatches.append(f"{name} netplay summary")
+        if checks:
+            log(f"[{name}] {checks[0]}")
+            if int(checks[3]):
+                mismatches.append(f"{name} checksums")
+        if any(line.startswith("slippi: DESYNC: checksum mismatch") for line in lines):
+            mismatches.append(f"{name} checksum mismatch event")
+        if not summary or not summary.startswith("netplay summary: mode teams ") or not summary.endswith(" result completed"):
+            incomplete.append(f"{name} lacks a completed Teams summary")
+        if not checks or not int(checks[2]):
+            incomplete.append(f"{name} lacks checksum comparisons")
+    return mismatches, incomplete
+
+
+def teams_crash_files():
+    return {p: (p.stat().st_mtime_ns, p.stat().st_size)
+            for slot in ("a", "b") for pattern in ("melee_port_crash*.txt", "*.dmp")
+            for p in (TEAMS_FIXTURE / slot).glob(pattern)}
+
+
+def teams_replay_identity(game):
+    players = {p.netplay.name: p.team.color for p in game.start.players
+               if p.netplay is not None and p.team is not None}
+    if players.keys() - TEAMS_PLAYERS.keys():
+        raise TeamsFailure("UNEXPECTED PLAYER", "recording roster outside the four rig players")
+    if not game.start.is_teams or players != TEAMS_PLAYERS:
+        raise TeamsFailure("INCOMPLETE", "recording Teams roster or red/blue assignment was incomplete")
+    return game.start.stage, game.start.random_seed, game.start.match
+
+
+def teams_report(replays, match_dir, crashes, failure):
+    from peppi_py import read_slippi
+
+    mismatches, incomplete = teams_unlocked_evidence(match_dir)
+    for name, p in replays.items():
+        log(f"[{name}] replay: {p}")
+    for p in crashes:
+        log(f"crash file: {p}")
+    if failure and failure.verdict == "UNEXPECTED PLAYER":
+        return failure.verdict, str(failure)
+    if len(replays) == 4:
+        try:
+            games = [read_slippi(str(path)) for path in replays.values()]
+            identities = [teams_replay_identity(game) for game in games]
+            if any(identity != identities[0] for identity in identities[1:]):
+                raise ValueError("replays disagree on game identity")
+            first, finalized = teams_compare_replays(replays)
+            if first:
+                mismatches.insert(0, first)
+            else:
+                log(f"four recordings agree through finalized frame {finalized}")
+            if any(game.end is None or game.end.method.value not in (1, 2, 3)
+                   for game in games):
+                incomplete.append("one or more recordings lack a natural game end")
+        except TeamsFailure as error:
+            if error.verdict == "UNEXPECTED PLAYER":
+                return error.verdict, str(error)
+            incomplete.append(str(error))
+        except Exception as error:
+            incomplete.append(f"replay comparison failed ({type(error).__name__}: {error})")
+    else:
+        incomplete.append(f"{len(replays)}/4 recordings found")
+    if failure:
+        incomplete.insert(0, str(failure))
+    if crashes:
+        incomplete.append("new Unlocked crash artifacts")
+    notes = ", ".join(mismatches + incomplete)
+    if mismatches:
+        return "DESYNC", notes
+    if crashes:
+        return "CRASH", notes
+    if failure or incomplete:
+        return failure.verdict if failure else "INCOMPLETE", notes
+    return "CLEAN", "four finalized recordings matched and both Unlocked clients completed"
+
+
+def teams_stop(dolphins, clients, immediate=False):
+    for inst in dolphins:
+        inst.pipe().neutral()
+    if immediate:
+        for proc in clients.values():
+            if proc.poll() is None:
+                proc.terminate()
+    else:
+        for inst in dolphins:
+            if inst.proc and inst.proc.poll() is None:
+                inst._close_windows()
+    for inst in dolphins:
+        inst.terminate()
+    for name in ("a", "b"):
+        if (proc := clients.get(name)) and proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=8)
+
+
+def teams_match(args, dolphins, match_dir, last):
+    from peppi_py import read_slippi
+
+    started = time.monotonic()
+    clients = {}
+    failure = None
+    replays = {}
+    keep = False
+    match_dir.mkdir()
+    replay_dirs = {slot: TEAMS_FIXTURE / slot / "Replays" for slot in ("a", "b")}
+    replay_dirs.update({inst.name: match_dir / f"replays-{inst.name}" for inst in dolphins})
+    old_replays = {name: set(folder.rglob("*.slp")) for name, folder in replay_dirs.items()}
+    old_crashes = teams_crash_files()
+    users = {slot: TEAMS_RIG / f"instance-{slot}" / "User/Slippi"
+             for slot in ("a", "b")}
+    log(f"Teams match evidence: {match_dir}")
+    try:
+        for path in (*users.values(), *(inst.user_dir / "Slippi" for inst in dolphins)):
+            teams_history(path, args.code)
+        for inst in dolphins:
+            inst.replay_dir = replay_dirs[inst.name]
+            inst.patch_configs()
+            inst.launch()
+            clients[inst.name] = inst.proc
+        for inst, team, char in zip(dolphins, (1, 2), (args.char_x, args.char_y)):
+            inst.attach(timeout=45)
+            inst.select_teams(clients)
+            inst.pick_teams_character(team, char, clients)
+            inst.prepare_code(args.code, clients)
+        for slot, user in users.items():
+            clients[slot] = teams_unlocked(args.unlocked_exe, slot, user, match_dir)
+        for inst in dolphins:
+            inst.require_code(args.code)
+            inst.pipe().tap("A")
+        log("Dolphins confirmed the verified private Teams code")
+        teams_play(dolphins, clients)
+
+        def finished_replays():
+            found = teams_replays(replay_dirs, old_replays)
+            if len(found) == 4:
+                try:
+                    if all((game := read_slippi(str(path))).end and game.metadata
+                           for path in found.values()):
+                        return found
+                except Exception:
+                    pass  # a writer may still be finalizing
+            return None
+
+        replays = teams_wait(finished_replays, "four finalized Teams replays", clients, timeout=20)
+        keep = args.keep and last
+    except TeamsFailure as error:
+        failure = error
+    except (RuntimeError, OSError) as error:
+        failure = TeamsFailure("INCOMPLETE", str(error))
+    finally:
+        if not keep:
+            teams_stop(dolphins, clients, immediate=bool(failure and failure.verdict == "UNEXPECTED PLAYER"))
+        for inst in dolphins:
+            source = inst.user_dir / "Logs/dolphin.log"
+            if inst.name in clients and source.is_file():
+                target = match_dir / f"{inst.name}-dolphin.log"
+                try:
+                    shutil.copyfile(source, target)
+                except OSError:
+                    target = source
+                log(f"[{inst.name}] log: {target}")
+    if not replays:
+        replays = teams_replays(replay_dirs, old_replays)
+    crashes = sorted(p for p, stamp in teams_crash_files().items() if old_crashes.get(p) != stamp)
+    verdict, detail = teams_report(replays, match_dir, crashes, failure)
+    if keep and verdict not in ("CLEAN", "DESYNC"):
+        teams_stop(dolphins, clients, immediate=verdict == "UNEXPECTED PLAYER")
+    elif keep:
+        log("leaving the four windows running at the end of the last match")
+    log(f"=== TEAMS {match_dir.name} VERDICT: {verdict} === {detail} "
+        f"({time.monotonic() - started:.1f}s)")
+    return verdict
+
+
+def cmd_teams(args):
+    if os.name != "nt" or _vg is None:
+        raise SystemExit("Teams requires Windows, vgamepad and ViGEmBus")
+    for char in (args.char_x, args.char_y):
+        if char not in CSS_INDEX:
+            raise SystemExit(f"unknown Teams character {char!r}; choose from {', '.join(CSS_INDEX)}")
+    args.unlocked_exe = args.unlocked_exe.resolve()
+    dolphins = tuple(TeamsDolphin(
+        name, TEAMS_FIXTURE / slot / "User",
+        TEAMS_FIXTURE / f"dolphin{i + 1}/Slippi Dolphin.exe", TEAMS_ISO,
+        pipe_index=i + 1, netplay_port=2629 + i, spectator_port=51444 + i,
+    ) for i, (name, slot) in enumerate((("x", "c"), ("y", "d"))))
+    for path in (TEAMS_ISO, args.unlocked_exe, *(inst.exe for inst in dolphins),
+                 TEAMS_FIXTURE / "online_teams_skin.txt", TEAMS_FIXTURE / "online_teams_blue_skin.txt"):
+        if not path.is_file():
+            raise SystemExit(f"Teams fixture file missing: {path}")
+    run_dir = (Path(__file__).resolve().parents[2] / "scratch/netrig-teams"
+               / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}")
+    run_dir.mkdir(parents=True)
+    with dolphin_lock.hold("netrig private Teams", wait=60):
+        base = _xinput_connected_count()
+        if base > 2:
+            raise SystemExit("Teams needs two free XInput slots")
+        for i, inst in enumerate(dolphins):
+            inst.xinput_index = base + i
+            inst._pipe = XPad()
+        if _xinput_connected_count() != base + len(dolphins):
+            raise SystemExit("Teams virtual pads did not register in the expected XInput slots")
+        failed = False
+        for number in range(1, args.matches + 1):
+            verdict = teams_match(args, dolphins, run_dir / f"match-{number}",
+                                  last=number == args.matches)
+            failed |= verdict != "CLEAN"
+            if verdict not in ("CLEAN", "DESYNC"):
+                break
+    return 2 if failed else 0
+
+
 def save_state(instances):
     STATE_PATH.write_text(json.dumps({
         "pids": {i.name: (i.proc.pid if i.proc else None) for i in instances},
@@ -2476,6 +3193,16 @@ def main():
                          "instead of the faster in-session stage select")
     cp = sub.add_parser("cssprobe", help="interactive CSS steering (A only)")
     cp.add_argument("--iso-a", default=str(RIG_ROOT / "test-a.iso"))
+    tm = sub.add_parser("teams", help="run private Teams against two scripted Unlocked clients")
+    tm.add_argument("--code", default=TEAMS_CODE,
+                    help="private Teams code, already first in all four histories")
+    tm.add_argument("--matches", type=int, default=1, help="number of four-player games")
+    tm.add_argument("--unlocked-exe", type=Path,
+                    default=TEAMS_FIXTURE / "install-dev011/melee_source.exe",
+                    help="path to the script-capable Unlocked executable")
+    tm.add_argument("--char-x", default="falcon", help="Dolphin X's red-team character")
+    tm.add_argument("--char-y", default="marth", help="Dolphin Y's blue-team character")
+    tm.add_argument("--keep", action="store_true", help="leave the final match's windows open")
     sub.add_parser("kill", help="terminate rig-launched Dolphins")
     sub.add_parser("status", help="scene + pid of running rig instances")
     args = ap.parse_args()
@@ -2490,6 +3217,13 @@ def main():
         cmd_connect(args)
     elif args.cmd == "play":
         cmd_play(args)
+    elif args.cmd == "teams":
+        if args.matches < 1:
+            tm.error("--matches must be positive")
+        args.code = args.code.upper()
+        if not re.fullmatch(r"[A-Z0-9]{1,8}", args.code):
+            tm.error("--code must be one to eight letters or digits")
+        sys.exit(cmd_teams(args))
     elif args.cmd == "kill":
         cmd_kill()
     elif args.cmd == "status":

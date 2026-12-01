@@ -43,6 +43,7 @@ Writes are atomic: a temporary file beside shelf.json, flushed, then replaced, s
 crash leaves the old shelf or the new one, never half of one.
 """
 
+from contextlib import nullcontext
 import copy
 import io
 import json
@@ -65,12 +66,17 @@ logger = logging.getLogger(__name__)
 SHELF_FILE = 'shelf.json'
 SETTINGS_FILE = 'settings.json'
 GAME_SETTINGS_FILE = 'port-settings.ini'
+SETTINGS_SESSION_FILE = '.settings-session'
+CONSUMED_SETTINGS_SESSION_FILE = '.settings-session-consumed'
 SHADER_CACHE_DIR = 'shadercache'
 GAMES_DIR = 'games'
 DATA_DIR = 'data'
+REPLAY_DIR = 'Replays'
 DISC_FILE = 'disc.iso'
 COVER_FILE = 'cover.png'
 FIGHTERS_DIR = 'fighters'
+PROJECT_KIND = 'project'
+PROJECT_PROFILE_DIR = 'profile'
 TEXTURES_DIR = 'textures'                # a bundle's HD textures, for the Dolphin target
 
 RETAIL_ID = 'retail'
@@ -91,8 +97,6 @@ MAX_COVER_PIXELS = 6000 * 6000           # what a decoded picture may be
 COVER_SIZE = 1024                        # the longest side a stored cover keeps
 
 _ADDED_ID = re.compile(r'^[0-9a-f]{12}$')
-_COPY_CHUNK = 4 * 1024 * 1024
-_SPACE_MARGIN = 256 * 1024 * 1024        # left free after copying a disc
 
 _lock = threading.RLock()
 
@@ -173,35 +177,32 @@ def _client_settings(client_folder):
     return source
 
 
-def seed_game_settings(client_folder) -> bool:
+def seed_game_settings(client_folder, *, write_lock=nullcontext) -> bool:
     """Once: Play has no port-settings.ini of its own yet and never copied one, so the Melee Unlocked
     folder's own one is copied in, and the first game starts with the graphics, controls and audio the user
     already set there. Recorded in settings.json (``SETTINGS_SEEDED``); never again after that, even if Play's
     file is deleted (the game then writes its defaults). Returns whether it copied."""
     with _lock:
-        target = game_settings_file()
+        target = game_settings_file().resolve()
         if target.exists() or read_settings().get(SETTINGS_SEEDED):
             return False
         source = _client_settings(client_folder)
         if source is None:
             return False
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + '.part')
-        shutil.copyfile(source, temporary)
-        os.replace(temporary, target)
+        with write_lock(target):
+            if target.exists():
+                return False
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + '.part')
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, target)
+        # Recording the import can retry independently of the game's INI write.
         write_settings(**{SETTINGS_SEEDED: {'at': time.time()}})
     logger.info('Play: copied the Melee Unlocked folder\'s own %s into the Play folder (once)', GAME_SETTINGS_FILE)
     return True
 
 
-def game_settings_status(client_folder=None) -> dict:
-    """For Play's settings page: {exists, seededAt, canSeed}. ``canSeed``: the first game will copy the Melee
-    Unlocked folder's own settings."""
-    exists = game_settings_file().is_file()
-    seeded = read_settings().get(SETTINGS_SEEDED)
-    seeded_at = seeded.get('at') if isinstance(seeded, dict) else None
-    return {'exists': exists, 'seededAt': seeded_at,
-            'canSeed': not exists and not seeded and _client_settings(client_folder) is not None}
+
 
 
 def shader_cache_dir() -> Path:
@@ -255,6 +256,16 @@ def data_dir(entry) -> Path:
     return play_root() / DATA_DIR / _checked_id(entry)
 
 
+def project_entry(project_key):
+    """The one shelf card belonging to this project, independent of its display name."""
+    with _lock:
+        return next((entry for entry in _load()['entries'] if entry.get('projectKey') == project_key), None)
+
+
+def project_profile(entry):
+    return confined(game_dir(entry) / PROJECT_PROFILE_DIR)
+
+
 def disc_path(entry):
     """The disc an added entry owns, or None for one that plays the user's own disc."""
     disc = entry.get('disc') or {}
@@ -288,8 +299,8 @@ def cover_path(entry):
 
 # --------------------------------------------------------------------------- json files
 
-def _write_json(path: Path, payload):
-    """Atomic: a sibling temporary file, flushed to disk, then replaced."""
+def _write_json(path: Path, payload, *, before_replace=None):
+    """Flush a sibling temporary file, then call before_replace before the atomic swap."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + '.', suffix='.tmp')
     try:
@@ -297,6 +308,8 @@ def _write_json(path: Path, payload):
             json.dump(payload, stream, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_replace is not None:
+            before_replace()
         file_retry.replace(temporary, path)
     except BaseException:
         try:
@@ -353,8 +366,8 @@ def _load():
             'builtins': {k: v for k, v in builtins.items() if k in BUILTIN_IDS and isinstance(v, dict)}}
 
 
-def _save(data):
-    _write_json(play_root() / SHELF_FILE, data)
+def _save(data, *, before_replace=None):
+    _write_json(play_root() / SHELF_FILE, data, before_replace=before_replace)
 
 
 def read_settings() -> dict:
@@ -438,12 +451,16 @@ def _new_id(data):
             return entry_id
 
 
-def reserve():
-    """A new entry id and its games folder, made empty and exclusively for it. The entry
-    is not on the shelf until ``add`` stores it; ``discard`` drops a reserved one."""
+def reserve(entry_id=None):
+    """Make a new games folder, optionally with the id saved by a project."""
     with _lock:
         data = _load()
-        entry_id = _new_id(data)
+        if entry_id is None:
+            entry_id = _new_id(data)
+        elif (not _ADDED_ID.fullmatch(entry_id)
+              or any(entry_id in (row['id'], _files_of(row)) for row in data['entries'])
+              or (play_root() / DATA_DIR / entry_id).exists()):
+            raise ShelfError('That project game already has files on the shelf.', 409)
         folder = play_root() / GAMES_DIR / entry_id
         folder.parent.mkdir(parents=True, exist_ok=True)
         folder.mkdir()      # exclusive: an existing folder is never reused
@@ -461,7 +478,7 @@ def discard(folder_id):
         _remove_tree(play_root() / GAMES_DIR / folder_id)
 
 
-def add(entry):
+def add(entry, *, before_replace=None):
     """Store a new entry whose folder ``reserve`` made. Returns the stored entry."""
     entry_id = entry.get('id')
     if not (isinstance(entry_id, str) and _ADDED_ID.match(entry_id)):
@@ -479,7 +496,7 @@ def add(entry):
         if not (play_root() / GAMES_DIR / entry_id).is_dir():
             raise ShelfError('That game was not reserved on the shelf.', 500)
         data['entries'].append(stored)
-        _save(data)
+        _save(data, before_replace=before_replace)
     stored['builtin'] = False
     return stored
 
@@ -496,13 +513,14 @@ def _identity(name):
 
 
 def same_game(name):
-    """The added entry a new game called `name` would duplicate ({id, name}), or None. The
-    built-in games are never matched: they cannot be replaced."""
+    """The added mod disc a new mod disc called `name` would duplicate, or None."""
     if name is not None and not isinstance(name, str):
         return None
     key = _identity(name)
     with _lock:
         for entry in _load()['entries']:
+            if entry.get('projectKey'):
+                continue
             stored = entry.get('name') if isinstance(entry.get('name'), str) else ''
             if _identity(stored) == key:
                 return {'id': entry['id'], 'name': stored}
@@ -527,7 +545,7 @@ def files_folder(entry):
 _KEPT_ON_REPLACE = ('id', 'name', 'description', 'createdAt')
 
 
-def replace(entry_id, built, *, files, description=None, keep_cover=True, busy=None):
+def replace(entry_id, built, *, files, description=None, name=None, keep_cover=True, busy=None, before_replace=None):
     """Make the added entry `entry_id` the new build `built` (what the add job found out about
     it), whose files are in the reserved folder games/<files>. Kept: the entry's id (so its saves
     in data/<id>), name, description (unless a new one is given), engine choice, last target
@@ -558,15 +576,17 @@ def replace(entry_id, built, *, files, description=None, keep_cover=True, busy=N
 
         if keep_cover and old.get('cover') and (old_dir / COVER_FILE).is_file():
             write_cover({'id': files}, (old_dir / COVER_FILE).read_bytes())
-        if (old_dir / FIGHTERS_DIR).is_dir() and not (new_dir / FIGHTERS_DIR).exists():
+        if not built.get('projectKey') and (old_dir / FIGHTERS_DIR).is_dir() and not (new_dir / FIGHTERS_DIR).exists():
             shutil.copytree(old_dir / FIGHTERS_DIR, new_dir / FIGHTERS_DIR, symlinks=True)
 
         stored = {k: v for k, v in copy.deepcopy(built).items()
                   if k not in ('builtin', 'files', 'lastTarget', 'cover', *_KEPT_ON_REPLACE)}
         stored.update({k: copy.deepcopy(old[k]) for k in _KEPT_ON_REPLACE if k in old})
         new_description = clean_text(description, MAX_DESCRIPTION, field='description')
-        if new_description:
+        if new_description or (built.get('projectKey') and description is not None):
             stored['description'] = new_description
+        if name is not None:
+            stored['name'] = clean_text(name, MAX_NAME, field='name') or old['name']
         choice = (old.get('options') or {}).get('engine')
         if choice in ENGINE_CHOICES:
             stored['options'] = {**(stored.get('options') or {}), 'engine': choice}
@@ -577,7 +597,7 @@ def replace(entry_id, built, *, files, description=None, keep_cover=True, busy=N
         stored['files'] = files
         stored['replacedAt'] = _now()
         data['entries'][index] = stored
-        _save(data)
+        _save(data, before_replace=before_replace)
     out = copy.deepcopy(stored)
     out['builtin'] = False
     return out, old_files
@@ -663,50 +683,6 @@ def _remove_tree(folder: Path):
 
 # --------------------------------------------------------------------------- files
 
-def link_or_copy(source: Path, destination: Path, *, progress=None, should_stop=None):
-    """Put `source` at `destination` (which must not exist): a hard link when both are on
-    one drive and the file system allows it (instant, no extra space), else a copy made
-    beside it and renamed into place when complete. Returns 'linked' or 'copied'."""
-    source, destination = Path(source), Path(destination)
-    if destination.exists():
-        raise ShelfError(f'{destination.name} is already there.', 500)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(source, destination)
-        return 'linked'
-    except OSError as e:
-        logger.info('Play: hard link %s -> %s not possible (%s); copying', source, destination, e)
-    total = source.stat().st_size or 1
-    free = shutil.disk_usage(destination.parent).free
-    if free < total + _SPACE_MARGIN:
-        raise ShelfError(f'Not enough free space for the disc: it needs {total / 1e9:.1f} GB '
-                         f'and the drive Nucleus keeps its data on has {free / 1e9:.1f} GB free.', 507)
-    partial = destination.with_name(destination.name + '.part')
-    done = 0
-    try:
-        with open(source, 'rb') as reader, open(partial, 'xb') as writer:
-            while True:
-                if should_stop is not None and should_stop():
-                    raise ShelfError('Cancelled.', 409)
-                chunk = reader.read(_COPY_CHUNK)
-                if not chunk:
-                    break
-                writer.write(chunk)
-                done += len(chunk)
-                if progress is not None:
-                    progress(done / total)
-            writer.flush()
-            os.fsync(writer.fileno())
-        file_retry.replace(partial, destination)
-    except BaseException:
-        try:
-            partial.unlink()
-        except OSError:
-            pass
-        raise
-    return 'copied'
-
-
 def encode_cover(raw: bytes) -> bytes:
     """An uploaded picture as the PNG the shelf keeps: size-checked before it is decoded,
     decoded, at most COVER_SIZE on its longest side, re-encoded. Raises ShelfError."""
@@ -767,7 +743,7 @@ def public(entry):
     """An entry as the Play page reads it: what it shows and what it can do, no paths."""
     out = {key: copy.deepcopy(entry.get(key)) for key in (
         'id', 'name', 'description', 'createdAt', 'origin', 'disc', 'plugins', 'engine',
-        'engineReason', 'targets', 'defaultTarget', 'lastTarget', 'options', 'builtin')
+        'engineReason', 'leftOut', 'changed', 'targets', 'defaultTarget', 'lastTarget', 'options', 'builtin')
         if entry.get(key) is not None}
     disc = out.get('disc')
     if isinstance(disc, dict):

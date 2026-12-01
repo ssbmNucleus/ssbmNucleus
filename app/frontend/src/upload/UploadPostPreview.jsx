@@ -115,10 +115,14 @@ export default function UploadPostPreview({ account, title, description, categor
               <div className="pp-mods-grid">
                 {characterRows.map(row => {
                   const item = itemByKey.get(row.item_key)
+                  // A costume from a file added from disk has no vault item; the
+                  // dry-run carries its portrait and stock icon instead.
+                  const csp = item?.preview || row.csp_preview
+                  const stock = stockUrlFor(row.item_key) || row.stock_preview
                   return (
                     <div key={row.filename} className="pp-mod-card">
-                      {item?.preview && (
-                        <div className="pp-mod-csp"><img src={item.preview} alt="" /></div>
+                      {csp && (
+                        <div className="pp-mod-csp"><img src={csp} alt="" /></div>
                       )}
                       <div className="pp-mod-name">
                         {row.character}
@@ -129,8 +133,8 @@ export default function UploadPostPreview({ account, title, description, categor
                         )}
                       </div>
                       <div className="pp-mod-actions">
-                        {stockUrlFor(row.item_key) && (
-                          <img className="pp-mod-stock" src={stockUrlFor(row.item_key)} alt=""
+                        {stock && (
+                          <img className="pp-mod-stock" src={stock} alt=""
                             onError={event => { event.currentTarget.style.display = 'none' }} />
                         )}
                         <span className="pp-badge-nucleus">Add to Nucleus</span>
@@ -140,10 +144,12 @@ export default function UploadPostPreview({ account, title, description, categor
                 })}
                 {stageRows.map(row => {
                   const item = itemByKey.get(row.item_key)
+                  // A stage from a file added from disk shows the cover, as on the site.
+                  const picture = item ? item.preview : screenshots[0]?.url
                   return (
                     <div key={row.filename} className="pp-mod-card">
-                      {item?.preview && (
-                        <div className="pp-mod-shot"><img src={item.preview} alt="" /></div>
+                      {picture && (
+                        <div className="pp-mod-shot"><img src={picture} alt="" /></div>
                       )}
                       <div className="pp-mod-name">{item?.name || row.filename}</div>
                       <div className="pp-mod-actions">

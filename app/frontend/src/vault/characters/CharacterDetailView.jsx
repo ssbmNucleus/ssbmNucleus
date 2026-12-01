@@ -184,7 +184,6 @@ export default function CharacterDetailView({
 
   const charData = allCharacters[selectedCharacter]
   const allSkins = charData?.skins || []
-  const skinCount = allSkins.filter(s => s.type !== 'folder' && s.visible !== false).length
   const hasCharacterExtras = hasExtras(selectedCharacter)
   // Use previewOrder during drag for live reordering visual
   const itemsForDisplay = previewOrder || allSkins
@@ -265,15 +264,16 @@ export default function CharacterDetailView({
   return (
     <div className="storage-viewer">
       <div className="character-detail">
-        <div className="character-header">
+        <div className="character-header character-header--sticky">
           <button
             onClick={() => { playSound('back'); onBack(); }}
             className="back-button"
           >
             &larr; Back to Characters
           </button>
-          <VaultSortControl sorts={SKIN_SORTS} sort={sort} onChange={onSortChange} />
+          <h2 className="character-header-title">{selectedCharacter}</h2>
           <div className="character-header-actions">
+            <VaultSortControl sorts={SKIN_SORTS} sort={sort} onChange={onSortChange} />
             <button
               className="character-action-button"
               onMouseEnter={playHoverSound}

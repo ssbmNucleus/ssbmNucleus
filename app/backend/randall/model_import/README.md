@@ -66,7 +66,7 @@ changes one entry of the import's record and builds the costume again, also a se
    environment, else `import_job._defaults`. A packaged app runs the installer's rigswap package
    (`resources/utility/rigswap/app`: compiled at a pinned commit by `tools/build/fetch_rigswap.py` from
    `utility/rigswap.manifest.json`, on every platform) on **the model import tools** the user downloads from
-   Settings > AI > Model import tools (`tools/`, below: a CPython 3.13 with rigswap's pinned wheels, and
+   Settings > Nucleus > AI > Model import tools (`tools/`, below: a CPython 3.13 with rigswap's pinned wheels, and
    Blender 4.3.2), with the app's HSDRawViewer, and keeps its targets in `<imports root>/.rigswap-targets`. Tools not
    downloaded, being downloaded, or not the ones this app pins: the import starts nothing and replies
    `{status: 'needs_tools', tools: {state, download_bytes, needed_bytes, disk_bytes}, warning, next}`

@@ -232,7 +232,7 @@ PATH_SETTINGS_FILES = (
     ('storage/ai_studio.json', ('hfCacheDir',)),
 )
 TRACKER_PATH_TABLES = ('games', 'vault_hashes')             # their ``path`` column
-TRACKER_PATH_KEYS = ('recording_dir', 'replay_root_override')   # kv values
+TRACKER_PATH_KEYS = ('recording_dir', 'replay_root_override', 'replay_folders', 'replay_scan_empty')
 
 
 def _rewrite_references(source, stage, target, files, directories, databases):
@@ -267,7 +267,7 @@ def _rewrite_references(source, stage, target, files, directories, databases):
                     if row is None:
                         continue
                     value = json.loads(row[0])
-                    updated = rebase(value)
+                    updated = [rebase(path) for path in value] if isinstance(value, list) else rebase(value)
                     if updated != value:
                         connection.execute('UPDATE kv SET value=? WHERE key=?',
                                            (json.dumps(updated), key))

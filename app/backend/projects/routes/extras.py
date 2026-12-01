@@ -14,8 +14,10 @@ registered; URLs and endpoint names are unchanged. The engine is vault/extras/.
 import os
 import logging
 import shutil
+from contextlib import ExitStack
 import file_retry
 from flask import jsonify, make_response, request
+from core.file_lock import LockBusy
 from core.metadata import load_metadata, save_metadata
 from core.extra_lookup import get_extra_type, get_storage_character, get_unit_parts
 from vault.extras.unit_parts import apply_parts, own_modifications, part_modifications, restore_parts
@@ -24,10 +26,11 @@ from vault.extras import helpers, texture_region, effect_model, sideb_model
 from vault.extras.color_patch import (
     apply_hex_patches, ensure_laser_ring_anim_disabled, patch_shine_sparkle_color)
 from vault.extras.color_read import (
-    current_verdict, read_shine_colors_resolved, read_shine_gradient_colors,
+    current_verdict, read_current_colors, read_shine_colors_resolved, read_shine_gradient_colors,
     read_shine_sparkle_color, read_shine_sparkle_resolved)
-from vault.extras.helpers import find_dat_file, make_write_safety, resolve_current_colors
-from vault.extras.offsets import get_dynamic_offsets
+from vault.extras.helpers import make_write_safety, resolve_current_colors
+from vault.extras.offsets import (FIGHTER_EFFECT_NAMES, FighterEffectError,
+                                  fighter_effect_offsets, get_dynamic_offsets)
 from vault.extras.textures import apply_texture_extra_hue, restore_texture_extra
 from vault.extras.texture_recolor import (
     apply_texture_recolor, read_current_dominant_color, restore_texture_recolor)
@@ -116,7 +119,7 @@ def _current_extra_response(character, extra_type):
 
         target_file = type_config['target_file']
         vanilla = type_config.get('vanilla', {})
-        dat_path = find_dat_file(files_dir, target_file)
+        dat_path = helpers.project_extra_dat(files_dir, character, type_config, request.args.get('fighterId'))
 
         if not dat_path or not dat_path.exists():
             return jsonify({
@@ -215,6 +218,19 @@ def _current_extra_response(character, extra_type):
                 body['detail'] = "Couldn't locate this texture in the project file"
             return jsonify(body)
 
+        if extra_type in FIGHTER_EFFECT_NAMES:
+            try:
+                offsets = fighter_effect_offsets(dat_path, extra_type)
+                colors = read_current_colors(dat_path, offsets)
+            except FighterEffectError as error:
+                return jsonify({'success': True, 'colors': {}, 'isVanilla': False,
+                                'status': 'unknown', 'detail': str(error),
+                                'unknownLayers': list(vanilla), 'vanilla': vanilla})
+            status = current_verdict(colors, vanilla, offsets)
+            return jsonify({'success': True, 'colors': colors, 'status': status,
+                            'isVanilla': status == 'vanilla', 'layoutVerified': True,
+                            'unknownLayers': [], 'vanilla': vanilla})
+
         # Model-type extras (e.g. gun) have no offsets/colors to read:
         # which model is installed is not something Nucleus can detect, so
         # say so instead of claiming vanilla.
@@ -229,7 +245,7 @@ def _current_extra_response(character, extra_type):
             })
 
         fallback_offsets = type_config['offsets']
-        # Use dynamic offset detection for laser/sideb, fallback to hardcoded
+        # Bank effects use detected offsets where available.
         offsets = get_dynamic_offsets(dat_path, extra_type, fallback_offsets)
 
         # Both branches below read where a guarded install would write (see
@@ -303,6 +319,10 @@ def _current_extra_response(character, extra_type):
             'vanilla': vanilla
         })
 
+    except FileNotFoundError as error:
+        return jsonify({'success': False, 'error': str(error)}), 404
+    except ValueError as error:
+        return jsonify({'success': False, 'error': str(error)}), 409
     except Exception as e:
         logger.error(f"Get current extra error: {str(e)}", exc_info=True)
         return jsonify({
@@ -324,6 +344,7 @@ def install_extra():
         "modId": "laser_abc123"
     }
     """
+    writes = ExitStack()
     try:
         data = request.json
         character = data.get('character')
@@ -357,7 +378,7 @@ def install_extra():
             }), 400
 
         target_file = type_config['target_file']
-        dat_path = find_dat_file(files_dir, target_file)
+        dat_path = helpers.project_extra_dat(files_dir, character, type_config, data.get('fighterId'))
 
         if not dat_path or not dat_path.exists():
             return jsonify({
@@ -365,13 +386,15 @@ def install_extra():
                 'error': f'Could not find {target_file} in MEX project'
             }), 404
 
+        writes.enter_context(helpers.project_dat_lock(dat_path, files_dir))
         is_texture_recolor = type_config.get('format') == 'texture_recolor'
         is_texture_region = type_config.get('format') == 'texture_region'
         offsets = {}
         if not is_texture_recolor and not is_texture_region and not sideb_model.supports(type_config):
-            fallback_offsets = type_config['offsets']
-            # Use dynamic offset detection for laser/sideb, fallback to hardcoded
-            offsets = get_dynamic_offsets(dat_path, extra_type, fallback_offsets)
+            if extra_type in FIGHTER_EFFECT_NAMES:
+                offsets = fighter_effect_offsets(dat_path, extra_type)
+            else:
+                offsets = get_dynamic_offsets(dat_path, extra_type, type_config['offsets'])
 
         # Load metadata to find the mod (via the core.metadata DAL)
         metadata = load_metadata()
@@ -407,7 +430,7 @@ def install_extra():
                 region = texture_region.region_from_mod(
                     helpers.STORAGE_PATH / storage_char, found_mod,
                     type_config)
-                patch_path = dat_path.with_name(dat_path.name + '.patching')
+                patch_path = writes.enter_context(helpers.temporary_dat(dat_path, files_dir.parent))
                 shutil.copy2(dat_path, patch_path)
                 texture_region.write_region(patch_path, type_config, region)
                 file_retry.replace(patch_path, dat_path)
@@ -472,10 +495,8 @@ def install_extra():
         if modifications:
             # Patch an isolated temp copy, then atomically swap it in below:
             # an exception between layer writes must never leave the project
-            # file half-patched. (A stale .patching file from a failed run is
-            # harmless -- find_dat_file matches exact names and the next
-            # install's copy2 overwrites it.)
-            patch_path = dat_path.with_name(dat_path.name + '.patching')
+            # file half-patched.
+            patch_path = writes.enter_context(helpers.temporary_dat(dat_path, files_dir.parent))
             shutil.copy2(dat_path, patch_path)
             # A previously installed image shine REPLACES the very model the
             # gradient colors live on, so a color install onto it would write
@@ -540,8 +561,10 @@ def install_extra():
 
                 logger.info(f"[OK] Installed shine gradient {found_mod['name']}: {current_primary}->{new_primary}, {current_secondary}->{new_secondary}")
             else:
-                safety = make_write_safety(patch_path, extra_type, target_file,
-                                           type_config.get('vanilla'))
+                safety = None
+                if extra_type not in FIGHTER_EFFECT_NAMES:
+                    safety = make_write_safety(patch_path, extra_type, target_file,
+                                               type_config.get('vanilla'))
                 # The nested sibling texture key (falcon_punch/upb 'fire') is
                 # the sibling texture extra's colour, applied below; it is not
                 # a colour layer of this extra.
@@ -604,6 +627,7 @@ def install_extra():
 
         # Nested parts (the unit's other pieces: flight puff texture, charge
         # flames, fireball aura...) each patch their own target file.
+        writes.close()
         if nested_parts:
             part_result = apply_parts(character, all_modifications, files_dir)
             offset_skips.extend(part_result['offset_skips'])
@@ -623,6 +647,10 @@ def install_extra():
             response['offsetSkips'] = offset_skips
         return jsonify(response)
 
+    except FileNotFoundError as error:
+        return jsonify({'success': False, 'error': str(error)}), 404
+    except (LockBusy, ValueError) as error:
+        return jsonify({'success': False, 'error': str(error)}), 409
     except Exception as e:
         logger.error(f"Install extra error: {str(e)}", exc_info=True)
         return jsonify({
@@ -630,8 +658,11 @@ def install_extra():
             'error': str(e)
         }), 500
 
+    finally:
+        writes.close()
 
-def _restore_vanilla_model(character, extra_type, type_config):
+
+def _restore_vanilla_model(character, extra_type, type_config, fighter_id):
     """restore-vanilla for a model extra: the vanilla model, exactly as the
     game ships it, copied into the project's DAT (vault/extras/models.py)."""
     try:
@@ -639,13 +670,13 @@ def _restore_vanilla_model(character, extra_type, type_config):
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 400
     target_file = type_config['target_file']
-    dat_path = find_dat_file(files_dir, target_file)
-    if not dat_path or not dat_path.exists():
-        return jsonify({'success': False,
-                        'error': f'Could not find {target_file} in MEX project'}), 404
     try:
-        restore_vanilla_model(dat_path, type_config)
-    except ModelToolError as e:
+        dat_path = helpers.project_extra_dat(files_dir, character, type_config, fighter_id)
+        with helpers.project_dat_lock(dat_path, files_dir):
+            restore_vanilla_model(dat_path, type_config, directory=files_dir.parent)
+    except FileNotFoundError as error:
+        return jsonify({'success': False, 'error': str(error)}), 404
+    except (ModelToolError, LockBusy, ValueError) as e:
         logger.error(f"[RestoreVanilla] {character}/{extra_type}: {e}")
         return jsonify({'success': False, 'error': str(e)}), 409
     logger.info(f"[OK] Restored the vanilla {type_config.get('name', extra_type)} "
@@ -663,6 +694,7 @@ def restore_vanilla_extra():
         "extraType": "laser"
     }
     """
+    writes = ExitStack()
     restore_details = {'restored_spans': 0, 'failed_spans': [], 'restored_components': []}
     try:
         data = request.json
@@ -686,7 +718,7 @@ def restore_vanilla_extra():
         # Model extras (a gun) have no colors: the vanilla model is copied
         # back from the vanilla reference of the same file.
         if type_config.get('type') == 'model':
-            return _restore_vanilla_model(character, extra_type, type_config)
+            return _restore_vanilla_model(character, extra_type, type_config, data.get('fighterId'))
 
         vanilla = type_config.get('vanilla', {})
         # texture_region extras restore from the vanilla reference DAT, not
@@ -707,13 +739,15 @@ def restore_vanilla_extra():
             }), 400
 
         target_file = type_config['target_file']
-        dat_path = find_dat_file(files_dir, target_file)
+        dat_path = helpers.project_extra_dat(files_dir, character, type_config, data.get('fighterId'))
 
         if not dat_path or not dat_path.exists():
             return jsonify({
                 'success': False,
                 'error': f'Could not find {target_file} in MEX project'
             }), 404
+
+        writes.enter_context(helpers.project_dat_lock(dat_path, files_dir))
 
         # image_model extras: an installed image effect must come out before
         # (or instead of) restoring colors, otherwise "restore vanilla" would
@@ -728,6 +762,10 @@ def restore_vanilla_extra():
             except sideb_model.SideBModelError as error:
                 restore_details['failed_spans'].append({'layer_id': 'sideb_model', 'reason': str(error)})
                 return jsonify({'success': False, 'error': str(error), **restore_details}), 409
+
+        if extra_type in FIGHTER_EFFECT_NAMES:
+            restore_details['restored_spans'] = helpers.restore_fighter_colors(dat_path, type_config, files_dir.parent)
+            return jsonify({'success': True, **restore_details})
 
         if effect_model.supports(type_config):
             try:
@@ -796,10 +834,6 @@ def restore_vanilla_extra():
                                f"skipped for {character}/{extra_type}")
             logger.info(f"[OK] Restored vanilla colors for {character}/{extra_type}")
 
-        # A unit restores its parts too (flight puff texture, charge flames,
-        # fireball aura...), each in its own target file.
-        restore_parts(character, extra_type, files_dir, restore_details)
-
         # Also restore a nested sibling texture extra, if this extra has one
         # (upb -> upb_texture; falcon_punch -> punch_texture).
         sibling = SIBLING_TEXTURE_EXTRAS.get(extra_type)
@@ -818,6 +852,9 @@ def restore_vanilla_extra():
                 restore_details['failed_spans'].append(
                     {'layer_id': texture_extra_id, 'reason': str(tex_err)})
 
+        writes.close()
+        restore_parts(character, extra_type, files_dir, restore_details)
+
         if restore_details['failed_spans']:
             return jsonify({
                 'success': False,
@@ -830,6 +867,10 @@ def restore_vanilla_extra():
             'success': True, **restore_details,
         })
 
+    except FileNotFoundError as error:
+        return jsonify({'success': False, 'error': str(error)}), 404
+    except (FighterEffectError, LockBusy) as error:
+        return jsonify({'success': False, 'error': str(error)}), 409
     except Exception as e:
         logger.error(f"Restore vanilla error: {str(e)}", exc_info=True)
         restore_details['failed_spans'].append({'layer_id': 'restore', 'reason': str(e)})
@@ -838,3 +879,5 @@ def restore_vanilla_extra():
             'error': f"Restore incomplete after {restore_details['restored_spans']} color spans: {str(e)}",
             **restore_details,
         }), 409
+    finally:
+        writes.close()

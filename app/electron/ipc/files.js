@@ -1,14 +1,19 @@
 'use strict';
 
-// File and folder pickers, revealing a project folder, and opening an
+// File and folder pickers, showing projects and Vault skins, and opening an
 // external link in the system browser.
 const fs = require('fs');
 const path = require('path');
 
 // Settings > Export Vault's suggested file name: SSBM-Nucleus-Vault-2026-11-20.zip (local date).
-function vaultBackupName(now = new Date()) {
+function vaultBackupName(now = new Date(), collection = 'Vault') {
   const pad = (n) => String(n).padStart(2, '0');
-  return `SSBM-Nucleus-Vault-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.zip`;
+  return `SSBM-Nucleus-${collection}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.zip`;
+}
+
+function isAbsoluteLocalPath(candidate) {
+  if (typeof candidate !== 'string' || !path.isAbsolute(candidate) || /^[\\/]{2}/.test(candidate)) return false;
+  return process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(candidate);
 }
 
 // The folder 'Open project folder' shows for a project path: the path itself when it is a folder, else its parent
@@ -16,8 +21,7 @@ function vaultBackupName(now = new Date()) {
 // .exe runs it, so a path such as C:\x\tool.exe\missing must not reach it as C:\x\tool.exe. Only an absolute
 // local path: a network one (\\host\share, //host/share) would be reached just by looking at it.
 function folderToOpen(projectPath, fsImpl = fs) {
-  if (!projectPath || typeof projectPath !== 'string' || !path.isAbsolute(projectPath)) return null;
-  if (/^[\\/]{2}/.test(projectPath)) return null;
+  if (!isAbsoluteLocalPath(projectPath)) return null;
   const isFolder = (candidate) => {
     try { return fsImpl.statSync(candidate).isDirectory(); } catch { return false; }
   };
@@ -26,7 +30,7 @@ function folderToOpen(projectPath, fsImpl = fs) {
   return parent !== projectPath && isFolder(parent) ? parent : null;
 }
 
-function registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links }) {
+function registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links, fetchImpl = fetch }) {
   handleTrustedIpc('open-project-dialog', async () => {
     const result = await dialog.showOpenDialog(ctx.mainWindow, {
       properties: ['openFile'],
@@ -80,13 +84,14 @@ function registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links }) {
   // Where Export Vault saves the backup. The backend then writes it there (POST /storage/backup with
   // `destination`), so it never goes through a Chromium download, whose default Save As dialog was titled
   // with the download URL, backend token included. Asked before the backup is made: cancel and nothing is made.
-  handleTrustedIpc('save-vault-backup-dialog', async () => {
+  handleTrustedIpc('save-vault-backup-dialog', async (_event, kind) => {
+    const skins = kind === 'skins';
     const result = await dialog.showSaveDialog(ctx.mainWindow, {
-      title: 'Export Vault',
-      defaultPath: vaultBackupName(),
+      title: skins ? 'Export skins' : 'Export Vault',
+      defaultPath: vaultBackupName(new Date(), skins ? 'Skins' : 'Vault'),
       buttonLabel: 'Export',
       filters: [
-        { name: 'Vault backup', extensions: ['zip'] }
+        { name: skins ? 'Vault skins' : 'Vault backup', extensions: ['zip'] }
       ]
     });
 
@@ -127,13 +132,31 @@ function registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links }) {
     return result.filePaths[0];
   });
 
-  handleTrustedIpc('open-project-folder', async (event, projectPath) => {
-    if (!projectPath || typeof projectPath !== 'string') {
-      return { success: false, error: 'No project path provided' };
-    }
-
+  handleTrustedIpc('open-project-folder', async (event, target) => {
     try {
-      const targetPath = folderToOpen(projectPath);
+      if (typeof target?.character === 'string' && typeof target.skinId === 'string') {
+        // The renderer names a skin. Only the authenticated local backend supplies the file to select.
+        if (!ctx.backendPort) return { success: false, error: 'The Vault is still loading.' };
+        const query = new URLSearchParams({ character: target.character, skinId: target.skinId });
+        const response = await fetchImpl(`http://127.0.0.1:${ctx.backendPort}/api/mex/storage/costumes/reveal?${query}`, {
+          headers: { 'X-Nucleus-Token': ctx.backendToken },
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.success) {
+          return { success: false, error: result?.error || 'The Vault could not find this skin.' };
+        }
+        const targetPath = result.path;
+        if (!isAbsoluteLocalPath(targetPath) || !fs.statSync(targetPath, { throwIfNoEntry: false })?.isFile()) {
+          return { success: false, error: 'This skin’s ZIP is missing from the Vault.' };
+        }
+        shell.showItemInFolder(targetPath);
+        return { success: true };
+      }
+
+      if (typeof target !== 'string' || !target) return { success: false, error: 'No project path provided' };
+      const targetPath = folderToOpen(target);
       if (!targetPath) {
         return { success: false, error: 'The project folder is not there any more.' };
       }

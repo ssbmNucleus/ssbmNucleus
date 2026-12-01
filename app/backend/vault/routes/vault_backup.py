@@ -23,15 +23,19 @@ from core.config import PROJECT_ROOT, STORAGE_PATH, PROJECTS_PATH, LOGS_PATH
 from core import jobs, storage_handles
 from core.metadata import metadata_lock, load_metadata, save_metadata
 from core.safe_archive import safe_extract_zip
-from core.path_safety import portable_path_parts, resolve_under_root, validate_path_segment
+from core.path_safety import local_path, portable_path_parts, resolve_local, resolve_under_root, validate_path_segment
 from core.temporary_download import send_temporary_zip
 from tracker.store import backup as tracker_backup
+from vault.costume_export import (
+    export_skin_groups, skin_export_name, skin_export_portrait, snapshot_skin_selection, write_skin_selection,
+)
 
 logger = logging.getLogger(__name__)
 
 vault_backup_bp = Blueprint('vault_backup', __name__)
 
 RESTORE_KIND = 'vault_restore'
+SKIN_EXPORT_KIND = 'vault_skin_export'
 
 
 def _clean_restore(name, value):
@@ -58,6 +62,15 @@ def _clean_restore(name, value):
 
 
 jobs.register_kind(RESTORE_KIND, label='Vault restore', cleanup=_clean_restore)
+
+
+def _clean_skin_export(name, value):
+    path = Path(value)
+    if name == 'staging' and path.name.startswith('.nucleus-skins-') and path.suffix == '.part':
+        file_retry.retry_locked(path.unlink, missing_ok=True)
+
+
+jobs.register_kind(SKIN_EXPORT_KIND, label='Export skins', cleanup=_clean_skin_export)
 
 
 def _extract_zip_with_progress(zipf, dest, job, lo, hi,
@@ -161,6 +174,7 @@ _LOCAL_FILES = (
     ('assistant', 'mcp.json'),        # the creation toolkit folder the app runs a Python from
     ('assistant', 'settings.json'),   # "My game": this PC's project, game copies, Slippi Launcher or Dolphin
     ('vanilla_iso.json',),            # where this PC's clean Melee ISO is
+    ('slippi_dolphin.json',),         # this PC's Slippi Dolphin folder
     ('ai_studio.json',),              # an older version's model cache folder
 )
 # And whole folders of it: delivery receipts (randall/delivery/deliver_receipts.py) record this PC's project and
@@ -679,6 +693,84 @@ def backup_vault():
                 logger.warning(f'Could not remove partial Vault backup {leftover}: {cleanup_error}')
 
 
+@vault_backup_bp.get('/api/mex/storage/costumes/export-selection')
+def list_exportable_skins():
+    characters = []
+    for key, name, rows in export_skin_groups(load_metadata(default={})):
+        skins = [{'id': skin_id, 'name': skin_export_name(skin), 'portrait': skin_export_portrait(key, skin)}
+                 for skin_id, skin in rows.items() if not skin.get('is_nana')]
+        if skins:
+            characters.append({'key': key, 'name': name, 'skins': skins})
+    return jsonify({'success': True, 'characters': characters})
+
+
+def _selected_skin_ids(body):
+    selections = body.get('skins') if isinstance(body, dict) else None
+    if not isinstance(selections, list) or not selections:
+        raise ValueError('Select at least one skin to export')
+    result = {}
+    for entry in selections:
+        if not isinstance(entry, dict):
+            raise ValueError('Each selected skin needs a character and skinId')
+        character, skin_id = entry.get('character'), entry.get('skinId')
+        if not isinstance(character, str) or not isinstance(skin_id, str):
+            raise ValueError('Each selected skin needs a character and skinId')
+        result[character, skin_id] = None
+    return result
+
+
+@vault_backup_bp.post('/api/mex/storage/costumes/export-selection')
+def export_selected_skins():
+    body = request.get_json(silent=True)
+    try:
+        selections = _selected_skin_ids(body)
+        save_path = body.get('destination')
+        if isinstance(save_path, str) and save_path.strip():
+            local_path(save_path, field='Save destination')
+        destination = _backup_destination(body)
+        if destination is not None:
+            # Skin collections use local destinations, including after following links.
+            resolve_local(destination, field='Save destination')
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+    try:
+        job_id = jobs.start(SKIN_EXPORT_KIND, lambda job: _run_skin_export(job, selections, destination),
+                            single=True, params={'total': len(selections)})
+    except jobs.JobBusy:
+        return jsonify({'success': False, 'error': 'A skin export is already running.'}), 409
+    return jsonify({'success': True, 'job_id': job_id}), 202
+
+
+def _run_skin_export(job, selections, destination):
+    with metadata_lock:
+        snapshot = snapshot_skin_selection(load_metadata(default={}), selections)
+    job.check_stop()
+    job.require_record()
+    target = destination
+    if target is None:
+        backups_dir = PROJECT_ROOT / 'output' / 'vault_backups'
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        target = backups_dir / f'SSBM-Nucleus-Skins-{uuid.uuid4().hex[:8]}.zip'
+
+    # Claim the staging file exclusively before telling recovery it owns it.
+    partial = target.with_name(f'.nucleus-skins-{job.id}.part')
+    with partial.open('xb') as staging:
+        job.own('staging', str(partial), required=True)
+        with zipfile.ZipFile(staging, 'w') as archive:
+            exported, skipped = write_skin_selection(archive, STORAGE_PATH, snapshot, job)
+    result = {'success': True, 'exported': exported, 'skipped': skipped}
+    job.begin_completion()
+    if exported:
+        job.progress(detail='Saving ZIP…', saving=True)
+        file_retry.replace(partial, target)
+        job.release('staging')
+        result['filename'] = target.name
+        if destination is not None:
+            result['path'] = str(destination)
+    return result
+
+
 @vault_backup_bp.route('/api/mex/storage/backup/download/<filename>', methods=['GET'])
 def download_backup(filename):
     """Download a backup file"""
@@ -905,6 +997,8 @@ def merge_plan(current, incoming):
             for item in conflicts:
                 skip.add(f'{char}/models/{item["id"]}.')
                 skip.add(f'{char}/models/{item["id"]}_')
+                if item.get('model_file') == f'models/{item["id"]}/{item["id"]}.dae':
+                    skip.add(f'{char}/models/{item["id"]}/')
                 for field in ('model_file', 'texture_file', 'screenshot'):
                     if isinstance(item.get(field), str):
                         skip.add(f'{char}/{item[field]}')

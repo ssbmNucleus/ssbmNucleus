@@ -119,9 +119,11 @@ def _load_vault_hashes() -> dict[str, Optional[dict]]:
 # known case: `utility/assets/vanilla/C. Falcon/PlCaRe/` exists with csp.png
 # and stock.png but no PlCaRe.dat). Without this supplemental set, those
 # costumes leak through every scan as bogus "new" skins because their ISO
-# hash has no match in the vanilla folder.
+# hash has no match in the vanilla folder. The English game loads Red Falcon
+# from PlCaRe.usd, which the scan reads too and the vanilla folder never holds.
 _SUPPLEMENTAL_VANILLA_HASHES = {
     'ce3dfba030d0ecbeeaf0c288aca29f0b': 'PlCaRe.dat (Red Falcon, vanilla)',
+    '113cdede0c03337439617be559af817c': 'PlCaRe.usd (Red Falcon, English, vanilla)',
 }
 
 

@@ -73,14 +73,14 @@ export default function AppDialogHost() {
 
   const handleConfirm = () => {
     playSound('boop')
-    if (current.type === 'confirm') closeCurrent(true)
+    if (current.type === 'confirm' || current.type === 'choice') closeCurrent(true)
     else if (current.type === 'prompt') closeCurrent(promptValue)
     else closeCurrent(undefined)
   }
 
   const handleCancel = () => {
     playSound('back')
-    closeCurrent(current.type === 'confirm' ? false : current.type === 'prompt' ? null : undefined)
+    closeCurrent(current.type === 'prompt' ? null : false)
   }
 
   const content = (

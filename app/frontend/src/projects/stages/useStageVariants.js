@@ -499,7 +499,7 @@ export default function useStageVariants({ onRefresh }) {
       alert(`Batch remove completed:\n${successCount} removed, ${failCount} failed`)
     } else {
       playSound('boop')
-      console.log(`âœ“ Successfully removed ${successCount} stage variant(s)`)
+      console.log(`✓ Successfully removed ${successCount} stage variant(s)`)
     }
   }
 

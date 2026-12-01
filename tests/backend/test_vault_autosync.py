@@ -174,8 +174,6 @@ def test_upload_failures_stay_on_the_upload_after_the_metadata_follow_up(db, mon
 # --- the chain: new games before the slow metadata refresh -------------------
 
 def test_autorun_pushes_before_the_wire_basis_refresh(db, monkeypatch):
-    replay_dir = db / "slp"
-    replay_dir.mkdir()
     _kv(**{vault_jobs.TOKEN_KEY: "tok"})
 
     order = []
@@ -197,7 +195,7 @@ def test_autorun_pushes_before_the_wire_basis_refresh(db, monkeypatch):
     monkeypatch.setattr(vault_jobs, "_maybe_refresh_wire_basis", refresh)
 
     record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-        job, True, True, "tok", str(replay_dir)))
+        job, True, True, "tok"))
     assert record["status"] == "done"
     assert order == ["scan", "combos", "sync", "refresh(sync running=False)"]
 
@@ -209,17 +207,18 @@ def test_a_pass_that_outlives_the_wait_fails_the_chain_before_the_upload(db, mon
     _kv(**{vault_jobs.TOKEN_KEY: "tok"})
     order = []
     release = threading.Event()
+    monkeypatch.setattr(indexer, "start_scan", _pass(indexer.SCAN_KIND, order, "scan"))
     monkeypatch.setattr(combo_index, "start_scan",
                         _pass(combo_index.SCAN_KIND, order, "combos", release))
     monkeypatch.setattr(vault_jobs, "start_sync", lambda token: order.append("sync"))
     try:
         record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-            job, True, True, "tok", None))
+            job, True, True, "tok"))
     finally:
         release.set()
     assert record["status"] == "failed"
     assert "still running" in record["error"]
-    assert order == ["combos"]
+    assert order == ["scan", "combos"]
 
 
 def test_a_failed_combo_pass_stops_the_frames_upload(db, monkeypatch):
@@ -230,13 +229,14 @@ def test_a_failed_combo_pass_stops_the_frames_upload(db, monkeypatch):
         order.append("combos")
         return jobs.start(combo_index.SCAN_KIND, lambda job: 1 / 0, single=True)
 
+    monkeypatch.setattr(indexer, "start_scan", _pass(indexer.SCAN_KIND, order, "scan"))
     monkeypatch.setattr(combo_index, "start_scan", failing_combos)
     monkeypatch.setattr(vault_jobs, "start_sync", lambda token: order.append("sync"))
     record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-        job, True, True, "tok", None))
+        job, True, True, "tok"))
     assert record["status"] == "failed"
     assert "combo pass failed" in record["error"]
-    assert order == ["combos"]
+    assert order == ["scan", "combos"]
 
 
 def test_a_wire_basis_refresh_that_stopped_at_a_hole_is_not_marked_done(db, monkeypatch):
@@ -311,7 +311,7 @@ def test_a_kick_during_a_chain_runs_one_more_pass_after_it(db, monkeypatch):
     inside = threading.Event()
     release = threading.Event()
 
-    def chain(job, auto_scan, auto_sync, token, replay_dir):
+    def chain(job, auto_scan, auto_sync, token):
         runs.append(auto_sync)
         if len(runs) == 1:
             inside.set()
@@ -321,7 +321,7 @@ def test_a_kick_during_a_chain_runs_one_more_pass_after_it(db, monkeypatch):
     monkeypatch.setattr(vault_jobs, "maybe_autostart",
                         lambda: (_ for _ in ()).throw(AssertionError("second chain started")))
     _kv(**{vault_jobs.TOKEN_KEY: "tok", vault_jobs.AUTO_SCAN_KEY: True})
-    job_id = vault_jobs._start_autorun((True, False, "tok", None))
+    job_id = vault_jobs._start_autorun((True, False, "tok"))
     assert inside.wait(5)
     _kv(**{vault_jobs.AUTO_SYNC_KEY: True})
     vault_jobs.kick_autorun()                       # chain running: queued
@@ -385,12 +385,10 @@ def test_a_plain_stop_ends_the_sync_cancelled_and_keeps_the_ledger(db, monkeypat
 
 def test_a_failed_scan_still_lets_combos_and_the_upload_run(db, monkeypatch):
     """Combos and the push work on what is already indexed."""
-    replay_dir = db / "slp"
-    replay_dir.mkdir()
     _kv(**{vault_jobs.TOKEN_KEY: "tok"})
     order = []
 
-    def failing_scan(_dir):
+    def failing_scan():
         order.append("scan")
         return jobs.start(indexer.SCAN_KIND, lambda job: 1 / 0, single=True)
 
@@ -401,7 +399,7 @@ def test_a_failed_scan_still_lets_combos_and_the_upload_run(db, monkeypatch):
     monkeypatch.setattr(vault_jobs, "_maybe_refresh_wire_basis",
                         lambda *_a, **_k: order.append("refresh"))
     record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-        job, True, True, "tok", str(replay_dir)))
+        job, True, True, "tok"))
     assert record["status"] == "done"
     assert order == ["scan", "combos", "sync", "refresh"]
     assert jobs.list_jobs(kind=indexer.SCAN_KIND)[0]["status"] == "failed"
@@ -429,7 +427,7 @@ def test_the_chain_waits_out_a_sync_already_running_before_the_refresh(db, monke
     timer.start()
     try:
         record = jobs.run_inline(vault_jobs.AUTORUN_KIND, lambda job: vault_jobs._autorun(
-            job, False, True, "tok", None))
+            job, False, True, "tok"))
     finally:
         release.set()
         timer.cancel()

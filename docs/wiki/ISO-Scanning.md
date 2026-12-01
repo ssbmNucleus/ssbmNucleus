@@ -9,7 +9,7 @@ The main scan takes one or more ISOs (`.iso` / `.gcm`; NKit images are not suppo
 1. choose ISOs with **Import**, or drop them anywhere in the vault; choose your targets and click **Start scan**
 2. Nucleus extracts each ISO and hashes every character costume file
 3. anything that matches vanilla Melee or a skin already in your vault is skipped — only **new** skins surface
-4. each candidate gets Slippi validation and a rendered CSP preview
+4. each candidate gets Slippi validation and a preview using its matched disc portrait or a render from the costume
 5. you pick which candidates to keep from a per-character selection grid
 6. selected skins import into the vault like any other costume
 
@@ -42,8 +42,10 @@ Card columns expand evenly to fill the available width. Portraits and icons use
 consistent frames and fit without cropping or stretching. On narrow windows,
 the category tabs wrap into two rows so their full names remain visible.
 
-Skin previews stay grouped by character. Select individual cards, whole groups,
-or all skins, then choose **Import & finish**. The footer shows your selection count.
+Skin previews stay grouped by character. Each tile shows its costume filename and source disc.
+You can select a tile marked **No portrait** and import the skin without a portrait.
+An Ice Climbers pair uses one tile. Select individual cards, whole groups, or all skins,
+then choose **Import & finish**. The footer shows your selection count.
 Successful imports play the confirmation sound and return directly to the refreshed
 vault, with no second Done screen. **Close without importing** skips the character
 skin selection; other content already saved to the vault stays saved.

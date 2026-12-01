@@ -310,7 +310,7 @@ LAUNCHABLE = (
      'picker': 'fighter', 'available': True},
     {'id': 'create_character', 'label': 'Create a character', 'group': 'Characters',
      'placeholder': None,
-     'hint': 'Use MCP (Settings > AI): build a whole new fighter, starting from a model.',
+     'hint': 'Use MCP (Settings > Nucleus > AI): build a whole new fighter, starting from a model.',
      'picker': None, 'available': False},
     {'id': 'recolor_stage', 'label': 'Retexture a stage', 'group': 'Stages',
      'placeholder': 'Which stage, and what colors?',
@@ -318,7 +318,7 @@ LAUNCHABLE = (
      'picker': 'stage', 'available': True},
     {'id': 'stage_import', 'label': 'Import a stage model', 'group': 'Stages',
      'placeholder': None,
-     'hint': 'Use MCP (Settings > AI): turn a 3D model into a playable stage.',
+     'hint': 'Use MCP (Settings > Nucleus > AI): turn a 3D model into a playable stage.',
      'picker': None, 'available': False},
 )
 TASK_LABELS = {task['id']: task['label'] for task in LAUNCHABLE if task['available']}

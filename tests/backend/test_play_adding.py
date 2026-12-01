@@ -1,8 +1,8 @@
-"""Adding a finished export, or a Vault patch or bundle, to the Play shelf (play/adding.py, the
-shelf_add job): which exports and Vault items are taken, the disc linked, copied or built into
-the entry, its hash, the cover (a chosen one, else the source's picture or the disc's banner), a
-bundle's textures for Dolphin, the reserved folder removed when an add fails, is cancelled or is
-cut off by a restart, and replacing a game with a new build of it (same id, saves, cover and place;
+"""Adding a Vault patch or bundle to the Play shelf (play/adding.py, the shelf_add job):
+which items are taken, the disc built into the entry, its hash, the cover (a chosen one, else
+the item's picture or the disc's banner), a bundle's textures for Dolphin, the reserved folder
+removed when an add fails, is cancelled or is cut off by a restart, and replacing a game with a
+new build of it (same id, saves, cover and place;
 the old one untouched when the replace fails; never while it runs). Everything runs in temporary
 folders with a small stand-in disc and a stand-in xdelta3."""
 from tests.paths import BACKEND
@@ -24,7 +24,6 @@ sys.path.insert(0, str(BACKEND))
 from core import jobs  # noqa: E402
 from play import adding, routing, shelf  # noqa: E402
 from tests.backend.test_play_shelf import fake_plugin, stub_info  # noqa: E402
-from projects.install import export_job  # noqa: E402
 
 UI_KEY = 'window-only-key'
 WINDOW = {'X-Nucleus-UI-Key': UI_KEY}
@@ -61,25 +60,6 @@ def play(tmp_path, monkeypatch):
     return root
 
 
-@pytest.fixture
-def export(tmp_path, monkeypatch):
-    """A finished export: its ISO in a stand-in artifacts folder, found by its job id."""
-    artifacts = tmp_path / 'artifacts'
-    artifacts.mkdir()
-    found = {}
-
-    def make(job_id='abc123', *, texture_pack=False, **disc):
-        iso = _disc(artifacts / f'{job_id}.iso', **disc)
-        found[job_id] = {'kind': export_job.EXPORT_KIND, 'status': 'done', 'result': {'path': str(iso)},
-                         'params': {'filename': 'My Mod.iso', 'texturePackMode': texture_pack}}
-        return job_id, iso
-
-    monkeypatch.setattr(export_job, '_resolve_completed_artifact',
-                        lambda job_id: Path(found[job_id]['result']['path']) if job_id in found else None)
-    monkeypatch.setattr(export_job, 'export_job', lambda job_id: found.get(job_id))
-    return make
-
-
 def _wait(job_id, timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -95,115 +75,7 @@ def _games(play):
     return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
 
-# --------------------------------------------------------------------------- which exports
-
-def test_only_a_finished_melee_export_is_taken(play, export):
-    with pytest.raises(shelf.ShelfError) as unknown:
-        adding.finished_export('nope')
-    assert unknown.value.status == 404
-    with pytest.raises(shelf.ShelfError):
-        adding.finished_export(None)
-    job_id, _ = export('texture', texture_pack=True)
-    with pytest.raises(shelf.ShelfError, match='texture-pack'):
-        adding.finished_export(job_id)
-    job_id, _ = export('notmelee', game_id=b'GZLE01')
-    with pytest.raises(shelf.ShelfError, match='not a Melee disc'):
-        adding.finished_export(job_id)
-    job_id, iso = export('good')
-    assert adding.finished_export(job_id)[0] == iso
-
-
 # --------------------------------------------------------------------------- the job
-
-def test_adding_links_hashes_and_makes_a_cover(play, export):
-    job_id, iso = export()
-    record = _wait(adding.start(job_id, name='  My Mod \x07', description='Made in Nucleus.\nTwo lines.'))
-    assert record['status'] == 'done', record.get('error')
-    entry = shelf.get(record['result']['entryId'])
-    assert entry['name'] == 'My Mod' and entry['description'] == 'Made in Nucleus.\nTwo lines.'
-    assert entry['origin'] == {'kind': 'export', 'filename': 'My Mod.iso'}
-    assert entry['engine'] == shelf.ENGINE_SOURCE
-    assert entry['targets'][shelf.TARGET_MU]['available'] and entry['targets'][shelf.TARGET_DOLPHIN]['available']
-
-    disc = shelf.disc_path(entry)
-    assert disc.read_bytes() == iso.read_bytes()
-    assert entry['disc']['sha256'] == hashlib.sha256(iso.read_bytes()).hexdigest()
-    assert entry['disc']['size'] == iso.stat().st_size
-    assert entry['disc']['how'] == record['result']['how'] == 'linked'
-    assert os.stat(disc).st_nlink == 2               # the export's file and the shelf's: one disc
-
-    from PIL import Image
-    with Image.open(shelf.cover_path(entry)) as cover:
-        assert cover.size == (96 * adding.BANNER_SCALE, 32 * adding.BANNER_SCALE)
-        assert cover.convert('RGBA').getpixel((10, 10)) == (255, 0, 0, 255)
-    assert sorted(p.name for p in shelf.game_dir(entry).iterdir()) == [shelf.COVER_FILE, shelf.DISC_FILE]
-
-    public = shelf.public(entry)
-    assert public['hasCover'] is True and public['disc']['kind'] == 'owned'
-    assert str(play) not in repr(public)             # no paths go to the page
-
-    # Adding the same game again (the same name) is not a second card: the window is asked to replace it.
-    with pytest.raises(shelf.ShelfError) as same:
-        adding.start(job_id, name='my mod')
-    assert same.value.status == 409 and same.value.details() == {
-        'code': shelf.SAME_GAME, 'existing': {'id': entry['id'], 'name': 'My Mod'}}
-    # Under another name it is a game of its own, with saves of its own.
-    again = _wait(adding.start(job_id, name='My Mod, second copy'))
-    assert again['result']['entryId'] != entry['id'] and again['result']['name'] == 'My Mod, second copy'
-
-
-def test_a_disc_on_another_drive_is_copied(play, export, monkeypatch):
-    job_id, iso = export()
-
-    def no_link(*_args):
-        raise OSError('different drives')
-    monkeypatch.setattr(shelf.os, 'link', no_link)
-    record = _wait(adding.start(job_id, name='Copied'))
-    assert record['status'] == 'done', record.get('error')
-    entry = shelf.get(record['result']['entryId'])
-    assert entry['disc']['how'] == 'copied'
-    assert shelf.disc_path(entry).read_bytes() == iso.read_bytes()
-    assert not list(shelf.game_dir(entry).glob('*.part'))
-
-
-def test_a_copy_needs_room(play, export, monkeypatch):
-    job_id, _ = export()
-    monkeypatch.setattr(shelf.os, 'link', lambda *_a: (_ for _ in ()).throw(OSError('no')))
-    monkeypatch.setattr(shelf.shutil, 'disk_usage', lambda _p: type('U', (), {'free': 10})())
-    record = _wait(adding.start(job_id))
-    assert record['status'] == 'failed' and 'Not enough free space' in record['error']
-    assert _games(play) == [] and [e['id'] for e in shelf.entries()] == ['retail', 'vanilla']
-
-
-def test_a_failed_add_leaves_nothing(play, export, monkeypatch):
-    job_id, _ = export()
-
-    def broken(_disc):
-        raise RuntimeError('boom')
-    monkeypatch.setattr(routing, 'decide', broken)
-    record = _wait(adding.start(job_id))
-    assert record['status'] == 'failed'
-    assert _games(play) == [] and len(shelf.entries()) == 2
-
-
-def test_a_cancelled_add_leaves_nothing(play, export, monkeypatch):
-    job_id, _ = export()
-
-    def cancelled(*_a, **_k):
-        raise jobs.Cancelled()
-    monkeypatch.setattr(adding, 'sha256_file', cancelled)
-    record = _wait(adding.start(job_id))
-    assert record['status'] == 'cancelled'
-    assert _games(play) == [] and len(shelf.entries()) == 2
-
-
-def test_a_disc_without_a_banner_has_no_cover(play, export):
-    job_id, _ = export(banner=False)
-    record = _wait(adding.start(job_id))
-    assert record['status'] == 'done', record.get('error')
-    entry = shelf.get(record['result']['entryId'])
-    assert shelf.cover_path(entry) is None and not entry.get('cover')
-
 
 def test_cleanup_removes_only_a_reserved_folder(play):
     entry_id, folder = shelf.reserve()
@@ -267,19 +139,6 @@ def test_vanilla_shows_the_banner_of_your_own_disc(web, tmp_path, monkeypatch):
     monkeypatch.setattr(launch, 'retail_iso', lambda: str(_disc(tmp_path / 'none.iso', banner=False)))
     assert web.get('/api/play/shelf/vanilla/cover').status_code == 404       # a disc without a banner
     assert web.get('/api/play/shelf/retail/cover').status_code == 404        # Nucleus Unlocked: drawn by the page
-
-
-def test_the_add_route(web, export):
-    job_id, _ = export()
-    assert web.post('/api/play/shelf/add', json={'artifactId': job_id}).status_code == 403
-    assert web.post('/api/play/shelf/add', json={'artifactId': job_id},
-                    headers={**WINDOW, 'X-Nucleus-Agent': 'mcp'}).status_code == 403
-    assert web.post('/api/play/shelf/add', json={'artifactId': 'missing'}, headers=WINDOW).status_code == 404
-    assert web.post('/api/play/shelf/add', json={'artifactId': job_id, 'name': 5}, headers=WINDOW).status_code == 400
-    answer = web.post('/api/play/shelf/add', json={'artifactId': job_id, 'name': 'From the route'}, headers=WINDOW)
-    assert answer.status_code == 200
-    record = _wait(answer.get_json()['job_id'])
-    assert record['status'] == 'done' and shelf.get(record['result']['entryId'])['name'] == 'From the route'
 
 
 # --------------------------------------------------------------------------- from the Vault
@@ -550,6 +409,10 @@ def test_the_add_route_takes_one_vault_item(web, vault):
     assert web.post('/api/play/shelf/add', json={'patchId': patch_id},
                     headers={**WINDOW, 'X-Nucleus-Agent': 'mcp'}).status_code == 403
     assert web.post('/api/play/shelf/add', json={}, headers=WINDOW).status_code == 400
+    assert web.post('/api/play/shelf/add', json={'artifactId': 'abc123'}, headers=WINDOW).status_code == 400
+    for source in ({'patchId': patch_id}, {'bundleId': bundle_id}, {'project': 'current'}):
+        assert web.post('/api/play/shelf/add', json={'artifactId': 'abc123', **source},
+                        headers=WINDOW).status_code == 400
     assert web.post('/api/play/shelf/add', json={'patchId': patch_id, 'bundleId': bundle_id},
                     headers=WINDOW).status_code == 400
     assert web.post('/api/play/shelf/add', json={'patchId': 'C:\\Windows\\x'}, headers=WINDOW).status_code == 404
@@ -596,27 +459,18 @@ def _cover_of(entry):
         return cover.size, cover.convert('RGB').getpixel((1, 1))
 
 
-def test_a_chosen_cover_is_used_instead_of_the_banner(play, export):
-    job_id, _ = export()
-    record = _wait(adding.start(job_id, cover=shelf.encode_cover(_picture())))
-    assert record['status'] == 'done', record.get('error')
-    entry = shelf.get(record['result']['entryId'])
-    assert _cover_of(entry) == ((300, 200), (0, 0, 255))
-    assert entry['cover'] is True and shelf.public(entry)['hasCover'] is True
-
-
 def test_a_chosen_cover_is_used_instead_of_the_vault_picture(play, vault):
     record = _wait(adding.start_from_vault('patch', vault.patch(), cover=shelf.encode_cover(_picture(size=(20, 10)))))
     assert record['status'] == 'done', record.get('error')
     assert _cover_of(shelf.get(record['result']['entryId']))[0] == (20, 10)          # not the Vault's 64x48
 
 
-def test_the_add_route_takes_a_chosen_cover(web, export, play):
-    job_id, _ = export()
+def test_the_add_route_takes_a_chosen_cover(web, vault, play):
+    patch_id = vault.patch()
 
     def send(cover, **fields):
         return web.post('/api/play/shelf/add', headers=WINDOW, content_type='multipart/form-data',
-                        data={'artifactId': job_id, **fields, 'cover': (io.BytesIO(cover), 'cover.jpg')})
+                        data={'patchId': patch_id, **fields, 'cover': (io.BytesIO(cover), 'cover.jpg')})
     bad = send(b'<html>not a picture</html>', name='Bad')
     assert bad.status_code == 400 and 'not a picture Nucleus can read' in bad.get_json()['error']
     assert send(b'\0' * (shelf.MAX_COVER_BYTES + 1), name='Huge').status_code == 413
@@ -653,23 +507,15 @@ def test_a_cover_is_never_written_outside_the_entry_folder(play, tmp_path):
 
 # --------------------------------------------------------------------------- replacing a game with a new build
 
-def _two_games(export):
-    first, _ = export('abc123')
-    a = shelf.get(_wait(adding.start(first, name='My Mod'))['result']['entryId'])
-    other, _ = export('other1')
-    b = shelf.get(_wait(adding.start(other, name='Other game'))['result']['entryId'])
-    return a, b
+def _two_games(vault):
+    patch_id = vault.patch()
+    a = shelf.get(_wait(adding.start_from_vault('patch', patch_id, name='My Mod'))['result']['entryId'])
+    b = shelf.get(_wait(adding.start_from_vault('patch', patch_id, name='Other game'))['result']['entryId'])
+    return patch_id, a, b
 
 
-def _rebuild(export, job_id='def456', change=b'a newer build'):
-    """A later export of the same game: another disc."""
-    job_id, iso = export(job_id)
-    iso.write_bytes(iso.read_bytes() + change)
-    return job_id, iso
-
-
-def test_replacing_keeps_the_game_s_id_saves_cover_and_place(play, export):
-    a, b = _two_games(export)
+def test_replacing_keeps_the_game_s_id_saves_cover_and_place(play, vault):
+    patch_id, a, b = _two_games(vault)
     saves = shelf.data_dir(a) / 'User' / 'GC'
     saves.mkdir(parents=True)
     (saves / 'card.raw').write_bytes(b'my saves')
@@ -680,13 +526,14 @@ def test_replacing_keeps_the_game_s_id_saves_cover_and_place(play, export):
     (plugins / 'wolf.mufighter').write_bytes(b'plugin')
     old_folder = shelf.game_dir(a)
 
-    job_id, iso = _rebuild(export)
+    iso = vault.xdelta.disc
+    iso.write_bytes(iso.read_bytes() + b'a newer build')
     with pytest.raises(shelf.ShelfError) as same:                 # the same name, in any case
-        adding.start(job_id, name='MY MOD')
+        adding.start_from_vault('patch', patch_id, name='MY MOD')
     assert same.value.details()['existing'] == {'id': a['id'], 'name': 'My Mod'}
-    record = _wait(adding.start(job_id, name='MY MOD', replace=a['id']))
+    record = _wait(adding.start_from_vault('patch', patch_id, name='MY MOD', replace=a['id']))
     assert record['status'] == 'done', record.get('error')
-    assert record['result'] == {'entryId': a['id'], 'how': 'linked', 'name': 'My Mod', 'replaced': True}
+    assert record['result'] == {'entryId': a['id'], 'how': 'built', 'name': 'My Mod', 'replaced': True}
     assert record['params']['replace'] == a['id'] and record['label'] == 'Replace MY MOD on the shelf'
 
     entry = shelf.get(a['id'])
@@ -706,41 +553,31 @@ def test_replacing_keeps_the_game_s_id_saves_cover_and_place(play, export):
     assert 'files' not in public and str(play) not in repr(public) and public['hasCover'] is True
 
     # Replaced again: the folder it used before goes the same way.
-    again_id, again_iso = _rebuild(export, 'ghi789', change=b'the build after that')
-    second = _wait(adding.start(again_id, name='My Mod', replace=a['id']))
+    iso.write_bytes(iso.read_bytes() + b'the build after that')
+    second = _wait(adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id']))
     assert second['status'] == 'done', second.get('error')
-    assert shelf.disc_path(shelf.get(a['id'])).read_bytes() == again_iso.read_bytes()
+    assert shelf.disc_path(shelf.get(a['id'])).read_bytes() == iso.read_bytes()
     assert len(_games(play)) == 2 and _cover_of(shelf.get(a['id']))[1] == (0, 0, 255)
 
 
-def test_a_cover_chosen_with_a_replace_is_the_new_cover(play, export):
-    a, _ = _two_games(export)
-    job_id, _ = _rebuild(export)
-    record = _wait(adding.start(job_id, name='My Mod', replace=a['id'],
-                                cover=shelf.encode_cover(_picture(size=(40, 30)))))
-    assert record['status'] == 'done', record.get('error')
-    assert _cover_of(shelf.get(a['id']))[0] == (40, 30)
-
-
-def test_a_replace_that_fails_or_is_cancelled_leaves_the_old_game(play, export, monkeypatch):
-    a, _ = _two_games(export)
+def test_a_replace_that_fails_or_is_cancelled_leaves_the_old_game(play, vault, monkeypatch):
+    patch_id, a, _ = _two_games(vault)
     before = shelf.get(a['id'])
     files = sorted(p.name for p in shelf.game_dir(a).iterdir())
     disc = shelf.disc_path(a).read_bytes()
-    job_id, _ = _rebuild(export)
 
     real_decide = routing.decide
 
     def broken(_disc):
         raise RuntimeError('boom')
     monkeypatch.setattr(routing, 'decide', broken)
-    assert _wait(adding.start(job_id, name='My Mod', replace=a['id']))['status'] == 'failed'
+    assert _wait(adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id']))['status'] == 'failed'
     monkeypatch.setattr(routing, 'decide', real_decide)
 
     def cancelled(*_a, **_k):
         raise jobs.Cancelled()
     monkeypatch.setattr(adding, 'sha256_file', cancelled)
-    assert _wait(adding.start(job_id, name='My Mod', replace=a['id']))['status'] == 'cancelled'
+    assert _wait(adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id']))['status'] == 'cancelled'
 
     after = shelf.get(a['id'])
     assert after == before and sorted(p.name for p in shelf.game_dir(after).iterdir()) == files
@@ -748,13 +585,12 @@ def test_a_replace_that_fails_or_is_cancelled_leaves_the_old_game(play, export, 
     assert len(_games(play)) == 2                     # nothing left of either attempt
 
 
-def test_a_running_game_is_not_replaced(play, export, monkeypatch):
+def test_a_running_game_is_not_replaced(play, vault, monkeypatch):
     from play import launch
-    a, _ = _two_games(export)
-    job_id, _ = _rebuild(export)
+    patch_id, a, _ = _two_games(vault)
     monkeypatch.setattr(launch, 'running_entry', lambda: a['id'])
     with pytest.raises(shelf.ShelfError) as refused:
-        adding.start(job_id, name='My Mod', replace=a['id'])
+        adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id'])
     assert refused.value.status == 409 and 'running' in str(refused.value)
 
     # Started while the new build was being made: the swap refuses it, and the old game stays.
@@ -765,31 +601,30 @@ def test_a_running_game_is_not_replaced(play, export, monkeypatch):
         return a['id'] if len(asked) > 1 else None
     monkeypatch.setattr(launch, 'running_entry', running_by_the_swap)
     before = shelf.get(a['id'])
-    record = _wait(adding.start(job_id, name='My Mod', replace=a['id']))
+    record = _wait(adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id']))
     assert record['status'] == 'failed' and 'running' in record['error'] and len(asked) == 2
     assert shelf.get(a['id']) == before and len(_games(play)) == 2
 
 
-def test_only_an_added_game_can_be_replaced(play, export):
-    job_id, _ = export()
+def test_only_an_added_game_can_be_replaced(play, vault):
+    patch_id = vault.patch()
     with pytest.raises(shelf.ShelfError, match='built-in'):
-        adding.start(job_id, replace='retail')
+        adding.start_from_vault('patch', patch_id, replace='retail')
     for unknown in ('0123456789ab', '../../escape', 5):
         with pytest.raises(shelf.ShelfError) as caught:
-            adding.start(job_id, replace=unknown)
+            adding.start_from_vault('patch', patch_id, replace=unknown)
         assert caught.value.status == 404
     # A game named like a built-in one is a game of its own: the built-in games are never replaced.
-    record = _wait(adding.start(job_id, name='Melee'))
+    record = _wait(adding.start_from_vault('patch', patch_id, name='Melee'))
     assert record['status'] == 'done' and 'replaced' not in record['result']
     assert _games(play) == [record['result']['entryId']]
 
 
-def test_a_game_planned_before_a_replace_does_not_start_on_the_old_files(play, export):
+def test_a_game_planned_before_a_replace_does_not_start_on_the_old_files(play, vault):
     from play import launch
-    a, _ = _two_games(export)
+    patch_id, a, _ = _two_games(vault)
     planned = shelf.get(a['id'])
-    job_id, _ = _rebuild(export)
-    assert _wait(adding.start(job_id, name='My Mod', replace=a['id']))['status'] == 'done'
+    assert _wait(adding.start_from_vault('patch', patch_id, name='My Mod', replace=a['id']))['status'] == 'done'
     with pytest.raises(launch.PlayError) as refused:
         launch._still_the_same_files(planned)
     assert refused.value.status == 409
@@ -797,13 +632,53 @@ def test_a_game_planned_before_a_replace_does_not_start_on_the_old_files(play, e
     launch._still_the_same_files(shelf.get('retail'))
 
 
-def test_what_a_replace_owned_is_cleaned_up_after_a_crash(play, export):
-    a, _ = _two_games(export)
+def test_what_a_replace_owned_is_cleaned_up_after_a_crash(play, vault):
+    _, a, _ = _two_games(vault)
     new_id, new_folder = shelf.reserve()                 # a replace that died before its swap
     old = shelf.folder_of(a['id'])
     adding._clean_add('retired', old)                    # still the entry's files: kept
     adding._clean_add('reserved', new_id)                # never used: removed
     assert (play / shelf.GAMES_DIR / old).is_dir() and not new_folder.exists()
+
+
+def _symlink_or_skip(target, link):
+    try:
+        os.symlink(target, link)
+    except OSError as e:                                  # Windows without symlink rights
+        pytest.skip(f'cannot make a symlink here: {e}')
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='only Windows refuses to delete a read-only file or link')
+def test_an_import_folder_goes_without_changing_what_its_links_point_to(play, tmp_path):
+    play.mkdir(parents=True)
+    work = adding.make_work()
+    outside = tmp_path / 'outside.dat'
+    outside.write_bytes(b'not the import')
+    os.chmod(outside, 0o444)
+    (work / 'copied.dat').write_bytes(b'a read-only copy')
+    os.chmod(work / 'copied.dat', 0o444)
+    link = work / 'link.dat'
+    _symlink_or_skip(outside, link)
+    os.chmod(link, 0o444, follow_symlinks=False)           # the link itself is read-only
+    try:
+        adding._clean_add('work', work.name)
+        assert not work.exists()
+        assert outside.read_bytes() == b'not the import' and not os.access(outside, os.W_OK)
+    finally:
+        os.chmod(outside, 0o666)
+
+
+def test_only_an_import_folder_name_is_removed(play):
+    for name in ('games', 'i1234567', 'i12345678x', 'I12345678'):
+        folder = play / name
+        folder.mkdir(parents=True)
+        adding.remove_work(name)
+        assert folder.is_dir(), name
+    work = adding.make_work()
+    adding.remove_work(work.name + '\n')
+    assert work.is_dir()
+    adding.remove_work(work.name)
+    assert not work.exists()
 
 
 def test_a_vault_patch_replaces_the_game_it_made(play, vault):
@@ -823,28 +698,22 @@ def test_a_vault_patch_replaces_the_game_it_made(play, vault):
     assert len(_games(play)) == 1
 
 
-def test_the_add_route_offers_and_does_a_replace(web, export, play):
-    job_id, _ = export()
-    first = _wait(web.post('/api/play/shelf/add', json={'artifactId': job_id, 'name': 'Routed'},
+def test_the_add_route_offers_and_does_a_replace(web, vault):
+    patch_id = vault.patch()
+    first = _wait(web.post('/api/play/shelf/add', json={'patchId': patch_id, 'name': 'Routed'},
                            headers=WINDOW).get_json()['job_id'])
     entry_id = first['result']['entryId']
-    same = web.get('/api/play/shelf/same', query_string={'name': ' routed '}).get_json()
-    assert same == {'success': True, 'existing': {'id': entry_id, 'name': 'Routed', 'running': False}}
-    assert web.get('/api/play/shelf/same', query_string={'name': 'Something else'}).get_json()['existing'] is None
-    assert web.get('/api/play/shelf/same', query_string={'name': 'Melee'}).get_json()['existing'] is None
-
-    again = web.post('/api/play/shelf/add', json={'artifactId': job_id, 'name': 'Routed'}, headers=WINDOW)
+    again = web.post('/api/play/shelf/add', json={'patchId': patch_id, 'name': 'Routed'}, headers=WINDOW)
     assert again.status_code == 409
     assert again.get_json() == {'success': False, 'error': '"Routed" is already on your Unlocked shelf.',
                                 'code': 'already_on_shelf', 'existing': {'id': entry_id, 'name': 'Routed'}}
-    second_id, _ = _rebuild(export)
     answer = web.post('/api/play/shelf/add', headers=WINDOW, content_type='multipart/form-data',
-                      data={'artifactId': second_id, 'name': 'Routed', 'replace': entry_id,
+                      data={'patchId': patch_id, 'name': 'Routed', 'replace': entry_id,
                             'cover': (io.BytesIO(_picture(size=(50, 50))), 'c.png')})
     assert answer.status_code == 200, answer.get_json()
     record = _wait(answer.get_json()['job_id'])
     assert record['status'] == 'done', record.get('error')
     assert record['result']['replaced'] is True and record['result']['entryId'] == entry_id
     assert _cover_of(shelf.get(entry_id))[0] == (50, 50)
-    assert web.post('/api/play/shelf/add', json={'artifactId': second_id, 'replace': 'vanilla'},
+    assert web.post('/api/play/shelf/add', json={'patchId': patch_id, 'replace': 'vanilla'},
                     headers=WINDOW).status_code == 400

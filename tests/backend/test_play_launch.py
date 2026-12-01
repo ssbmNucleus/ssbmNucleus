@@ -17,8 +17,8 @@ import pytest
 sys.path.insert(0, str(BACKEND))
 
 from core import jobs  # noqa: E402
-from play import client, launch, shelf  # noqa: E402
-from tests.backend.test_play_shelf import fake_client, fake_plugin, stub_info  # noqa: E402
+from play import client, launch, report, shelf  # noqa: E402
+from tests.backend.test_play_shelf import fake_client, stub_release, use_installed_client  # noqa: E402
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def play(tmp_path, monkeypatch):
     root = tmp_path / 'play'
     monkeypatch.setattr(shelf, 'play_root', lambda: root)
     monkeypatch.setattr(jobs, '_root_override', tmp_path / 'jobs')
-    stub_info(monkeypatch)
+    stub_release(monkeypatch)
     return root
 
 
@@ -169,16 +169,16 @@ def test_plan_says_what_is_missing(play, game, monkeypatch, tmp_path):
     monkeypatch.setattr(launch, 'recorded_iso', lambda: None)
     with pytest.raises(launch.PlayError, match='Nucleus Unlocked is not installed yet'):
         launch.plan(shelf.get('retail'))
-    client.save(str(game))
+    use_installed_client(monkeypatch, game)
     with pytest.raises(launch.PlayError) as caught:
         launch.plan(shelf.get('retail'))
-    assert str(caught.value) == 'Nucleus Unlocked needs your Melee ISO. Choose it in Settings, Setup.'
+    assert str(caught.value) == 'Nucleus Unlocked needs your Melee ISO. Choose it on the Unlocked page.'
     # A recorded disc whose file is gone: the message says where it was.
     gone = tmp_path / 'moved' / 'Melee.iso'
     monkeypatch.setattr(launch, 'recorded_iso', lambda: gone)
     with pytest.raises(launch.PlayError) as caught:
         launch.plan(shelf.get('retail'))
-    assert str(caught.value) == f'Your Melee ISO was not found at {gone}. Choose it in Settings, Setup.'
+    assert str(caught.value) == f'Your Melee ISO was not found at {gone}. Choose it again on the Unlocked page.'
     iso = tmp_path / 'melee.iso'
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
@@ -188,7 +188,7 @@ def test_plan_says_what_is_missing(play, game, monkeypatch, tmp_path):
     assert cmd.args[0] == str(game / 'melee_source.exe') and cmd.args[-1] == '--vanilla-only'
     assert cmd.args[cmd.args.index('--fighters-dir') + 1] == 'none' and '--no-dialogs' in cmd.args
     monkeypatch.setattr(client, 'supported', lambda: False)
-    with pytest.raises(launch.PlayError, match='Windows only'):
+    with pytest.raises(launch.PlayError, match='runs on Windows and Linux only'):
         launch.plan(shelf.get('retail'))
 
 
@@ -197,7 +197,7 @@ def test_plan_says_what_is_missing(play, game, monkeypatch, tmp_path):
 
 def test_both_built_in_games_save_replays_where_tracker_looks(monkeypatch, play, game, tmp_path):
     monkeypatch.setattr(client, 'supported', lambda: True)
-    client.save(str(game))
+    use_installed_client(monkeypatch, game)
     iso = tmp_path / 'melee.iso'
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
@@ -248,6 +248,21 @@ def test_exit_codes(code, outcome):
     assert got == outcome and message
 
 
+@pytest.mark.parametrize('code,reason', [
+    (0x40000015, 'abort, code 0x40000015'),
+    (0xC0000005, 'access violation, code 0xC0000005'),
+    (-1073741819, 'access violation, code 0xC0000005'),
+    (0xC000001D, 'illegal instruction, code 0xC000001D'),
+    (0xC00000FD, 'stack overflow, code 0xC00000FD'),
+    (0xC0000374, 'heap corruption, code 0xC0000374'),
+    (0xC0000409, 'code 0xC0000409'),
+])
+def test_windows_crash_wording(code, reason):
+    message = f'The game stopped unexpectedly ({reason}). Its log has no error line.'
+    assert launch.describe_exit(code) == ('crashed', message)
+    assert launch.describe_exit(code, crashed=True) == ('crashed', message)
+
+
 def test_a_crash_file_means_a_crash_whatever_the_code():
     assert launch.describe_exit(0, crashed=True)[0] == 'crashed'
     # ...except the game's own fatal stop, which writes the crash file too.
@@ -266,7 +281,7 @@ def test_each_failure_is_said_in_words():
                        'build its online menus from it.')
     assert 'This Nucleus Unlocked may be older than this SSBM Nucleus' in launch.describe_exit(2, detail='unknown option --fighters-dir')[1]
     crashed = launch.describe_exit(0xC0000005, crashed=True, detail='Unhandled exception', folder=folder)[1]
-    assert crashed == f'The game crashed: Unhandled exception. Its crash report is in {folder}.'
+    assert crashed == 'The game stopped unexpectedly (access violation, code 0xC0000005): Unhandled exception.'
     assert 'replay' in launch.describe_exit(1, replay=True)[1]
     assert 'Melee ISO' in launch.describe_exit(1, detail='cannot open ISO C:\\x.iso')[1]
 
@@ -308,6 +323,25 @@ def test_the_useful_line_comes_from_the_console_the_log_or_the_crash_file(tmp_pa
     assert launch.failure_detail(console=console) == 'unknown option --frobnicate'
     console.write_text('timing: ok\ndialogs: none\n', encoding='utf-8')
     assert launch.failure_detail(console=console, log=tmp_path / 'missing.log') is None
+
+
+@pytest.mark.parametrize('line', [
+    '[game] Assertion failed: stage != nullptr',
+    'Refused: this disc is not supported',
+    'Unhandled C++ exception: device or resource busy',
+    'CRASH: exception C0000005 at 00000000829C67E5 (melee_game.dll+0x1C67E5)',
+])
+def test_explicit_error_lines_are_used(line, tmp_path):
+    log = tmp_path / launch.LOG_FILE
+    log.write_text(f'{line}\n[frame 5100] gx: 2050531 draws\n', encoding='utf-8')
+    assert launch.failure_detail(log=log) == line
+
+
+def test_an_appended_log_does_not_use_an_error_from_the_previous_run(tmp_path):
+    log = tmp_path / launch.LOG_FILE
+    log.write_text('FATAL: a different run crashed\nNucleus Unlocked 0.1.1, melee_source.exe\n'
+                   'gpu: 0.20 ms/frame, 0 frames queued\n', encoding='utf-8')
+    assert launch.failure_detail(log=log) is None
 
 
 def test_only_a_crash_file_newer_than_the_launch_counts(tmp_path):
@@ -359,6 +393,32 @@ def test_an_error_exit_is_not_followed(tmp_path):
 STAND_IN = textwrap.dedent('''\
     import os, subprocess, sys, time
     mode = sys.argv[1]
+    if mode.startswith('handoff-'):
+        subprocess.Popen([sys.executable, __file__, mode.removeprefix('handoff-')])
+        sys.exit(0)
+    if mode == 'signal':
+        import signal
+        os.kill(os.getpid(), signal.SIGTERM)
+    if mode == 'fast-0' or mode == 'fast-1':
+        sys.exit(int(mode[-1]))
+    if mode == 'orphan-helper':
+        helper = subprocess.check_output(['sh', '-c', 'sleep 0.4 >/dev/null & echo $!'], text=True).strip()
+        deadline = time.monotonic() + 4
+        while os.path.exists('/proc/' + helper) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sys.exit(3 if os.path.exists('/proc/' + helper) else 0)
+    if mode == 'restart-race':
+        while not os.path.exists('allow-restart'):
+            time.sleep(0.05)
+        subprocess.Popen([sys.executable, __file__, 'race-replacement'])
+        sys.exit(0)
+    if mode == 'race-replacement':
+        with open('replacement.pid', 'w') as output:
+            output.write(str(os.getpid()))
+        deadline = time.monotonic() + 15
+        while not os.path.exists('allow-exit') and time.monotonic() < deadline:
+            time.sleep(0.05)
+        sys.exit(0)
     time.sleep(0.3)
     if mode == 'restart':
         # Start a new copy, as the game does after a settings change, and quit.
@@ -367,7 +427,10 @@ STAND_IN = textwrap.dedent('''\
         time.sleep(0.2)
         sys.exit(0)
     if mode == 'then-fatal':
-        time.sleep(0.5)
+        # Leave time for the watcher to enumerate processes after the parent exits, and to start
+        # waiting on this copy: one that ends first leaves no exit code to read. A busy machine
+        # takes seconds for that; the watcher's own poll and grace are unchanged.
+        time.sleep(5.0)
         print('FATAL: the stage file is missing')
         open('melee_port_crash.txt', 'w').write('FATAL: the stage file is missing, version 1.0.6')
         sys.exit(70)
@@ -407,7 +470,7 @@ def stand_in(tmp_path, play):
     # The real interpreter, not a venv's launcher stub: the stand-in's restart must be the
     # watched process's own child, as the game's is.
     python = getattr(sys, '_base_executable', None) or sys.executable
-    work = tmp_path / 'work'
+    work = play / shelf.DATA_DIR / 'retail'
 
     def command(mode):
         return launch.LaunchCommand(args=[python, '-I', str(script), mode], cwd=work, make_dirs=(work,),
@@ -438,6 +501,53 @@ def test_a_session_that_quits(stand_in):
     assert record['extra']['phase'] == 'running' and record['extra']['pid']
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux orphan adoption and wait status')
+@pytest.mark.parametrize(('end', 'code', 'outcome'), [
+    ('fast-0', 0, 'quit'), ('fast-1', 1, 'disc_error'), ('signal', -15, 'crashed'),
+])
+def test_linux_game_handoff_keeps_the_final_status(stand_in, end, code, outcome):
+    command = stand_in(f'handoff-handoff-{end}')
+    record = _session(command)
+    assert record['status'] == 'done'
+    result = record['result']
+    assert result['relaunched'] == 2 and result['exitCode'] == code and result['outcome'] == outcome
+    assert not (command.cwd / launch.CRASH_FILE).exists()
+    preview, bundle = report.collect('retail')
+    assert preview['outcome'] == outcome and bundle['info']['exit_code'] == code
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses Linux orphan adoption')
+def test_linux_reaps_an_orphaned_helper_while_the_game_is_still_open(stand_in):
+    result = _session(stand_in('orphan-helper'))['result']
+    assert result['outcome'] == 'quit' and result['relaunched'] == 0
+
+
+@pytest.mark.parametrize(('crash', 'outcome'), [(False, 'quit'), (True, 'crashed')])
+def test_report_preview_explains_an_unknown_exit(play, crash, outcome):
+    work = play / shelf.DATA_DIR / 'retail'
+    work.mkdir(parents=True)
+    started = time.time() - 2
+    if crash:
+        (work / launch.CRASH_FILE).write_text('Unhandled signal 11\n', encoding='ascii')
+    launch.remember_session(work, {'started_at': started, 'target': shelf.TARGET_MU,
+                                   'ended_at': time.time(), 'result': {'exitCode': None}})
+    preview, bundle = report.collect('retail')
+    assert preview['outcome'] == outcome and bundle['info']['exit_code'] is None
+    assert preview['message'].startswith('The game crashed' if crash else 'Closed.')
+
+
+@pytest.mark.parametrize(('code', 'outcome', 'message'), [
+    (139, 'crashed', 'The game crashed'), (None, 'fatal', 'The game stopped on an error'),
+])
+def test_report_preview_keeps_a_recorded_result_without_the_crash_file(play, code, outcome, message):
+    work = play / shelf.DATA_DIR / 'retail'
+    work.mkdir(parents=True)
+    launch.remember_session(work, {'started_at': time.time() - 2, 'target': shelf.TARGET_MU,
+                                   'ended_at': time.time(), 'result': {'exitCode': code, 'outcome': outcome}})
+    preview, _ = report.collect('retail')
+    assert preview['outcome'] == outcome and preview['message'].startswith(message)
+
+
 def test_a_session_that_crashes(stand_in):
     result = _session(stand_in('crash'))['result']
     assert result['outcome'] == 'crashed' and result['crashed'] is True
@@ -455,11 +565,18 @@ def test_a_refusal_shows_what_the_game_printed(stand_in):
                                  'Unlocked cannot build its online menus from it.')
 
 
+#: The exit code of a game this process did not start (its own restarted copy, or one found again):
+#: Windows answers it; POSIX tells only the parent, and the end is read from the crash file (launch.py).
+OTHERS_EXIT_70 = 70 if os.name == 'nt' else None
+RESTART_EXIT_70 = 70 if sys.platform == 'linux' else OTHERS_EXIT_70
+
+
 def test_a_session_that_restarts_itself(stand_in):
     command = stand_in('restart')
     result = _session(command)['result']
     assert result['relaunched'] == 1
-    assert result['exitCode'] == 70 and result['outcome'] == 'fatal'
+    assert result['exitCode'] == RESTART_EXIT_70
+    assert result['outcome'] == 'fatal'
     assert result['message'] == (f'The game stopped on an error: the stage file is missing. '
                                  f'The log is in {command.cwd}.')
 
@@ -494,7 +611,7 @@ def test_the_game_is_never_owned_by_nucleus(monkeypatch, stand_in):
 
 def test_one_game_at_a_time(monkeypatch, play, game, tmp_path):
     monkeypatch.setattr(client, 'supported', lambda: True)
-    client.save(str(game))
+    use_installed_client(monkeypatch, game)
     iso = tmp_path / 'melee.iso'
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
@@ -536,11 +653,10 @@ def test_unavailable_targets_are_refused(play):
 
 
 def test_a_computer_whose_processor_cannot_run_it_is_told_so(play, tmp_path, monkeypatch):
-    from tests.backend.test_play_shelf import fake_client
     folder = fake_client(tmp_path / 'MU')
     monkeypatch.setattr(launch.client, 'supported', lambda: True)
-    stub_info(monkeypatch, cpu_supported=False)
-    shelf.write_settings(clientFolder=str(folder))
+    stub_release(monkeypatch, cpu_supported=False)
+    use_installed_client(monkeypatch, folder)
     with pytest.raises(launch.PlayError) as caught:
         launch.plan(shelf.get('vanilla'))
     assert str(caught.value) == launch.CPU_MESSAGE
@@ -553,8 +669,8 @@ def test_launching_without_a_usable_folder_says_where_to_fix_it(play, tmp_path, 
     monkeypatch.setattr(launch.client, 'supported', lambda: True)
     with pytest.raises(launch.PlayError, match='Nucleus Unlocked is not installed yet. Press Install on its card.'):
         launch.plan(shelf.get('vanilla'))
-    shelf.write_settings(clientFolder=str(tmp_path / 'gone'))
-    with pytest.raises(launch.PlayError, match="can't be used: .* Check it in Unlocked, Settings."):
+    use_installed_client(monkeypatch, tmp_path / 'gone')
+    with pytest.raises(launch.PlayError, match="The installed Nucleus Unlocked can't be used: .* Install it again from its card."):
         launch.plan(shelf.get('vanilla'))
 
 
@@ -585,7 +701,7 @@ def test_replays_need_a_folder_that_can_play_them(play, tmp_path, monkeypatch):
     monkeypatch.setattr(launch.client, 'supported', lambda: True)
     assert launch.replay_status() == {'available': False, 'reason': client.NOT_INSTALLED}
     folder = fake_client(tmp_path / 'MU')
-    shelf.write_settings(clientFolder=str(folder))
+    use_installed_client(monkeypatch, folder)
     assert launch.replay_status() == {'available': False, 'reason': launch.REPLAY_NO_PLAYBACK}
     with pytest.raises(launch.PlayError, match='SysPlayback'):
         launch.watch_replay('C:\\Replays\\Game.slp')
@@ -595,7 +711,7 @@ def test_replays_need_a_folder_that_can_play_them(play, tmp_path, monkeypatch):
     assert launch.replay_status()['reason'] == launch.NEEDS_ISO
     monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'm.iso')
     assert launch.replay_status() == {'available': True, 'reason': None}
-    stub_info(monkeypatch, cpu_supported=False)
+    stub_release(monkeypatch, cpu_supported=False)
     (play / 'client-info.json').unlink()
     assert launch.replay_status() == {'available': False, 'reason': launch.CPU_MESSAGE}
 
@@ -618,20 +734,25 @@ def test_a_running_game_is_noted_until_it_ends(stand_in, monkeypatch):
     noted = []
     remember = launch.remember_running
 
-    def spy(params, pid):
-        record = remember(params, pid)
+    def spy(params, pid, **kwargs):
+        record = remember(params, pid, **kwargs)
         noted.append((record, _noted()))
         return record
     monkeypatch.setattr(launch, 'remember_running', spy)
     record = _session(stand_in('restart'))
-    assert record['result']['relaunched'] == 1 and record['result']['exitCode'] == 70
+    assert record['result']['relaunched'] == 1 and record['result']['exitCode'] == RESTART_EXIT_70
     assert len(noted) == 2
     (first, on_disk_first), (second, on_disk_second) = noted
     assert first == on_disk_first and second == on_disk_second
     assert first['pid'] != second['pid'] and second['pid'] == record['extra']['pid']
     for written in (first, second):
-        assert set(written) == {'entryId', 'pid', 'created', 'exe'} and written['entryId'] == 'retail'
+        keys = {'entryId', 'pid', 'created', 'exe'}
+        if sys.platform == 'linux':
+            keys |= {'startedAt', 'supervisor'}
+        assert set(written) == keys and written['entryId'] == 'retail'
         assert isinstance(written['created'], float) and Path(written['exe']).name.lower().startswith('python')
+    session = launch.last_session(shelf.data_dir(shelf.get('retail')))
+    assert session['process'] == {key: second[key] for key in ('pid', 'created', 'exe')}
     assert not launch.running_file().exists()
 
 
@@ -649,6 +770,36 @@ def _web():
     app = Flask(__name__)
     app.register_blueprint(play_bp)
     return app.test_client()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='uses the detached Linux watcher')
+def test_linux_reattaches_during_the_game_restart_handoff(stand_in, monkeypatch):
+    monkeypatch.setattr(client, 'supported', lambda: True)
+    command = stand_in('restart-race')
+    job_id = jobs.start(launch.LAUNCH_KIND, lambda job: launch.run_session(job, command, entry_id='retail'),
+                        params={'entryId': 'retail'})
+    try:
+        deadline = time.monotonic() + 10
+        while not launch.running_file().exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        marker = _noted()
+        jobs.cancel(job_id)
+        assert _wait(job_id)['result']['outcome'] == 'unwatched'
+        (command.cwd / 'allow-restart').touch()
+        replacement = command.cwd / 'replacement.pid'
+        while (not replacement.exists() or launch.same_process(**launch._session_process(marker))) \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not launch.same_process(**launch._session_process(marker))
+        assert _noted() == marker
+        reattached = launch.reattach()
+        assert reattached
+        assert launch.running_entry() == 'retail'
+        (command.cwd / 'allow-exit').touch()
+        assert _wait(reattached)['result']['reattached'] is True
+    finally:
+        (command.cwd / 'allow-restart').touch()
+        (command.cwd / 'allow-exit').touch()
 
 
 def test_a_game_left_running_is_watched_again_after_a_restart(play, tmp_path, monkeypatch):
@@ -680,7 +831,7 @@ def test_a_game_left_running_is_watched_again_after_a_restart(play, tmp_path, mo
             left.kill()
     assert record['status'] == 'done'
     result = record['result']
-    assert result['reattached'] is True and result['outcome'] == 'fatal' and result['exitCode'] == 70
+    assert result['reattached'] is True and result['outcome'] == 'fatal' and result['exitCode'] == OTHERS_EXIT_70
     assert result['message'] == f'The game stopped on an error: the stage file is missing. The log is in {work}.'
     assert not launch.running_file().exists() and launch.running_entry() is None
 
@@ -749,27 +900,25 @@ def test_the_replay_viewer_and_the_settings_window_are_found_again(play, monkeyp
 def _ready(game, tmp_path, monkeypatch):
     monkeypatch.setattr(launch.client, 'supported', lambda: True)
     monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'melee.iso')
-    shelf.write_settings(clientFolder=str(game))
+    use_installed_client(monkeypatch, game)
 
 
 def test_the_melee_unlocked_settings_are_copied_into_play_once(play, game, tmp_path, monkeypatch):
     _ready(game, tmp_path, monkeypatch)
-    assert shelf.game_settings_status(game) == {'exists': False, 'seededAt': None, 'canSeed': False}   # none there
     (game / 'port-settings.ini').write_text('[Graphics]\nresolution=4\n', encoding='utf-8')
-    assert shelf.game_settings_status(game) == {'exists': False, 'seededAt': None, 'canSeed': True}
     command = launch.plan(shelf.get('vanilla'))
     target = play / 'port-settings.ini'
     assert command.args[command.args.index('--settings-path') + 1] == str(target)
     assert target.read_text(encoding='utf-8') == '[Graphics]\nresolution=4\n'
-    status = shelf.game_settings_status(game)
-    assert status['exists'] is True and status['canSeed'] is False and isinstance(status['seededAt'], float)
+    seeded = shelf.read_settings()[shelf.SETTINGS_SEEDED]
+    assert seeded['at'] > 0
     # Play's copy is its own from then on: a change in the folder is not copied again, nor once Play's is gone.
     (game / 'port-settings.ini').write_text('[Graphics]\nresolution=1\n', encoding='utf-8')
     launch.plan(shelf.get('vanilla'))
     assert target.read_text(encoding='utf-8') == '[Graphics]\nresolution=4\n'
     target.unlink()
     launch.plan(shelf.get('retail'))
-    assert not target.exists() and shelf.game_settings_status(game)['canSeed'] is False
+    assert not target.exists() and shelf.read_settings()[shelf.SETTINGS_SEEDED] == seeded
     assert (game / 'port-settings.ini').read_text(encoding='utf-8') == '[Graphics]\nresolution=1\n'   # untouched
 
 
@@ -780,18 +929,18 @@ def test_settings_play_has_are_kept_and_a_failed_copy_never_stops_a_game(play, g
     (play / 'port-settings.ini').write_text('mine', encoding='utf-8')
     launch.plan(shelf.get('vanilla'))
     assert (play / 'port-settings.ini').read_text(encoding='utf-8') == 'mine'
-    assert shelf.game_settings_status(game) == {'exists': True, 'seededAt': None, 'canSeed': False}
+    assert shelf.SETTINGS_SEEDED not in shelf.read_settings()
     (play / 'port-settings.ini').unlink()
 
     def refuse(*args, **kwargs):
         raise PermissionError('in use')
     monkeypatch.setattr(shelf.shutil, 'copyfile', refuse)
     launch.plan(shelf.get('vanilla'))                     # starts with the game's defaults
-    assert not (play / 'port-settings.ini').exists() and shelf.game_settings_status(game)['seededAt'] is None
+    assert not (play / 'port-settings.ini').exists()
+    assert shelf.SETTINGS_SEEDED not in shelf.read_settings()
     monkeypatch.undo()
     _ready(game, tmp_path, monkeypatch)
     monkeypatch.setattr(shelf, 'play_root', lambda: play)
-    stub_info(monkeypatch)
+    stub_release(monkeypatch)
     (game / 'port-settings.ini').write_bytes(b'x' * (shelf.SETTINGS_SEED_MAX + 1))       # not a settings file
-    assert shelf.game_settings_status(game)['canSeed'] is False
     assert shelf.seed_game_settings(game) is False and not list(play.glob('port-settings.ini*'))

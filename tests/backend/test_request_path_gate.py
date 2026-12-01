@@ -157,7 +157,7 @@ def test_the_app_refuses_a_path_key_that_is_not_local_before_any_route(tmp_path)
     data.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith('NUCLEUS_') and k != 'PYTHONPATH'}
     env.update({'PYTHONPATH': str(BACKEND), 'NUCLEUS_DATA_ROOT': str(data), 'NUCLEUS_ALLOW_DEV_DATA_ROOT': '1',
-                'NUCLEUS_WORKER': '1'})
+                'NUCLEUS_WORKER': '1', 'NUCLEUS_NUCLEOME': '0'})  # no Watch Lite background downloads
     bad = B + '??' + B + 'UNC' + B + 'host@SSL' + B + 'DavWWWRoot' + B + 'x'
     result = subprocess.run([sys.executable, '-c', BOOT, bad], cwd=BACKEND, env=env, capture_output=True,
                             text=True, timeout=180)

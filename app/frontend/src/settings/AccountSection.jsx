@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { playHoverSound, playSound } from '../shared/audio/sounds'
 import { getAccount, onAccountChange, signIn, signOut, REGISTER_URL, RESET_PASSWORD_URL } from '../shared/account/account'
-import { getEntitlement, clearPatreonToken, buildPatreonAuthorizeUrl, openExternal, ENTITLEMENT_EVENT, PATREON_CAMPAIGN_URL } from '../shared/account/entitlement'
+import { clearPatreonToken, buildPatreonAuthorizeUrl, openExternal, openPatreonMembership } from '../shared/account/entitlement'
+import { useEntitlement } from '../shared/account/useEntitlement'
 import { patreonMembershipLabel, isPatreonNonMember } from '../shared/account/membershipLabel'
-import { isCloudPaid } from '../shared/account/cloudPlan'
+import { cloudPlan, isCloudPaid } from '../shared/account/cloudPlan'
 import PatreonIcon from '../shared/account/PatreonIcon'
-import { getStartggSlug, setStartggSlug, parseSlug, fetchStartggProfile, clearStartggCache } from '../tracker/tournaments/startgg'
 import { NUCLEOME_ENABLED } from '../shared/config/features'
 import { api } from '../shared/transport/api'
 import { discordAfterPollFailure } from './discordState'
@@ -20,34 +20,10 @@ const DiscordIcon = props => (
   </svg>
 )
 
-// A tournament-bracket glyph for start.gg
-const StartggIcon = props => (
-  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-    <path d="M8 4H5v16h3M16 4h3v16h-3" />
-  </svg>
-)
-
-/**
- * Account settings — two SEPARATE accounts, one per row:
- *   1. Nucleus (ssbmnucleus.net) — unlocks publishing from the Upload tab.
- *   2. Patreon — a distinct account, and the sign-in for anything that touches
- *      our servers. A FREE $0 account is enough to share single replays; any
- *      paid tier ($5 and up) adds the phone app and whole-library sync (and
- *      Randall). Shown in BOTH Nucleus and nucleOME modes so it always reads
- *      as its own thing, not a property of the Nucleus login. Settings > Cloud
- *      is where the cloud side is sold and explained; this row is the account.
- *
- * Patreon is fully independent of the Nucleus account: linking starts in the
- * browser (buildPatreonAuthorizeUrl → the website's /patreon/callback), which
- * mints an app token and deep-links it back (nucleus://patreon-link). The
- * token lives in localStorage and authenticates ai-entitlement directly —
- * no Nucleus sign-in involved at any point.
- */
-export default function AccountSection({ nucleome = false }) { // eslint-disable-line no-unused-vars
+export default function AccountSection({ active = true }) {
   const [account, setAccount] = useState(null)
   const [checking, setChecking] = useState(true)
-  // undefined = loading; object = ai-entitlement response
-  const [ent, setEnt] = useState(undefined)
+  const ent = useEntitlement(active && NUCLEOME_ENABLED)
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -55,10 +31,6 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
   const [showEmail, setShowEmail] = useState(false)
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [patreonAvatarFailed, setPatreonAvatarFailed] = useState(false)
-  const [startgg, setStartgg] = useState(getStartggSlug())
-  const [startggInput, setStartggInput] = useState('')
-  const [startggProfile, setStartggProfile] = useState(null)
-  const [startggAvatarFailed, setStartggAvatarFailed] = useState(false)
   // Discord: the BACKEND owns that session (publishing and bug reports use
   // it), so this row just mirrors GET /api/account/discord.
   const [discord, setDiscord] = useState(undefined) // undefined = loading; null = unreachable
@@ -75,6 +47,7 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
   useEffect(() => { setDiscordAvatarFailed(false) }, [discord?.account?.user_id, discord?.account?.avatar_url])
 
   useEffect(() => {
+    if (!active) return
     let mounted = true
     getAccount()
       .then(value => { if (mounted) setAccount(value) })
@@ -82,7 +55,7 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
       .finally(() => { if (mounted) setChecking(false) })
     const unsubscribe = onAccountChange(value => { if (mounted) setAccount(value) })
     return () => { mounted = false; unsubscribe() }
-  }, [])
+  }, [active])
 
   const refreshDiscord = () =>
     api.get(DISCORD_API)
@@ -96,7 +69,7 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
       .catch(() => setDiscord(discordAfterPollFailure))
 
   useEffect(() => {
-    if (!NUCLEOME_ENABLED) return undefined
+    if (!active || !NUCLEOME_ENABLED) return undefined
     refreshDiscord()
     // The OAuth hop happens in the system browser; re-check on focus, and
     // poll while a sign-in is in flight so the row flips on its own.
@@ -106,7 +79,7 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
       setDiscord(d => { if (d?.auth?.state === 'pending') refreshDiscord(); return d })
     }, 2000)
     return () => { window.removeEventListener('focus', refreshDiscord); clearInterval(t) }
-  }, [])
+  }, [active])
 
   const discordSignIn = async () => {
     playSound('boop')
@@ -151,46 +124,6 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
     try { await signOut() } catch { /* session already gone */ }
   }
 
-  const connectStartgg = event => {
-    event.preventDefault()
-    const slug = parseSlug(startggInput)
-    if (!slug) return
-    setStartggSlug(slug)
-    setStartgg(slug)
-    setStartggInput('')
-    playSound('start')
-  }
-
-  // Patreon membership status — account-independent (keyed by the stored app
-  // token). Re-checks on window focus (the OAuth link happens in the browser)
-  // and on entitlement events (deep-link handoff, local Patreon sign-out).
-  useEffect(() => {
-    if (!NUCLEOME_ENABLED) return undefined // guard kept for a future re-gate; shipped builds poll
-    let mounted = true
-    setEnt(undefined)
-    const check = force => getEntitlement(force ? { force: true } : undefined)
-      .then(value => { if (mounted) setEnt(value) })
-      .catch(() => { if (mounted) setEnt({ checkFailed: true }) })
-    check(false)
-    const onFocus = () => check(true)
-    window.addEventListener('focus', onFocus)
-    window.addEventListener(ENTITLEMENT_EVENT, onFocus)
-    return () => {
-      mounted = false
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener(ENTITLEMENT_EVENT, onFocus)
-    }
-  }, [])
-
-  // Resolve the connected start.gg slug to a gamertag + PFP (backend holds the token).
-  useEffect(() => {
-    if (!NUCLEOME_ENABLED || !startgg) { setStartggProfile(null); return undefined }
-    let live = true
-    setStartggAvatarFailed(false)
-    fetchStartggProfile(startgg).then(p => { if (live) setStartggProfile(p) })
-    return () => { live = false }
-  }, [startgg])
-
   // Only the NOT-linked branch of the row renders this now, so the linked
   // cases are just fallbacks for a check that hasn't landed yet.
   const entLabel = ent === undefined ? 'Checking…'
@@ -202,44 +135,89 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
   // (defensive on field name); falls back to the name's initial like the
   // Nucleus avatar does.
   const patreonAvatar = ent?.patreon_avatar_url || ent?.patreon_thumb_url || ent?.patreon_image_url || ''
+  const lapsed = cloudPlan(ent).state === 'lapsed'
+
+  // A Nucleus (ssbmnucleus.net) account and Discord do the same job: either
+  // one unlocks the Upload tab (App.jsx uploadAccount). So they are one
+  // sign-in: both ways while signed out, only the account in use after.
+  // The Discord session lives in the backend (shared/account); publishing and
+  // bug reports use it, and this card mirrors it.
+  const discordOffered = NUCLEOME_ENABLED && discord !== null
+  const discordAccount = discordOffered ? discord?.account || null : null
+  const signedIn = !!account || !!discordAccount
+  const checkingSignIn = checking || (discordOffered && discord === undefined)
 
   return (
     <section className="settings-section account-section">
       <h3>Account</h3>
 
-      {/* Row 1 — Nucleus (ssbmnucleus.net) account */}
+      {/* Row 1 — sign-in for Upload: the Nucleus account or Discord */}
       <div className="account-provider">
-        <span className="account-provider-label">Nucleus account</span>
-        {checking ? (
+        <span className="account-provider-label">{signedIn ? 'Signed in' : 'Sign in'}</span>
+        {checkingSignIn ? (
           <p className="section-description">Checking session…</p>
-        ) : account ? (
-          <div className="account-signed-in">
-            <div className="account-avatar">
-              {account.avatarUrl && !avatarFailed ? (
-                <img src={account.avatarUrl} alt="" onError={() => setAvatarFailed(true)} />
-              ) : (
-                (account.username || '?')[0].toUpperCase()
-              )}
-            </div>
-            <div className="account-identity">
-              <strong>{account.username}</strong>
-              <button
-                type="button"
-                className="account-email"
-                title={showEmail ? 'Click to hide your email' : 'Click to show your email'}
-                onClick={() => setShowEmail(current => !current)}
-              >
-                {showEmail ? account.email : 'Show email'}
-              </button>
-            </div>
-            <button type="button" className="account-signout" onMouseEnter={playHoverSound} onClick={handleSignOut}>
-              Sign out
-            </button>
-          </div>
+        ) : signedIn ? (
+          <>
+            {account && (
+              <div className="account-signed-in">
+                <div className="account-avatar">
+                  {account.avatarUrl && !avatarFailed ? (
+                    <img src={account.avatarUrl} alt="" onError={() => setAvatarFailed(true)} />
+                  ) : (
+                    (account.username || '?')[0].toUpperCase()
+                  )}
+                </div>
+                <div className="account-identity">
+                  <strong>{account.username}</strong>
+                  <button
+                    type="button"
+                    className="account-email"
+                    title={showEmail ? 'Click to hide your email' : 'Click to show your email'}
+                    onClick={() => setShowEmail(current => !current)}
+                  >
+                    {showEmail ? account.email : 'Show email'}
+                  </button>
+                </div>
+                <button type="button" className="account-signout" onMouseEnter={playHoverSound} onClick={handleSignOut}>
+                  Sign out
+                </button>
+              </div>
+            )}
+            {discordAccount && (
+              <div className="account-discord-provider">
+                <div className="account-signed-in">
+                  <div className="account-avatar account-discord-avatar">
+                    {discordAccount.avatar_url && !discordAvatarFailed ? (
+                      <img src={discordAccount.avatar_url} alt="" referrerPolicy="no-referrer" onError={() => setDiscordAvatarFailed(true)} />
+                    ) : (
+                      (discordAccount.username || 'D')[0].toUpperCase()
+                    )}
+                  </div>
+                  <div className="account-identity">
+                    <strong>{discordAccount.username || 'Discord'}</strong>
+                    <span className="account-patreon-sub">
+                      {discordAccount.discord_username ? `Discord · @${discordAccount.discord_username}` : 'Signed in with Discord'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="account-signout"
+                    title="Sign out of Discord in this app"
+                    onMouseEnter={playHoverSound}
+                    onClick={discordSignOut}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         ) : (
           <>
             <p className="section-description">
-              Sign in with your ssbmnucleus.net account, or link Discord below — either one lets you publish from the Upload tab.
+              {discordOffered
+                ? 'Sign in to publish from the Upload tab, with your ssbmnucleus.net account or with Discord. Either one is enough.'
+                : 'Sign in with your ssbmnucleus.net account to publish from the Upload tab.'}
             </p>
             <form className="account-form" onSubmit={submit}>
               <input
@@ -270,67 +248,35 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
               <span>&middot;</span>
               <button type="button" onClick={() => openExternal(RESET_PASSWORD_URL)}>Forgot password?</button>
             </p>
+            {discordOffered && (
+              <>
+                <div className="account-or" role="separator"><span>or</span></div>
+                <div className="account-discord-provider">
+                  <div className="account-provider-body">
+                    <span className="account-patreon-status">
+                      {discord?.auth?.state === 'pending' ? 'Waiting for Discord in your browser…'
+                        : discord?.auth?.state === 'error' ? `Sign-in failed: ${discord.auth.error}`
+                          : 'No ssbmnucleus.net account needed'}
+                    </span>
+                    <button
+                      type="button"
+                      className="account-discord-btn"
+                      disabled={discord?.auth?.state === 'pending'}
+                      onMouseEnter={playHoverSound}
+                      onClick={discordSignIn}
+                    >
+                      <DiscordIcon /> Sign in with Discord
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
 
-      {/* Rows 2 and 3 are nucleOME surfaces — Patreon signs the vault in and
-          start.gg feeds the tournaments tab — so they stay hidden until
-          nucleOME ships. See shared/config/features.js. */}
       {NUCLEOME_ENABLED && <>
-      {/* Row 2 — Discord. Session lives in the backend (shared/account);
-          publishing and bug reports use it. This row mirrors it. */}
-      {discord !== null && (
-        <div className="account-provider account-discord-provider">
-          <span className="account-provider-label"><DiscordIcon /> Discord</span>
-          {discord?.account ? (
-            <div className="account-signed-in">
-              <div className="account-avatar account-discord-avatar">
-                {discord.account.avatar_url && !discordAvatarFailed ? (
-                  <img src={discord.account.avatar_url} alt="" referrerPolicy="no-referrer" onError={() => setDiscordAvatarFailed(true)} />
-                ) : (
-                  (discord.account.username || 'D')[0].toUpperCase()
-                )}
-              </div>
-              <div className="account-identity">
-                <strong>{discord.account.username || 'Discord'}</strong>
-                <span className="account-patreon-sub">
-                  {discord.account.discord_username ? `@${discord.account.discord_username}` : 'Signed in with Discord'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="account-signout"
-                title="Sign out of Discord in this app"
-                onMouseEnter={playHoverSound}
-                onClick={discordSignOut}
-              >
-                Sign out
-              </button>
-            </div>
-          ) : (
-            <div className="account-provider-body">
-              <span className="account-patreon-status">
-                {discord === undefined ? 'Checking…'
-                  : discord?.auth?.state === 'pending' ? 'Waiting for Discord in your browser…'
-                    : discord?.auth?.state === 'error' ? `Sign-in failed: ${discord.auth.error}`
-                      : 'Not linked'}
-              </span>
-              <button
-                type="button"
-                className="account-discord-btn"
-                disabled={discord === undefined || discord?.auth?.state === 'pending'}
-                onMouseEnter={playHoverSound}
-                onClick={discordSignIn}
-              >
-                <DiscordIcon /> Sign in with Discord
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Row 3 — Patreon: mirrors the Nucleus account row (avatar + name).
+      {/* Row 2 — Patreon: mirrors the Nucleus account row (avatar + name).
           Keyed on `linked`, NOT `active`: a free ($0) account is a real
           sign-in that shares single replays, so showing it the "Link Patreon"
           button would tell a signed-in user they were signed out. The paid
@@ -356,13 +302,13 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
               className="account-signout"
               title={isCloudPaid(ent)
                 ? 'Open your membership on Patreon (change or upgrade your tier)'
-                : isPatreonNonMember(ent)
+                : lapsed ? 'Renew your Patreon membership' : isPatreonNonMember(ent)
                   ? "Join sc00p's Patreon for free (not just Follow), then Re-link so Nucleus sees it"
                   : 'See the Patreon tiers ($5/month and up adds your whole library on your phone)'}
               onMouseEnter={playHoverSound}
-              onClick={() => { playSound('boop'); openExternal(PATREON_CAMPAIGN_URL) }}
+              onClick={() => { playSound('boop'); openPatreonMembership() }}
             >
-              {isCloudPaid(ent) ? 'Manage' : isPatreonNonMember(ent) ? 'Join free' : 'View tiers'}
+              {isCloudPaid(ent) ? 'Manage' : lapsed ? 'Renew' : isPatreonNonMember(ent) ? 'Join free' : 'View tiers'}
             </button>
             {/* Re-link without signing out: patreon-link re-reads the membership
                 and mints a new token (the old one keeps working for a while). */}
@@ -382,7 +328,7 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
               onMouseEnter={playHoverSound}
               onClick={() => {
                 playSound('back')
-                clearPatreonToken() // the ENTITLEMENT_EVENT re-check resets the row
+                clearPatreonToken()
               }}
             >
               Sign out
@@ -391,66 +337,27 @@ export default function AccountSection({ nucleome = false }) { // eslint-disable
         ) : (
           <div className="account-provider-body">
             <span className="account-patreon-status" title={entLabel}>{entLabel}</span>
-            <button
-              type="button"
-              className="account-patreon-btn"
-              onMouseEnter={playHoverSound}
-              onClick={() => {
-                playSound('boop')
-                openExternal(buildPatreonAuthorizeUrl())
-              }}
-            >
-              <PatreonIcon /> Link Patreon
-            </button>
+            <div className="account-provider-actions">
+              <button type="button" className="account-signout" onMouseEnter={playHoverSound}
+                onClick={() => { playSound('boop'); openPatreonMembership() }}>
+                View tiers
+              </button>
+              <button
+                type="button"
+                className="account-patreon-btn"
+                onMouseEnter={playHoverSound}
+                onClick={() => {
+                  playSound('boop')
+                  openExternal(buildPatreonAuthorizeUrl())
+                }}
+              >
+                <PatreonIcon /> Link Patreon
+              </button>
+            </div>
           </div>
         )}
       </div>
 
-      {/* Row 4 — start.gg: your public tournament profile (no OAuth needed) */}
-      <div className="account-provider account-startgg-provider">
-        <span className="account-provider-label"><StartggIcon /> start.gg</span>
-        {startgg ? (
-          <div className="account-signed-in">
-            <div className="account-avatar account-startgg-avatar">
-              {startggProfile?.image && !startggAvatarFailed ? (
-                <img src={startggProfile.image} alt="" onError={() => setStartggAvatarFailed(true)} />
-              ) : (
-                (startggProfile?.gamer_tag || startgg)[0].toUpperCase()
-              )}
-            </div>
-            <div className="account-identity">
-              <strong>{startggProfile?.gamer_tag || startgg}</strong>
-              {/* deliberately no real name here — gamer tag + PFP only */}
-              <span className="account-patreon-sub">start.gg profile</span>
-            </div>
-            <button
-              type="button"
-              className="account-signout"
-              onMouseEnter={playHoverSound}
-              onClick={() => { playSound('back'); clearStartggCache(startgg); setStartggSlug(''); setStartgg(''); setStartggProfile(null) }}
-            >
-              Disconnect
-            </button>
-          </div>
-        ) : (
-          <form className="account-form account-startgg-form" onSubmit={connectStartgg}>
-            <input
-              value={startggInput}
-              onChange={event => setStartggInput(event.target.value)}
-              placeholder="Your start.gg profile URL or slug"
-              autoComplete="off"
-            />
-            <button
-              type="submit"
-              className="account-startgg-btn"
-              disabled={!startggInput.trim()}
-              onMouseEnter={playHoverSound}
-            >
-              <StartggIcon /> Connect start.gg
-            </button>
-          </form>
-        )}
-      </div>
       </>}
     </section>
   )

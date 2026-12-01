@@ -51,19 +51,25 @@ export function useDownloadQueue() {
 
     let blob
     try {
-      // Download the file
-      const response = await authenticatedFetch(download.url)
-      if (!response.ok) {
-        throw new Error(`Download failed: ${response.status} ${response.statusText}`)
+      const host = new URL(download.url).hostname
+      const filename = `${download.name || 'mod'}.zip`
+      if (download.type === 'effect' || ['ssbmnucleus.net', 'media.ssbmnucleus.net'].includes(host)) {
+        const query = new URLSearchParams({ url: download.url, type: download.type || '', filename })
+        blob = await api.blob(`/import/website-archive?${query}`)
+      } else {
+        const response = await authenticatedFetch(download.url)
+        if (!response.ok) {
+          throw new Error(`Download failed: ${response.status} ${response.statusText}`)
+        }
+        blob = await response.blob()
       }
-      blob = await response.blob()
 
       // Switch to importing phase
       setPhase(DOWNLOAD_PHASES.IMPORTING)
 
       // Create FormData for import
       const formData = new FormData()
-      formData.append('file', blob, `${download.name || 'mod'}.zip`)
+      formData.append('file', blob, filename)
 
       if (download.title) {
         formData.append('custom_title', download.title)

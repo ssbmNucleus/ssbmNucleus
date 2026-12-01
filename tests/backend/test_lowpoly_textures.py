@@ -1,12 +1,15 @@
 """Hidden textures read from the fighter's own model tables (shared.rendering.lowpoly).
 
 Needs the vanilla reference DATs; skips cleanly where no vanilla ISO is recorded.
+They are read from the storage the run started with (checkout_vanilla_refs).
 """
 import pytest
 
 from shared.rendering import lowpoly
 from shared.rendering.datprobe import DatFile
 from shared.rendering.lowpoly_promote import _iter_dobjs, _share_joint_root
+
+pytestmark = pytest.mark.usefixtures('checkout_vanilla_refs')
 
 
 def _ref(name):

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_COVER_BYTES, SAME_GAME, askBeforeShelfAdd, coverProblem, findSameGame, replaceQuestion, sameGame, shelfAddBody,
+  MAX_COVER_BYTES, SAME_GAME, coverProblem, replaceQuestion, sameGame, shelfAddBody,
   shelfDoneText, startShelfAdd,
 } from './shelfAdd.js'
 
@@ -20,8 +20,8 @@ function poster(...answers) {
 }
 
 test('without a cover the add is plain JSON, with one it is a form carrying the picture', () => {
-  assert.deepEqual(shelfAddBody({ artifactId: 'a', name: 'PokeMelee', description: '', replace: null }),
-    { artifactId: 'a', name: 'PokeMelee', description: '' })
+  assert.deepEqual(shelfAddBody({ project: 'current', name: 'PokeMelee', description: '', replace: null }),
+    { project: 'current', name: 'PokeMelee', description: '' })
   const picture = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
   const form = shelfAddBody({ patchId: 'p', name: 'PokeMelee', replace: undefined }, picture)
   assert.ok(form instanceof FormData)
@@ -44,14 +44,14 @@ test('a yes replaces the game the shelf named, with the same fields and cover', 
   const { post, posts } = poster(refusal(existing), { job_id: 'j' })
   const asked = []
   const picture = new Blob(['x'], { type: 'image/png' })
-  const answer = await startShelfAdd({ artifactId: 'a', name: 'pokemelee', description: 'New' }, {
+  const answer = await startShelfAdd({ patchId: 'a', name: 'pokemelee', description: 'New' }, {
     cover: picture, post, confirm: async (message, options) => { asked.push([message, options]); return true },
   })
   assert.deepEqual(answer, { job_id: 'j' })
   assert.equal(posts.length, 2)
   assert.equal(posts[1].path, '/api/play/shelf/add')
   assert.equal(posts[1].body.get('replace'), '0123456789ab')
-  assert.equal(posts[1].body.get('artifactId'), 'a')
+  assert.equal(posts[1].body.get('patchId'), 'a')
   assert.ok(posts[1].body.get('cover'))
   assert.match(asked[0][0], /^"PokeMelee" is already on your Unlocked shelf\. Replace it with this one\?/)
   assert.match(asked[0][0], /with the new cover/)
@@ -73,25 +73,6 @@ test('any other refusal, or one for a replace already asked for, is not asked ab
   await assert.rejects(startShelfAdd({ patchId: 'p', replace: 'x' },
     { ...poster(refusal({ id: 'y', name: 'Other' })), confirm }), /already on your Unlocked shelf/)
   assert.equal(asked, 0)
-})
-
-test('the export asks before it builds, and a failed lookup does not stop it', async () => {
-  const gets = []
-  const get = async (path, options) => { gets.push([path, options]); return { existing: { id: 'e', name: 'PokeMelee', running: true } } }
-  let question = ''
-  const yes = await askBeforeShelfAdd('PokeMelee', { get, confirm: async (message) => { question = message; return true } })
-  assert.deepEqual(yes, { go: true, replace: 'e' })
-  assert.deepEqual(gets[0], ['/api/play/shelf/same', { query: { name: 'PokeMelee' } }])
-  assert.match(question, /running now: close it/)
-  assert.match(question, /Its saves, its cover and its place on the shelf are kept/)
-  assert.deepEqual(await askBeforeShelfAdd('PokeMelee', { get, confirm: async () => false }), { go: false })
-  const none = async () => ({ existing: null })
-  assert.deepEqual(await askBeforeShelfAdd('New', { get: none, confirm: async () => assert.fail('asked') }),
-    { go: true, replace: null })
-  const down = async () => { throw new Error('Backend unreachable') }
-  assert.deepEqual(await askBeforeShelfAdd('New', { get: down, confirm: async () => assert.fail('asked') }),
-    { go: true, replace: null })
-  assert.equal(await findSameGame('x', async () => ({ existing: { name: 'no id' } })), null)
 })
 
 test('a cover picture is checked when it is chosen, with the backend limits', () => {

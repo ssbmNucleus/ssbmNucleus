@@ -25,6 +25,31 @@
   margin-bottom: var(--space-4);
 }
 
+/* The Vault's app panel owns scrolling. Keep the bar in the grid's flow. */
+.character-header--sticky {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  margin-inline: calc(-1 * var(--page-inline-padding));
+  padding: var(--space-2) var(--page-inline-padding);
+  background: var(--color-bg-base);
+}
+
+.character-header--sticky .back-button,
+.character-header--sticky .character-header-actions {
+  margin-bottom: 0;
+}
+
+.character-header--sticky .character-header-actions {
+  flex-wrap: wrap;
+}
+
+.character-detail .character-header-title {
+  margin: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 /* ─────────────────────────────────────────────────────────────────────────────
    MORE DROPDOWN MENU
    Replaces individual folder/poses/extras buttons with a single dropdown

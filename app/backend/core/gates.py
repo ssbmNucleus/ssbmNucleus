@@ -67,7 +67,8 @@ GATES: dict[str, Gate] = {
         covers='Unlocked, the mode for the Nucleus game client: its '
                'shelf of games, the client it installs from the signed client feed and the '
                'export page\'s "Add to shelf" (/api/play/*). Packaged into a Play test build '
-               '(NUCLEUS_PREVIEW_FEATURES=play) and into Windows stable builds since 0.10.0',
+               '(NUCLEUS_PREVIEW_FEATURES=play), into Windows stable builds since 0.10.0 and '
+               'into Linux stable builds since 0.10.1',
         ui='PLAY_ENABLED in config/features.js (DEV-only fold; VITE_PLAY_PREVIEW, which '
            'build.bat sets exactly when ship_guard.gate_ships("play") says so)'),
     'vault': Gate(
@@ -168,19 +169,24 @@ def present(name: str) -> bool:
 #: build.bat writes releaseFeatures=play into the packaged manifest
 #: (`ship_guard.py gate play --stable`), and electron/main.js opens NUCLEUS_PLAY for
 #: a package whose manifest says so. The gate stays packaged_off, so main.js keeps
-#: closing it in every package that does not. Windows builds only: the game client
-#: Play installs (play/managed.py) is Windows-only, and build-linux.sh and
-#: build-macos.sh, which write no releaseFeatures, then leave Play out whole.
-#: On since 0.10.0 (docs/dev/PLAY_CLIENT_FEED.md).
+#: closing it in every package that does not. Windows and Linux builds only: those
+#: are the computers the game client Play installs exists for (PLAY_PLATFORMS,
+#: play/platforms.py; build-linux.sh writes releaseFeatures as build.bat does), and
+#: build-macos.sh, which writes none, leaves Play out whole.
+#: On since 0.10.0 on Windows and since 0.10.1 on Linux (docs/dev/PLAY_CLIENT_FEED.md).
 PLAY_IN_STABLE = True
+#: The build hosts (sys.platform) whose stable builds carry Play: one per game client
+#: there is. tests/backend/test_preview_policy.py keeps it equal to play/platforms.py.
+PLAY_PLATFORMS = ('win32', 'linux')
 
 
 def release_features(platform=None) -> set[str]:
     """The packaged_off features a stable build of `platform` (default: this
-    machine, the build host) opens all the same. build.bat writes them into the
-    packaged manifest as `releaseFeatures`; main.js reads them like previewFeatures."""
+    machine, the build host) opens all the same. build.bat and build-linux.sh write
+    them into the packaged manifest as `releaseFeatures`; main.js reads them like
+    previewFeatures. macOS opens none."""
     platform = sys.platform if platform is None else platform
-    return {'play'} if PLAY_IN_STABLE and platform == 'win32' else set()
+    return {'play'} if PLAY_IN_STABLE and platform in PLAY_PLATFORMS else set()
 
 
 def packaged_off_env() -> list[str]:

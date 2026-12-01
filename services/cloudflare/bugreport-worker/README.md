@@ -1,7 +1,7 @@
 # nucleus-bugreport
 
-Private intake for the desktop app's **Settings → Bug report** card. The Flask
-backend builds a logs zip, `POST`s the description here, `PUT`s the zip, and
+Private intake for the desktop app's reports. The Flask backend builds a report
+zip, `POST`s the description here, `PUT`s the zip, and
 the worker stores both in R2 and posts an embed to a **private** Discord
 channel with a signed download link (the zip is attached directly when it is
 under 8 MB). Nothing is posted to the public server; reporters stay anonymous
@@ -19,9 +19,14 @@ so every released client is unchanged. Unknown kinds are also filed as bugs.
 
 | kind | Sender | Discord ping |
 |---|---|---|
-| `bug` (default) | Settings → Bug report | `v<ver> · <platform>` + renderer errors |
+| `bug` (default) | Settings → Report a Bug, Unlocked problems and crashes | `v<ver> · <platform>` + renderer errors |
 | `chat` | "Report this chat" in Randall: desktop mods and tracker (`/api/mex/chat-reports/*`) and the mobile vault | **💬 Randall chat report**, plus surface, messages, tool calls, errors, model. Optional `chat: {surface, message_count, tool_calls, errors, conversation_id, model}` (bounded). An empty description becomes `(no note)` |
 | `capability_gap` | Randall feature requests (wishes) | **💡 Randall feature request** |
+| `suggestion` | Unlocked → Report a problem or idea → Idea | **💡 Suggestion** |
+
+An idea's zip has the report note and metadata, with game logs only when the
+sender opts in. A worker version that predates `suggestion` files it as a bug.
+The admin CLI can filter the new kind with `list --kind suggestion`.
 
 `platform: "mobile"` is accepted **only** with `kind: "chat"`. It has no
 release manifest, so the version gate is skipped (`gate: "n/a (mobile)"`). The
@@ -47,17 +52,16 @@ outdated (`{current, latest, url, notes}`) · `429` rate limited · `503` no R2
 binding.
 
 R2 layout: `r/<YYYYMMDD>/<id>/report.zip` + `meta.json`; pending slots `s/<id>`;
-delivery receipts `d/<id>` (tiny; kept as long as the report).
+delivery receipts `d/<id>` (tiny). Reports and receipts are never deleted; only
+unsent slots expire.
 
 ## One-time setup (the Nucleus Cloudflare account)
 
 ```bash
 export CLOUDFLARE_ACCOUNT_ID=<account id>
 npx wrangler r2 bucket create nucleus-bug-reports
-# retention lives in lifecycle rules, not code
-npx wrangler r2 bucket lifecycle add nucleus-bug-reports --prefix r/ --expire-days 90
+# reports (r/) and receipts (d/) are kept forever; only unsent upload slots expire
 npx wrangler r2 bucket lifecycle add nucleus-bug-reports --prefix s/ --expire-days 1
-npx wrangler r2 bucket lifecycle add nucleus-bug-reports --prefix d/ --expire-days 90
 # secrets — pipe from 1Password so the values never hit a terminal or a file
 op read "op://<vault>/<item>/webhook" | npx wrangler secret put DISCORD_WEBHOOK_URL
 op read "op://<vault>/<item>/signing"  | npx wrangler secret put LINK_SIGNING_SECRET

@@ -5,9 +5,11 @@ import AppDialogHost from './shared/ui/AppDialogHost'
 import BackendStoppedScreen from './shared/ui/BackendStoppedScreen'
 import InterruptedJobsNotice from './shared/jobs/InterruptedJobsNotice'
 import BrandWordmark from './shared/ui/BrandWordmark'
+import ModeSwitch from './shared/ui/ModeSwitch'
 import { modeCycle, nextMode, startingMode } from './shared/ui/modeCycle'
 import DebugTierToggle from './settings/DebugTierToggle'
 import { RECORD_MODE } from './shared/config/recordMode'
+import { GAME_PATHS_EVENT, loadGamePaths, watchGamePaths } from './shared/config/gamePaths'
 import { NucleomeTabs } from './tracker/NucleomeTabs'
 import { NUCLEOME_ENABLED, COMBO_VIDEO_ENABLED, RANDALL_ENABLED, PLAY_ENABLED } from './shared/config/features'
 import { ASSISTANT_ENABLED } from './shared/config/features'
@@ -19,13 +21,13 @@ import { api } from './shared/transport/api'
 import { createMetadataRefresh } from './vault/metadataRefresh'
 import { VaultActiveContext } from './vault/vaultActive'
 import { resolveStageNavigation } from './randall/assistant/stageNavigation'
-import { setPatreonToken, getPatreonToken, getEntitlement, ENTITLEMENT_EVENT } from './shared/account/entitlement'
+import { setPatreonToken, getPatreonToken, getEntitlement, refreshEntitlementOnFocus, ENTITLEMENT_EVENT } from './shared/account/entitlement'
 import { IGNORED_LINK_MESSAGE, decidePatreonLink } from './shared/account/patreonLinkGuard'
 import { confirmImportLink } from './vault/import/importLinkPrompt'
 import { appAlert } from './shared/ui/appDialogs'
 import { clearSignOutPending, signOutPending } from './shared/account/signOutPending'
 import { createVaultTokenMirror } from './tracker/cloud/vaultTokenMirror'
-import { createMcpAccountMirror, createMcpConfirmWatcher, createMcpWindowMirror, SLIPPI_PATH_EVENT } from './randall/assistant/mcpAccount'
+import { createMcpAccountMirror, createMcpConfirmWatcher } from './randall/assistant/mcpAccount'
 import McpImportChip from './randall/assistant/McpImportChip'
 import McpProblemReports from './randall/assistant/McpProblemReports'
 import { useMcpImportSaved, useMcpVaultChanged } from './randall/assistant/mcpImport'
@@ -53,17 +55,14 @@ const loadAssistantPanel = ASSISTANT_ENABLED
   ? () => import('./randall/assistant/AssistantPanel')
   : null
 const AssistantPanel = ASSISTANT_ENABLED ? lazy(loadAssistantPanel) : null
-// Play (the Melee Unlocked launcher) is unfinished and gated out of packaged
-// builds. Reached only through import.meta.glob behind the literal
-// import.meta.env.DEV (or VITE_PLAY_PREVIEW, set only by a Play test build:
-// features.js), so `vite build` folds the PlayApp chunk away (ship_guard checks
-// dist for it) and a public source checkout, which leaves src/play out, finds
-// nothing. Its tabs come from the same chunk.
+// Play is loaded through a glob so builds with the gate closed can omit its
+// chunk and checkouts without the Play sources still resolve the import.
 const loadPlay = (import.meta.env.DEV || import.meta.env.VITE_PLAY_PREVIEW === '1') && PLAY_ENABLED
   ? Object.values(import.meta.glob('./play/PlayApp.jsx'))[0] || null
   : null
 const PlayApp = loadPlay ? lazy(loadPlay) : null
-const PlayTabs = loadPlay ? lazy(() => loadPlay().then((m) => ({ default: m.PlayTabs }))) : null
+const loadPlayAudio = loadPlay ? Object.values(import.meta.glob('./play/PlayHeaderAudio.jsx'))[0] : null
+const PlayHeaderAudio = loadPlayAudio ? lazy(loadPlayAudio) : null
 
 function PanelLoading({ children }) {
   return (
@@ -216,11 +215,34 @@ function App() {
     if (mode === 'play') setPlayMounted(true)
   }, [mode])
   const [playTab, setPlayTab] = useState(() => localStorage.getItem(PLAY_TAB_KEY) === 'settings' ? 'settings' : 'games')
-  const handlePlayTab = (tab) => {
-    if (tab === playTab) return
+  const [settingsSection, setSettingsSection] = useState(null)
+  const [unlockedSettingsHost, setUnlockedSettingsHost] = useState(null)
+  const settingsOpen = mode === 'play' ? playTab === 'settings'
+    : mode === 'nucleome' ? nucleomeTab === 'settings' : activeTab === 'settings' && !assistantOpen
+  const [settingsVisited, setSettingsVisited] = useState(settingsOpen)
+  useEffect(() => { if (settingsOpen) setSettingsVisited(true) }, [settingsOpen])
+
+  const openSettings = useCallback((section = null) => {
+    if (!section && settingsOpen) return
+    if (!settingsOpen) playSound('boop')
+    setSettingsSection(section)
+    if (mode === 'nucleome') {
+      setNucleomeTab('settings')
+      localStorage.setItem(NUCLEOME_TAB_KEY, 'settings')
+    } else if (mode === 'play') {
+      setPlayTab('settings')
+      localStorage.setItem(PLAY_TAB_KEY, 'settings')
+    } else {
+      setAssistantOpen(false)
+      setActiveTab('settings')
+    }
+  }, [mode, settingsOpen])
+
+  const openGames = () => {
+    if (playTab === 'games') return
     playSound('boop')
-    setPlayTab(tab)
-    localStorage.setItem(PLAY_TAB_KEY, tab)
+    setPlayTab('games')
+    localStorage.setItem(PLAY_TAB_KEY, 'games')
   }
   // A click on the wordmark: the next mode of the cycle (Nucleus -> Tracker -> Play).
   const cycleMode = () => {
@@ -231,6 +253,7 @@ function App() {
   const switchMode = (next) => {
     playSound('start')
     setMode(next)
+    setSettingsSection(null)
     localStorage.setItem(MODE_STORAGE_KEY, next)
     if (next === 'nucleus') {
       setNucleusEntering(true)
@@ -261,8 +284,7 @@ function App() {
   // select step ("New Costume" picker) is NOT fullscreen — it renders below the
   // app header like a normal vault page, so the header stays visible for it.
   const [skinCreatorFullscreen, setSkinCreatorFullscreen] = useState(false);
-  const [showFirstRunSetup, setShowFirstRunSetup] = useState(false);
-  const [settingsRefreshVersion, setSettingsRefreshVersion] = useState(0);
+  const [setupOrigin, setSetupOrigin] = useState(null);
 
   // Community account (shared with ssbmnucleus.net). Upload is gated on it —
   // or on the Discord sign-in, which is an account on the same website
@@ -383,19 +405,11 @@ function App() {
 
   // Deep components (e.g. the Patreon CTA) can jump to Settings
   // without prop drilling through the detail views.
-  const [settingsSection, setSettingsSection] = useState('general')
   useEffect(() => {
-    const openSettings = event => {
-      const section = event.detail?.section
-      if (section === 'patreon') setSettingsSection('setup')
-      else if (section) setSettingsSection(section)
-      setAssistantOpen(false)
-      setActiveTab('settings')
-      setNucleomeTab('settings')
-    }
-    window.addEventListener('nucleus:open-settings', openSettings)
-    return () => window.removeEventListener('nucleus:open-settings', openSettings)
-  }, [])
+    const onOpenSettings = event => openSettings(event.detail?.section)
+    window.addEventListener('nucleus:open-settings', onOpenSettings)
+    return () => window.removeEventListener('nucleus:open-settings', onOpenSettings)
+  }, [openSettings])
 
   // "Open in Play" (the export's Add to Play) switches to Play's games.
   useEffect(() => {
@@ -459,9 +473,8 @@ function App() {
 
   const checkSetupHealth = async () => {
     try {
-      const data = await api.post('/setup/health', {
-        isoPath: localStorage.getItem('vanilla_iso_path') || ''
-      });
+      await loadGamePaths();
+      const data = await api.post('/setup/health', {});
 
       const problems = data.problems || [];
       setSetupProblems(problems);
@@ -475,10 +488,13 @@ function App() {
     }
   };
 
+  useEffect(watchGamePaths, []);
+
   useEffect(() => {
-    if (setupNeeded === false) {
-      checkSetupHealth();
-    }
+    if (setupNeeded !== false) return;
+    checkSetupHealth();
+    window.addEventListener(GAME_PATHS_EVENT, checkSetupHealth);
+    return () => window.removeEventListener(GAME_PATHS_EVENT, checkSetupHealth);
   }, [setupNeeded]);
 
   useEffect(() => {
@@ -549,7 +565,11 @@ function App() {
     });
     mirror();
     window.addEventListener(ENTITLEMENT_EVENT, mirror);
-    return () => window.removeEventListener(ENTITLEMENT_EVENT, mirror);
+    window.addEventListener('focus', refreshEntitlementOnFocus);
+    return () => {
+      window.removeEventListener(ENTITLEMENT_EVENT, mirror);
+      window.removeEventListener('focus', refreshEntitlementOnFocus);
+    };
   }, []);
 
   // The user's own AI (MCP) spends the same Randall usage as the chat: the backend holds this window's Patreon
@@ -563,19 +583,6 @@ function App() {
     mirror();
     window.addEventListener(ENTITLEMENT_EVENT, mirror);
     return () => window.removeEventListener(ENTITLEMENT_EVENT, mirror);
-  }, []);
-
-  // test_in_game over MCP uses the Slippi Dolphin folder set in Settings: the backend holds it in memory
-  // (randall/mcp/window.py); Settings and first-run setup fire SLIPPI_PATH_EVENT when it changes.
-  useEffect(() => {
-    if (!ASSISTANT_ENABLED) return undefined;
-    const mirror = createMcpWindowMirror({
-      getDolphinPath: () => localStorage.getItem('slippi_dolphin_path'),
-      post: (body) => api.post('/api/mcp/window', body),
-    });
-    mirror();
-    window.addEventListener(SLIPPI_PATH_EVENT, mirror);
-    return () => window.removeEventListener(SLIPPI_PATH_EVENT, mirror);
   }, []);
 
   // Questions the user's own AI (MCP) must have answered here, in the window, not only in the AI client: connecting
@@ -610,19 +617,18 @@ function App() {
 
   // Handle setup completion
   const handleSetupComplete = () => {
-    setShowFirstRunSetup(false);
+    setSetupOrigin(null);
     setSetupNeeded(false);
-    setSettingsRefreshVersion(current => current + 1);
     fetchMetadata();
     checkSetupHealth();
   };
 
   const handleOpenFirstRunSetup = () => {
-    setShowFirstRunSetup(true);
+    setSetupOrigin('page');
   };
 
   const handleCancelFirstRunSetup = () => {
-    setShowFirstRunSetup(false);
+    setSetupOrigin(null);
   };
 
   const handleDismissSetupNotice = () => {
@@ -697,25 +703,28 @@ function App() {
       {ASSISTANT_ENABLED && <McpProblemReports />}
       {!(mode === 'nucleus' && skinCreatorFullscreen) && (
         <header className="app-header" ref={headerRef}>
-          <BrandWordmark mode={mode} appVersion={RECORD_MODE ? null : appVersion}
-            onToggle={MODE_CYCLE.length > 1 ? cycleMode : undefined}
-            nextMode={nextMode(mode, MODE_CYCLE)} />
+          {/* The wordmark with the mode switch tucked under its name (ModeSwitch.css). */}
+          <div className={`header-identity${MODE_CYCLE.length > 1 ? ' header-identity--switch' : ''}`}>
+            <BrandWordmark mode={mode} appVersion={RECORD_MODE ? null : appVersion}
+              onToggle={MODE_CYCLE.length > 1 ? cycleMode : undefined}
+              nextMode={nextMode(mode, MODE_CYCLE)} />
+            <ModeSwitch mode={mode} cycle={MODE_CYCLE} onSelect={switchMode} />
+          </div>
           {ASSISTANT_ENABLED && <McpImportChip />}
           {import.meta.env.DEV && !RECORD_MODE && <DebugTierToggle />}
-          {mode === 'play' && PlayTabs ? (
-            <Suspense fallback={null}>
-              <PlayTabs activeTab={playTab} onTabChange={handlePlayTab} />
-            </Suspense>
-          ) : mode === 'nucleome' ? (
-            <NucleomeTabs
-              activeTab={nucleomeTab}
-              onTabChange={handleNucleomeTab}
-              badgeTabId={availableUpdate ? 'settings' : null}
-            />
-          ) : (
-          <nav className="app-tabs" onClick={(event) => {
-            if (event.target.closest('button') && !event.target.closest('[data-assistant-toggle]')) setAssistantOpen(false)
+          {(mode === 'play' || playMounted) && PlayHeaderAudio && (
+            <Suspense fallback={null}><PlayHeaderAudio visible={mode === 'play'} /></Suspense>
+          )}
+          <nav className="app-tabs" onClick={event => {
+            if (mode === 'nucleus' && event.target.closest('button') && !event.target.closest('[data-assistant-toggle]')) setAssistantOpen(false)
           }}>
+          {mode === 'play' ? (
+            <button className={`tab ${playTab === 'games' ? 'active' : ''}`}
+              onMouseEnter={playHoverSound} onClick={openGames}>Games</button>
+          ) : mode === 'nucleome' ? (
+            <NucleomeTabs activeTab={nucleomeTab} onTabChange={handleNucleomeTab} />
+          ) : (
+          <>
             <div className="upload-tab-anchor">
               <button
                 className={`tab ${activeTab === 'upload' && !(assistantOpen) ? 'active' : ''} ${uploadAccount ? '' : 'tab--locked'}`}
@@ -739,7 +748,7 @@ function App() {
                   <button
                     type="button"
                     onMouseEnter={playHoverSound}
-                    onClick={() => { playSound('boop'); setShowUploadLock(false); setActiveTab('settings'); }}
+                    onClick={() => { setShowUploadLock(false); openSettings('account') }}
                   >
                     Sign in
                   </button>
@@ -766,16 +775,20 @@ function App() {
             >
               Install
             </button>
+          </>
+          )}
             <button
-              className={`tab ${activeTab === 'settings' && !(assistantOpen) ? 'active' : ''}`}
+              type="button"
+              className={`tab ${settingsOpen ? 'active' : ''}`}
+              aria-current={settingsOpen ? 'page' : undefined}
+              aria-description={availableUpdate ? 'Update available' : undefined}
               onMouseEnter={playHoverSound}
-              onClick={() => { if (activeTab !== 'settings') { playSound('boop'); setActiveTab('settings'); } }}
+              onClick={() => openSettings()}
             >
               Settings
-              {availableUpdate && <span className="tab-dot" aria-label="Update available" />}
+              {availableUpdate && <span className="tab-dot" aria-hidden="true" />}
             </button>
           </nav>
-          )}
         </header>
       )}
 
@@ -790,14 +803,8 @@ function App() {
               className="setup-health-btn setup-health-btn--run"
               onMouseEnter={playHoverSound}
               onClick={() => {
-                playSound('boop')
                 dismissUpdateBanner()
-                setSettingsSection('general')
-                if (mode === 'nucleome') handleNucleomeTab('settings')
-                else {
-                  if (mode === 'play') switchMode('nucleus')
-                  setActiveTab('settings')
-                }
+                openSettings('general')
               }}
             >
               Open Settings
@@ -817,7 +824,7 @@ function App() {
       {/* One setup banner. A profile that never finished setup gets the plain
           "run setup" prompt (always shown); otherwise the boot health check's
           problems (dismissible). The two never show together. */}
-      {mode === 'nucleus' && !skinCreatorFullscreen && setupNeeded && !showFirstRunSetup && (
+      {mode === 'nucleus' && !skinCreatorFullscreen && setupNeeded && !setupOrigin && (
         <div className="setup-health-banner" role="alert">
           <div className="setup-health-text">
             <strong>Not set up yet</strong>
@@ -883,7 +890,7 @@ function App() {
         checkpoint: assistantCheckpoint, publishCheckpoint,
         hideSidebar: () => setEditorSidebar(false), showSidebar: () => setEditorSidebar(true) }}>
       <main className={`app-content ${nucleusEntering ? 'mode-enter' : ''} ${assistantOpen && !assistantEditor ? 'app-content--assistant-full' : ''} ${assistantEditor && editorSidebar ? 'app-content--assistant-editor' : ''}`}
-            style={mode !== 'nucleus' ? { display: 'none' } : undefined}>
+            style={mode !== 'nucleus' || settingsOpen ? { display: 'none' } : undefined}>
         {loading ? (
           <div className="app-panel-loading">
             <HexagonLoader size={72} decorative />
@@ -921,19 +928,6 @@ function App() {
                 </Suspense>
               </div>
             )}
-            {shouldMountNucleusTab('settings') && (
-              <div className={`app-panel app-panel--scroll ${activeTab === 'settings' ? '' : 'app-panel--hidden'}`}>
-                <Suspense fallback={<PanelLoading>Loading settings...</PanelLoading>}>
-                  <Settings
-                    key={settingsRefreshVersion}
-                    section={settingsSection}
-                    onSectionChange={setSettingsSection}
-                    metadata={metadata}
-                    onOpenFirstRunSetup={handleOpenFirstRunSetup}
-                  />
-                </Suspense>
-              </div>
-            )}
           </>
         )}
         {ASSISTANT_ENABLED && assistantMounted && <div className={`assistant-host ${assistantEditor ? editorSidebar ? 'assistant-host--editor' : 'assistant-host--hidden' : assistantOpen ? '' : 'assistant-host--hidden'}`}>
@@ -958,7 +952,7 @@ function App() {
           unmounts CoachPage and kills the in-flight answer stream.
           display:contents keeps the wrapper out of layout when visible. */}
       {nucleomeMounted && (
-        <div style={{ display: mode === 'nucleome' ? 'contents' : 'none' }}>
+        <div style={{ display: mode === 'nucleome' && !settingsOpen ? 'contents' : 'none' }}>
           <Suspense fallback={
             <main className="app-content">
               <PanelLoading>Loading Nucleus Stats...</PanelLoading>
@@ -966,34 +960,36 @@ function App() {
           }>
             <NucleomeApp
               activeTab={nucleomeTab}
-              onTabChange={handleNucleomeTab}
-              settingsContent={
-                // Settings is SHARED between modes: same component, same props
-                // as the nucleus instance, so both modes edit the same config.
-                <Settings
-                  key={`nucleome-${settingsRefreshVersion}`}
-                  section={settingsSection}
-                  onSectionChange={setSettingsSection}
-                  metadata={metadata}
-                  onOpenFirstRunSetup={handleOpenFirstRunSetup}
-                  mode="nucleome"
-                />
-              }
+              onOpenSettings={openSettings}
             />
           </Suspense>
         </div>
       )}
 
-      {playMounted && PlayApp && (
-        <div style={{ display: mode === 'play' ? 'contents' : 'none' }}>
+      {(playMounted || unlockedSettingsHost) && PlayApp && (
+        <div style={{ display: mode === 'play' && !settingsOpen ? 'contents' : 'none' }}>
           <Suspense fallback={
             <main className="app-content">
               <PanelLoading>Loading Unlocked...</PanelLoading>
             </main>
           }>
-            <PlayApp activeTab={playTab} onTabChange={handlePlayTab} visible={mode === 'play'} />
+            <PlayApp visible={mode === 'play' && !settingsOpen}
+              settingsHost={unlockedSettingsHost}
+              settingsActive={settingsOpen && (settingsSection === 'unlocked' || (settingsSection === null && mode === 'play'))} />
           </Suspense>
         </div>
+      )}
+
+      {(settingsOpen || settingsVisited) && (
+        <main className="app-content" style={settingsOpen ? undefined : { display: 'none' }}>
+          <div className="app-panel app-panel--scroll">
+            <Suspense fallback={<PanelLoading>Loading settings...</PanelLoading>}>
+              <Settings mode={mode} section={settingsSection} onSectionChange={setSettingsSection}
+                metadata={metadata} onOpenFirstRunSetup={() => setSetupOrigin('settings')}
+                visible={settingsOpen && !setupOrigin} unlockedRef={setUnlockedSettingsHost} />
+            </Suspense>
+          </div>
+        </main>
       )}
 
       {/* Download modal for nucleus:// protocol imports */}
@@ -1010,11 +1006,12 @@ function App() {
         onDuplicateChoice={handleDownloadDuplicateChoice}
       />
 
-      {showFirstRunSetup && (
+      {setupOrigin && (
         <Suspense fallback={null}>
           <FirstRunSetup
             onComplete={handleSetupComplete}
             onCancel={handleCancelFirstRunSetup}
+            cancelLabel={setupOrigin === 'settings' ? 'Back to Settings' : 'Cancel setup'}
           />
         </Suspense>
       )}

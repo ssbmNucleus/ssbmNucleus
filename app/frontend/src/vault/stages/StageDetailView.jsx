@@ -194,15 +194,16 @@ export default function StageDetailView({
   return (
     <div className="storage-viewer">
       <div className="character-detail">
-        <div className="character-header">
+        <div className="character-header character-header--sticky">
           <button
             onClick={() => { playSound('back'); onBack(); }}
             className="back-button"
           >
             ← Back to Stages
           </button>
-          <VaultSortControl sorts={STAGE_SORTS} sort={sort} onChange={onSortChange} />
+          <h2 className="character-header-title">{selectedStage.name}</h2>
           <div className="character-header-actions">
+            <VaultSortControl sorts={STAGE_SORTS} sort={sort} onChange={onSortChange} />
             <button
               className="character-action-button"
               onMouseEnter={playHoverSound}

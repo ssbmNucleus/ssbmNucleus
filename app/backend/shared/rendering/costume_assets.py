@@ -21,7 +21,7 @@ import shutil
 import tempfile
 
 from core.config import VANILLA_ASSETS_DIR
-from generate_csp import generate_csp, generate_head_shot
+from generate_csp import RenderTimeout, generate_csp, generate_head_shot
 from shared.rendering.stock_gen import (STYLE_RENDER, generate_stock, recolor_gw_stock,
                               recolor_gw_stock_rgb)
 
@@ -228,6 +228,7 @@ def build_csp_and_stock(
     popo_csp: bytes | None = None,
     popo_stock: bytes | None = None,
     allow_stock_gen: bool = True,
+    allow_csp_gen: bool = True,
     color_index: int | None = None,
     gw_colors: dict | None = None,
     log: logging.Logger | None = None,
@@ -255,6 +256,7 @@ def build_csp_and_stock(
     straight back to the vanilla icon (Nana still copies Popo). The ISO-scan
     bulk import uses this -- generate_stock is the slow part of a 90-skin batch
     and its result is approximate anyway.
+    `allow_csp_gen=False` preserves the ISO scan's preview, including when it is missing.
     """
     log = log or logger
     tmp_dir = tempfile.mkdtemp(prefix="csp_assets_")
@@ -273,7 +275,7 @@ def build_csp_and_stock(
 
     try:
         # ---- CSP -------------------------------------------------------------
-        if csp_data is None:
+        if csp_data is None and allow_csp_gen:
             if paired_dat_data is not None:
                 nana_path = os.path.join(tmp_dir, "PlNnPair.dat")
                 with open(nana_path, "wb") as f:
@@ -287,6 +289,8 @@ def build_csp_and_stock(
                         _drop(out)
                     else:
                         log.warning(f"composite CSP generation failed for {costume_code}")
+                except RenderTimeout:
+                    raise   # an install's render deadline: its owner logs it once
                 except Exception as e:
                     log.warning(f"composite CSP generation error for {costume_code}: {e}")
             elif is_nana:
@@ -304,6 +308,8 @@ def build_csp_and_stock(
                         _drop(out + ".head.json")
                     else:
                         log.warning(f"CSP generation failed for {costume_code}")
+                except RenderTimeout:
+                    raise   # an install's render deadline: no framed retry, one log line
                 except Exception as e:
                     log.warning(f"CSP generation error for {costume_code}: {e}")
                 # A costume the fighter's own camera cannot see out of is framed

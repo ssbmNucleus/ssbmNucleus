@@ -9,7 +9,7 @@ promises? It is the workhorse for the extras audit.
 
 Three stages (each skippable):
 
-  1. offsets  -- static: diff the config's claimed 'vanilla' values against the
+  1. offsets  -- locate the color fields and diff their claimed 'vanilla' values against the
                  actual bytes of the vanilla DAT in storage/test-base (no boot).
   2. build    -- copy test-base, patch the target DAT with DISTINCTIVE test
                  colors using the app's own apply_hex_patches (the same code
@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # backend/
 from core.config import STORAGE_PATH, PROJECT_ROOT  # noqa: E402
 from core.extra_lookup import get_extra_type, get_storage_character  # noqa: E402
+from vault.extras.offsets import FIGHTER_EFFECT_NAMES, fighter_effect_offsets  # noqa: E402
 import mexcli.commands  # noqa: E402
 from devtools.stress_build import parse_json  # noqa: E402
 
@@ -736,6 +737,12 @@ def log(m):
 # --------------------------------------------------------------------------- #
 # Stage 1: static offset check                                                 #
 # --------------------------------------------------------------------------- #
+def _audit_offsets(dat, cfg):
+    if cfg['id'] in FIGHTER_EFFECT_NAMES:
+        return fighter_effect_offsets(dat, cfg['id'])
+    return cfg.get('offsets', {})
+
+
 def check_offsets(char, cfg):
     """Diff claimed vanilla values against the real vanilla DAT bytes. Only
     'size'-format layers are byte-comparable; matrix ('end') and multi-offset
@@ -749,7 +756,7 @@ def check_offsets(char, cfg):
     vanilla = cfg.get("vanilla", {})
     ok = True
     log(f"[offsets] {char}/{cfg['id']} vs vanilla {target} ({len(data):#x} bytes)")
-    for layer, off in cfg.get("offsets", {}).items():
+    for layer, off in _audit_offsets(dat, cfg).items():
         claimed = str(vanilla.get(layer, off.get("vanilla", ""))).upper()
         if "size" in off:
             actual = data[off["start"]:off["start"] + off["size"]].hex().upper()
@@ -819,7 +826,7 @@ def pick_test_colors(cfg, start_index=0, force=None):
 
     colors = {}
     i = start_index
-    for layer, off in cfg.get("offsets", {}).items():
+    for layer, off in _audit_offsets(TEST_BASE / 'files' / cfg['target_file'], cfg).items():
         kind = _layer_kind(off)
         if kind == "byte":
             continue
@@ -978,7 +985,7 @@ def build_iso(char, jobs, out_iso, keep=False):
             _patch_texture_region(dat, cfg)
         else:
             modifications = {layer: {"color": c} for layer, c in colors.items()}
-            apply_hex_patches(dat, cfg["offsets"], modifications)
+            apply_hex_patches(dat, _audit_offsets(dat, cfg), modifications)
 
     out_iso = Path(out_iso).resolve()
     out_iso.parent.mkdir(parents=True, exist_ok=True)

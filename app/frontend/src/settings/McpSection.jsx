@@ -1,18 +1,19 @@
 /**
- * McpSection - "Connect your own AI": the command that adds Nucleus as an MCP server to Claude Code, Codex or Claude
- * Desktop, one client at a time (a pill row picks it). Shown only in builds with the assistant (Settings.jsx, the AI
- * category). The command comes from the main process (electron/ipc/system.js 'mcp:launch'); docs/dev/APP_MCP.md is
- * the long form.
+ * McpSection - "Connect your own AI": copyable MCP setup for one client at a time. Shown only in builds with the
+ * assistant (Settings.jsx, the AI category). The launch command comes from the main process (electron/ipc/system.js
+ * 'mcp:launch'); docs/dev/APP_MCP.md is the long form.
  */
 import { useEffect, useState } from 'react'
 import { playHoverSound, playSound } from '../shared/audio/sounds'
-import { claudeCodeCommand, claudeDesktopConfig, codexCommand } from './mcpCommands'
+import { claudeCodeCommand, claudeDesktopConfig, codexCommand, openCodeConfig } from './mcpCommands'
 
 export const MCP_CLIENTS = [
   { id: 'claude-code', label: 'Claude Code', hint: 'Run it in a terminal.', text: claudeCodeCommand },
   { id: 'codex', label: 'Codex', hint: 'Run it in a terminal.', text: codexCommand },
   { id: 'claude-desktop', label: 'Claude Desktop', hint: 'Settings > Developer > Edit Config, paste it in, restart.',
     text: claudeDesktopConfig },
+  { id: 'opencode', label: 'OpenCode', text: openCodeConfig,
+    hint: 'Save this as opencode.json in your OpenCode project folder, or merge the mcp section into your existing config.' },
 ]
 
 function CopyBlock({ text }) {
@@ -41,7 +42,7 @@ export function McpView({ launch, client = MCP_CLIENTS[0].id, onPick }) {
   return (
     <section className="settings-section mcp-connect-section">
       <h3>Connect your own AI</h3>
-      <p className="ai-card-lede">Give Claude Code, Codex or Claude Desktop Randall&apos;s tools for your vault.</p>
+      <p className="ai-card-lede">Give Claude Code, Codex, Claude Desktop or OpenCode Randall&apos;s tools for your vault.</p>
       {launch ? <>
         <div className="ai-pills" role="tablist" aria-label="Your AI app">
           {MCP_CLIENTS.map(c => <button key={c.id} type="button" role="tab" aria-selected={c.id === picked.id}

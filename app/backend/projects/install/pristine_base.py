@@ -123,28 +123,38 @@ def copy_fresh_project(iso, dest, *, root, mexcli, progress=None, should_stop=No
     built (a file deleted or truncated by hand, a disk error) is discarded and
     built again.
     """
-    progress = progress or (lambda *_args: None)
-    log = log or (lambda _message: None)
     root, dest = Path(root), Path(dest)
+    progress = progress or (lambda *_args: None)
     if dest.exists():
         raise FileExistsError(f'test project folder already exists: {dest}')
-    key, identity = base_key(iso, mexcli)
     try:
-        with _locked(root, should_stop, progress):
-            base, listing = _ready(root, key), None
-            if base is not None:
-                listing = _intact_listing(base)
-                if listing is None:
-                    logger.warning('pristine test base %s is damaged; rebuilding it', base.name)
-                    base = None
-            if base is None:
-                base, listing = _build(root, iso, mexcli, key, identity, progress, should_stop, log)
-            _clear(root, progress, keep=base)
+        with open_base(iso, root=root, mexcli=mexcli, progress=progress,
+                       should_stop=should_stop, log=log) as (base, listing):
             _copy(base, dest, listing, progress, should_stop)
     except BaseException:
         _remove(dest)
         raise
     return base
+
+
+@contextmanager
+def open_base(iso, *, root, mexcli, progress=None, should_stop=None, log=None):
+    """Open the pristine project and its listing for reading, building it if needed."""
+    progress = progress or (lambda *_args: None)
+    log = log or (lambda _message: None)
+    root = Path(root)
+    key, identity = base_key(iso, mexcli)
+    with _locked(root, should_stop, progress):
+        base, listing = _ready(root, key), None
+        if base is not None:
+            listing = _intact_listing(base)
+            if listing is None:
+                logger.warning('pristine test base %s is damaged; rebuilding it', base.name)
+                base = None
+        if base is None:
+            base, listing = _build(root, iso, mexcli, key, identity, progress, should_stop, log)
+        _clear(root, progress, keep=base)
+        yield base, listing
 
 
 @contextmanager

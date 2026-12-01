@@ -137,6 +137,39 @@ def test_install_needs_approval_and_stays_on_target(setup, vault, monkeypatch):
     assert not Path(seen[0][1]['6'][0]).exists()
 
 
+def test_install_gives_a_costume_with_no_portrait_one_and_files_it(setup, vault, monkeypatch):
+    # Randall's delivery goes through the same install-portrait step as Add
+    # (core.active_portrait): a costume with no portrait installs with a render.
+    import io
+    import zipfile
+    from mexcli.project import MexManager
+    from shared.rendering import costume_assets
+    _, args = setup
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, 'w') as z:
+        z.writestr('PlLkReMod.dat', b'link-costume')
+    vault.touch('Link', 'cdi.zip', data=package.getvalue())
+    renders = []
+
+    def build(character, costume_code, dat_data, **kwargs):
+        renders.append((character, costume_code, dat_data))
+        return {'csp': b'rendered-portrait'}
+    monkeypatch.setattr(costume_assets, 'build_csp_and_stock', build)
+    seen = []
+
+    def install(self, manifest):
+        with zipfile.ZipFile(manifest['6'][0]) as z:
+            seen.append({name: z.read(name) for name in z.namelist()})
+        return {'totalImported': 1, 'totalFailed': 0, 'perFighter': {'Link': {'imported': 1}}}
+    monkeypatch.setattr(MexManager, 'import_costumes', install)
+    result = execute(tools.prepare('install_project_mods', args))
+    assert result['installed_count'] == 1, result
+    assert renders == [('Link', 'PlLkRe', b'link-costume')]
+    assert seen == [{'PlLkReMod.dat': b'link-costume', 'csp.png': b'rendered-portrait'}]
+    assert (vault.storage / 'Link' / 'cdi_csp.png').read_bytes() == b'rendered-portrait'
+    assert vault.read()['characters']['Link']['skins'][0]['has_csp'] is True
+
+
 def test_partial_install_does_not_claim_all_items(setup, monkeypatch):
     from mexcli.project import MexManager
     monkeypatch.setattr(MexManager, 'import_costumes', lambda *a: {'totalImported': 1, 'totalFailed': 1})

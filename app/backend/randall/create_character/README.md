@@ -4,7 +4,7 @@ A placeholder. No code lives here yet, and none of Randall runs anything for it.
 
 **Today.** "Create a character" is the third Characters starting point (`recipes.LAUNCHABLE`, task id
 `create_character`), listed with `available: false` so the panel shows it as a disabled tile marked "Use MCP"
-(hint: "Use MCP (Settings > AI): build a whole new fighter, starting from a model."). It has no card, no tools and no
+(hint: "Use MCP (Settings > Nucleus > AI): build a whole new fighter, starting from a model."). It has no card, no tools and no
 routing: `recipes.startable` leaves it out, so the blueprint (`routes/assistant_bp.py`) drops a `context.task` of
 `create_character` and a chat that claims it is an ordinary chat (`tests/backend/test_assistant_stage_recolor.py`).
 The sidebar, the task pill and the "Start another" row do not offer it.

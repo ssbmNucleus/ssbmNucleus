@@ -397,7 +397,7 @@ def test_a_packaged_app_without_its_tools_says_so_and_starts_nothing(studio_root
     assert made in ([], ['.uploads']), 'no project made'
     over_mcp = import_job.tools_reply(dict(NEED, state='update_needed'), mcp=True)
     assert over_mcp['warning'].startswith('Model import needs an update of its tools')
-    assert 'Settings > AI > Model import tools' in over_mcp['next']
+    assert 'Settings > Nucleus > AI > Model import tools' in over_mcp['next']
     assert 'Download button' not in over_mcp['next'] and 'Do not try to download them yourself' in over_mcp['next']
     assert import_job.tools_words({'state': 'downloading'}) == import_job.TOOLS_DOWNLOADING
     assert import_job.tools_words({'state': 'unsupported'}) == import_job.TOOLS_UNSUPPORTED

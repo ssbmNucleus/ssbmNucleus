@@ -65,6 +65,7 @@ def test_the_facade_walkers_skip_the_same_joints(tmp_path):
     assert [t['width'] for t in listed] == [8, 24]
 
 
+@pytest.mark.usefixtures('checkout_vanilla_refs')
 def test_the_facade_walkers_agree_on_a_vanilla_root_xlu_costume():
     try:
         from shared.vanilla_extract.vanilla_refs import ensure_vanilla_ref

@@ -26,3 +26,12 @@ export function codexCommand(launch) {
 export function claudeDesktopConfig(launch) {
   return JSON.stringify({ mcpServers: { nucleus: { command: launch.command, args: [...launch.args] } } }, null, 2)
 }
+
+export function openCodeConfig(launch) {
+  // The V1 shape also works in V2. Allow time for the relay's 90-second startup wait.
+  return JSON.stringify({ mcp: { nucleus: {
+    type: 'local',
+    command: [launch.command, ...launch.args],
+    timeout: 100_000,
+  } } }, null, 2)
+}

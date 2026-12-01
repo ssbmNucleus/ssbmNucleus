@@ -9,6 +9,8 @@ import os
 import re
 import sys
 import subprocess
+import threading
+import time
 from pathlib import Path
 from PIL import Image
 from detect_character import DATParser
@@ -139,13 +141,62 @@ def _renderer_command(platform_name=None) -> list[str]:
     return ["wine", executable] if _renderer_uses_wine(platform_name) else [executable]
 
 
+class RenderTimeout(RuntimeError):
+    """A renderer outlived its thread's render_deadline and was killed (or never started).
+
+    The render functions let it through unlogged: the caller that set the deadline
+    logs it once (core.active_portrait._attempt). `pid` is the killed one-shot
+    renderer's, whose debug log _run_render_process deletes."""
+
+    def __init__(self, message, pid=None):
+        super().__init__(message)
+        self.pid = pid
+
+
+_deadline = threading.local()
+
+
+@contextlib.contextmanager
+def render_deadline(seconds):
+    """Give every renderer this thread starts inside the block one shared time limit.
+
+    A renderer still running at the deadline is killed, and one asked for after it is
+    never started; either raises RenderTimeout, which the render functions pass up,
+    unlogged, to the code that set the deadline. Pooled renders get the time that is
+    left, a cold worker's start-up included (CspRenderPool.render). A nested deadline
+    keeps the earlier of the two. Without one, a render waits as long as HSDRawViewer
+    takes (the one-off renders' behaviour before this existed)."""
+    earlier = getattr(_deadline, 'at', None)
+    at = time.monotonic() + seconds
+    _deadline.at = at if earlier is None else min(earlier, at)
+    try:
+        yield
+    finally:
+        _deadline.at = earlier
+
+
+def render_time_left():
+    """Seconds left before this thread's render deadline; None when it has none."""
+    at = getattr(_deadline, 'at', None)
+    return None if at is None else max(0.0, at - time.monotonic())
+
+
 def _spawn_renderer(cmd, cwd):
     """Run one renderer process as subprocess.run(capture_output=True, text=True) did.
-    -> (CompletedProcess, pid). The pid names the process's debug log (csp_logs)."""
+    -> (CompletedProcess, pid). The pid names the process's debug log (csp_logs).
+    Under a render_deadline the process is killed when the time is up (RenderTimeout)."""
+    left = render_time_left()
+    if left is not None and left <= 0:
+        raise RenderTimeout('the render time limit has passed; no renderer started')
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           cwd=cwd, **get_windows_subprocess_args()) as proc:
         try:
-            stdout, stderr = proc.communicate()
+            stdout, stderr = proc.communicate(timeout=left)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise RenderTimeout(f'renderer {proc.pid} killed at the render time limit',
+                                pid=proc.pid) from None
         except BaseException:
             proc.kill()
             raise
@@ -158,11 +209,17 @@ def _run_render_process(cmd, cwd, output):
     The renderer writes csp_debug_<pid>.log into the temp folder, which is the app's data
     scratch. A clean render (exit 0 with ``output`` written) has that log deleted here. A
     failed one keeps it as evidence, and its path is logged (0.9.0 smoke test: these logs
-    were never removed; see csp_logs). Under Wine the pid and temp folder are Wine's own,
-    so its log is left alone.
+    were never removed; see csp_logs). A renderer killed at its render deadline has its
+    log deleted too: a timeout is not a renderer fault. Under Wine the pid and temp
+    folder are Wine's own, so its log is left alone.
     """
     log_dir = None if _renderer_uses_wine() else csp_logs.temp_dir()
-    result, pid = _spawn_renderer(cmd, cwd)
+    try:
+        result, pid = _spawn_renderer(cmd, cwd)
+    except RenderTimeout as timeout:
+        if log_dir is not None and timeout.pid is not None:
+            csp_logs.drop(csp_logs.DEBUG, timeout.pid, log_dir)
+        raise
     if log_dir is not None:
         if result.returncode == 0 and os.path.exists(output):
             csp_logs.drop(csp_logs.DEBUG, pid, log_dir)
@@ -2103,15 +2160,26 @@ def generate_single_csp_internal(dat_filepath, character, anim_file=None, camera
         logger.info(f"Gun render for {Path(dat_filepath).name}: using one-shot "
                     f"(bypassing --csp-server pool for a clean host)")
     if pool is not None:
+        timed_out = False
         try:
             csp_argv = cmd[cmd.index("--csp"):]
-            if pool.render(csp_argv) and os.path.exists(output_csp):
+            left = render_time_left()
+            done = pool.render(csp_argv) if left is None else pool.render(csp_argv, timeout=left)
+            if done and os.path.exists(output_csp):
                 logger.info(f"CSP generated (pool): {Path(output_csp).name}")
                 return _finalize(output_csp)
-            logger.warning(f"Pool render failed for {Path(dat_filepath).name}; "
-                           "falling back to one-shot")
+            # Out of time under a render deadline: no one-shot fallback, and no line
+            # here (the caller that set the deadline logs the timeout once).
+            timed_out = left is not None and render_time_left() <= 0
+            if not timed_out:
+                logger.warning(f"Pool render failed for {Path(dat_filepath).name}; "
+                               "falling back to one-shot")
         except Exception as e:
             logger.warning(f"Pool render error ({e}); falling back to one-shot")
+        if timed_out:
+            _drop_flag_tmp()
+            raise RenderTimeout(f'pooled render of {Path(dat_filepath).name} stopped at the '
+                                'render time limit')
 
     try:
         # Pool workers now start while other jobs are already rendering. Gun
@@ -2148,6 +2216,8 @@ def generate_single_csp_internal(dat_filepath, character, anim_file=None, camera
                 logger.error(f"STDERR: {result.stderr}")
             return None
 
+    except RenderTimeout:
+        raise   # the deadline's owner logs it once, without a traceback
     except Exception as e:
         logger.error(f"Error running HSDRawViewer: {e}", exc_info=True)
         return None

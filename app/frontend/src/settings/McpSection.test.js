@@ -19,9 +19,9 @@ const { McpView } = mod.exports
 const launch = { command: 'C:\\Programs\\SSBM Nucleus\\SSBM Nucleus.exe', args: ['--mcp'] }
 const draw = props => renderToStaticMarkup(React.createElement(McpView, props))
 
-test('one AI app at a time: three pills, the picked one on, only its command shown', () => {
+test('one AI app at a time: four pills, the picked one on, only its setup shown', () => {
   const html = draw({ launch })
-  assert.equal(html.match(/class="ai-pill( is-on)?"/g).length, 3)
+  assert.equal(html.match(/class="ai-pill( is-on)?"/g).length, 4)
   assert.match(html, /aria-selected="true" class="ai-pill is-on">Claude Code</)
   assert.equal(html.match(/<pre /g).length, 1)
   assert.ok(html.includes('claude mcp add --scope user nucleus'))
@@ -30,6 +30,11 @@ test('one AI app at a time: three pills, the picked one on, only its command sho
   assert.ok(codex.includes('codex mcp add nucleus'))
   assert.ok(!codex.includes('claude mcp add'))
   assert.match(draw({ launch, client: 'claude-desktop' }), /mcpServers/)
+  const opencode = draw({ launch, client: 'opencode' })
+  assert.match(opencode, /aria-selected="true" class="ai-pill is-on">OpenCode/)
+  assert.match(opencode, /opencode\.json/)
+  assert.match(opencode, /&quot;mcp&quot;: \{/)
+  assert.doesNotMatch(opencode, /mcpServers/)
 })
 
 test('outside the desktop app there is no command, and the approve-buttons caution always shows', () => {

@@ -6,7 +6,7 @@ defines and turn it into the modifications a stored extra carries.
 import os
 import logging
 from pathlib import Path
-from vault.extras.offsets import get_dynamic_offsets
+from vault.extras.offsets import FIGHTER_EFFECT_NAMES, fighter_effect_offsets, get_dynamic_offsets
 from vault.extras.color_read import (read_shine_gradient_colors, read_shine_sparkle_color,
     read_current_colors)
 
@@ -102,6 +102,10 @@ def derive_modifications_from_dat(dat_path, extra_type_id, type_config):
             color = read_current_dominant_color(dat_path, tex_cfg)
             return {prop_id: {'color': color}} if color else {}
 
+        if extra_type_id in FIGHTER_EFFECT_NAMES:
+            offsets = fighter_effect_offsets(dat_path, extra_type_id)
+            return {layer: {'color': color} for layer, color in read_current_colors(dat_path, offsets).items()}
+
         config_offsets = type_config.get('offsets') or {}
 
         # Hardcoded config offsets assume the vanilla file layout. Image/
@@ -119,8 +123,7 @@ def derive_modifications_from_dat(dat_path, extra_type_id, type_config):
         except Exception:
             pass
 
-        detectable = extra_type_id in ('laser', 'sideb', 'upb', 'shine',
-                                       'laser_ring')
+        detectable = extra_type_id in ('upb', 'shine', 'laser_ring')
         if detectable:
             # fallback=None so a detection failure is visible instead of
             # silently reading vanilla-layout offsets from a rebuilt file

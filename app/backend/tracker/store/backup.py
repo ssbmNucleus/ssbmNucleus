@@ -13,11 +13,11 @@ app opens the paths it stores, and opening one on a stranger's server hands it t
 * :func:`carry_sign_in` puts this computer's sign-in and folder rows into a store a replace restore publishes.
 * :func:`merge_into` adds a backup's Tracker data to this computer's store for a merge restore.
 
-Sanitizing drops every trigger, view and virtual table (the app makes none: a trigger could rewrite the token
-the app stores later), the cloud ledgers (:data:`SYNC_TABLES`), and rebuilds ``kv`` with the app's own definition
+Sanitizing drops every trigger, view and virtual table (a trigger could rewrite the token the app stores later),
+the cloud ledgers (:data:`SYNC_TABLES`), and rebuilds ``kv`` with the app's own definition
 without :data:`LOCAL_KV_KEYS`; then VACUUM, so no deleted row is left in a free page. A store a backup brought
 also loses every row that names a network path, and every Combo Video song whose file name is not one the app
-makes (:func:`_drop_foreign_paths`).
+makes (:func:`_drop_foreign_paths`). The app installs its own game delete guard after sanitizing.
 
 Standard library only: ``vault/routes/vault_backup.py`` calls it, and its restore tests load it on its own.
 """
@@ -35,6 +35,15 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 DB_NAME = 'nucleome.db'
+GAME_DELETE_GUARD = 'tracker_guard_game_delete'
+GAME_DELETE_AUTH = 'tracker_allow_game_delete'
+
+
+def install_game_delete_guard(conn):
+    """An older single-folder scanner has no authorizing function and its DELETE fails."""
+    conn.execute(f"""CREATE TRIGGER IF NOT EXISTS {GAME_DELETE_GUARD} BEFORE DELETE ON games
+        WHEN {GAME_DELETE_AUTH}() IS NOT 1
+        BEGIN SELECT RAISE(ABORT, 'Tracker game deletion requires authorization'); END""")
 
 #: The sign-ins in the store's kv: never in a backup, never taken from one, and a replace restore keeps this
 #: computer's. tests/backend/test_vault_backup_local_state.py checks the names against their owners.
@@ -59,7 +68,7 @@ SYNC_TABLES = ('vault_objects', 'vault_upload_history', 'vault_shared_links',
                'vault_raw', 'vault_raw_conv', 'vault_raw_combos')
 #: Folders on this computer (storage_relocation.TRACKER_PATH_KEYS, which a data-folder move rewrites): they mean
 #: nothing on another PC, and one from a crafted backup could name a stranger's server.
-PATH_KV_KEYS = ('replay_root_override', 'recording_dir')
+PATH_KV_KEYS = ('replay_root_override', 'replay_folders', 'replay_scan_empty', 'recording_dir')
 
 #: Never in a backup, never taken from one.
 LOCAL_KV_KEYS = SECRET_KV_KEYS + ACCOUNT_KV_KEYS + SYNC_KV_KEYS + PATH_KV_KEYS
@@ -172,6 +181,8 @@ def _sanitize(path, incoming=False):
             raise
         conn.execute('VACUUM')          # no deleted row stays behind in a free page
         _verify_sanitized(conn, incoming)
+        if _GAMES in _tables(conn):
+            install_game_delete_guard(conn)
     for suffix in ('-wal', '-shm', '-journal'):
         if Path(str(path) + suffix).exists():
             raise TrackerStoreError('Tracker data copy still has journal files')
@@ -314,6 +325,8 @@ def merge_into(incoming, live):
         conn.execute('BEGIN IMMEDIATE')
         try:
             added = _merge(conn)
+            if _GAMES in _tables(conn):
+                install_game_delete_guard(conn)
             conn.execute('COMMIT')
         except BaseException:
             _rollback(conn)

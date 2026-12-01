@@ -15,15 +15,20 @@ import os
 import logging
 import uuid
 import struct
+import hashlib
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 import file_retry
 from pathlib import Path
+from core.file_lock import exclusive
 from vault.extras import relocate as _relocate
 from vault.extras.color_patch import (compute_mask_spans, _resolve_offset,
     _safety_vanilla_bytes, file_color_mask_spans, _resolve_model_tev_rgb)
 from vault.extras.color_read import read_current_colors
 
 # Callers reach these as helpers.<name> (the color routes, devtools/extras_doctor).
-from vault.extras.offsets import get_dynamic_offsets  # noqa: F401
+from vault.extras.offsets import (FIGHTER_EFFECT_NAMES, FighterEffectError,
+                                 fighter_effect_offsets, get_dynamic_offsets)  # noqa: F401
 from vault.extras.color_patch import patch_shine_color_slots  # noqa: F401
 from vault.extras.derive import derive_modifications_from_dat  # noqa: F401
 
@@ -109,6 +114,57 @@ def find_dat_file(files_dir, target_file):
     # Search recursively if not found in common locations
     matches = list(files_dir.rglob(target_file))
     return matches[0] if matches else None
+
+
+def project_extra_dat(files_dir, character, type_config, fighter_id=None):
+    if type_config.get('type') == 'model' or type_config['id'] in FIGHTER_EFFECT_NAMES:
+        from core.state import get_current_project_path
+        from projects.install.project_fighters import fighter_extra_dat
+
+        project_path = get_current_project_path()
+        if project_path is None or Path(project_path).parent / 'files' != Path(files_dir):
+            raise FileNotFoundError('Open the project that contains this fighter first.')
+        return fighter_extra_dat(character, type_config, project_path, fighter_id)
+    return find_dat_file(files_dir, type_config['target_file'])
+
+
+def project_dat_lock(path, files_dir):
+    # Both processes and threads take the same lock, outside the exported files/ tree.
+    identity = hashlib.sha256(os.path.normcase(str(path.resolve())).encode()).hexdigest()
+    return exclusive(files_dir.parent / '.nucleus-extra-locks' / identity, timeout=150)
+
+
+@contextmanager
+def temporary_dat(path, directory=None):
+    with TemporaryDirectory(prefix='.nucleus-extra-', dir=directory or path.parent) as work:
+        yield Path(work) / path.name
+
+
+def write_dat(path, data, directory=None):
+    with temporary_dat(path, directory) as staged:
+        staged.write_bytes(data)
+        file_retry.replace(staged, path)
+
+
+def restore_fighter_colors(path, config, directory):
+    extra_id = config['id']
+    offsets = fighter_effect_offsets(path, extra_id)
+    reference = _relocate.vanilla_reference_path(STORAGE_PATH, config['target_file'])
+    if reference is None:
+        raise FighterEffectError('Set your vanilla Melee ISO in Settings before restoring this effect.')
+    vanilla_offsets = fighter_effect_offsets(reference, extra_id)
+    vanilla = Path(reference).read_bytes()
+    edited = bytearray(path.read_bytes())
+    restored = 0
+    for key, layer in offsets.items():
+        source, destination = vanilla_offsets[key]['start'], layer['start']
+        width = layer.get('size', 2 if layer['format'] == 'RGBY' else 3)
+        slots = range(4, layer['end'] - destination - width + 1, 4) if 'end' in layer else (0,)
+        for slot in slots:
+            edited[destination + slot:destination + slot + width] = vanilla[source + slot:source + slot + width]
+            restored += 1
+    write_dat(path, edited, directory)
+    return restored
 
 
 def texture_recolor_status(dat_path, type_config):

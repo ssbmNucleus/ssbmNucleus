@@ -79,8 +79,9 @@ Evergreen (kept current):
 - `VAULT_SQLITE_MIGRATION.md` — vault DB design (live during the migration)
 - `raw-slp-vault.md` — the cloud vault stores the compressed `.slp` once; viewers derive playback in JS (plan, wire contract, rollout gates)
 - `lite-deriver.md` — the JS `.slp` → Watch Lite bundle module: finalized frames (rollback removed), parser and bundle contract, parity target
-- `COMMUNITY_BUG_TRACKER.json` — Discord bug reports and feature requests:
-  reporter, version at the time, status, fixing release. Fed by
+- `COMMUNITY_BUG_TRACKER.json` — RETIRED 2026-11-28, kept as history: GitHub
+  issues replace it (one repo for the app, one for the game client). Discord bug reports and feature requests:
+  reporter, version at the time, status, fixing release. Was fed by
   `tools/discord/export_server.py` + `tools/discord/triage_new.py`; `tools/discord/tracker.py`
   renders a markdown view into `app/scratch/` (untracked)
 - `APP_REPORT_TRACKER.json` — in-app reports (Bug Report + "Report this chat"):
@@ -113,7 +114,7 @@ Planning contracts and inventories (check approval status and dated baseline):
   `app/backend/core/gates.py` and `app/electron/main.js` cite (the 0.9.0 preview is the worked example)
 - `L_LOAD.md` — how ACE 2.0's L-press alternate fighters work, and the proposed Nucleus design: L scrolls a list, tucked icons (core proven in game on scratch ISOs; not built into the app)
 - `NOW_PLAYING.md` — the song name at match start: how ACE's `bgm_display` plugin does it, the clean-room Gecko code new projects start with, and how they get it
-- `PLAY_CLIENT_FEED.md` — the signed feed Play installs the game client, Nucleus Unlocked, from: its schema and trust, where the client installs, the owner's publish steps, and the one switch that puts Play in stable builds
+- `PLAY_CLIENT_FEED.md` — the signed feed Play installs the game client, Nucleus Unlocked, from: its schema and trust, where the client installs, what differs on Linux (its own feed, the executable marks, how the game is started), the owner's publish steps for each platform, and the one switch that puts Play in stable builds
 
 Research / point-in-time (not maintained; check dates before trusting):
 

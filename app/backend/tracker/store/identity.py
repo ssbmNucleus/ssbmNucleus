@@ -10,9 +10,18 @@ logs anything else from that file.
 """
 import json
 import os
-import sys
+import stat
+from pathlib import Path
+
+from core import gates
+from core.path_safety import NotLocalPath, local_path
+
+from . import unlocked_replay_folder
 
 SAFE_USER_FIELDS = ("displayName", "connectCode", "uid")
+LEGACY_REPLAY_ROOT_KEY = "replay_root_override"
+REPLAY_FOLDERS_KEY = "replay_folders"
+EMPTY_REPLAY_FOLDERS_KEY = "replay_scan_empty"
 
 
 def _launcher_dir(*parts):
@@ -46,24 +55,192 @@ def _documents_dir():
     return os.path.join(os.path.expanduser("~"), "Documents")
 
 
-def get_replay_root():
-    """The launcher-configured replay directory, or the Documents fallback."""
+def replay_folder_path(value, *, field="Replay folder"):
+    """Gate the path before any filesystem lookup. Keep the old scan's path spelling."""
+    path = local_path(value, field=field)
+    native = Path(path)
+    if not native.is_absolute():
+        raise NotLocalPath(f"{field} must be a full path on this computer.", "form")
+    # Check and walk the same path even when a saved spelling includes '..'.
+    return os.path.normpath(path) if ".." in native.parts else path
+
+
+def replay_path_key(path):
+    """Compare Windows replay paths using their spelling on disk."""
+    path = os.path.normpath(path)
+    if os.name != "nt":
+        return path
+    try:
+        candidate = Path(replay_folder_path(path))
+    except NotLocalPath:
+        return path
+
+    drive = candidate.drive
+    missing = []
+    while True:
+        try:
+            # Keep the local-drive and no-link checks before resolving any path.
+            replay_path_stat(candidate)
+            real = Path(os.path.realpath(candidate, strict=True))
+            return str(real.joinpath(*reversed(missing)))
+        except (FileNotFoundError, NotADirectoryError):
+            # A deleted file can still be matched to its listed folder.
+            if candidate == candidate.parent:
+                break
+            missing.append(candidate.name)
+            candidate = candidate.parent
+        except (OSError, ValueError):
+            break
+    return drive.upper() + path[len(drive):]
+
+
+def is_replay_link(info):
+    # The Windows name-surrogate bit covers junctions, mount points and symlinks.
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0) & 0x20000000)
+
+
+def replay_path_stat(value):
+    """Check an already gated path or its child, without traversing linked ancestors."""
+    path = Path(value)
+    if os.name == "nt":
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 4:  # DRIVE_REMOTE
+            raise NotLocalPath(f"Replay paths must be on this computer: {path}", "network")
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        if is_replay_link(info):
+            raise ValueError(f"Skipped linked replay path or junction: {part}")
+    return info
+
+
+def check_replay_folder(path):
+    if not stat.S_ISDIR(replay_path_stat(path).st_mode):
+        raise NotADirectoryError(f"Replay folder is not a directory: {path}")
+
+
+def _folder_exists(path):
+    try:
+        check_replay_folder(replay_folder_path(path))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _slippi_replay_folders():
     settings = read_launcher_settings().get("settings") or {}
-    root = settings.get("rootSlpPath")
-    if root and os.path.isdir(root):
-        return root
+    root = settings.get("rootSlpPath") if isinstance(settings, dict) else None
+    try:
+        root = replay_folder_path(root)
+    except NotLocalPath:
+        root = None
+    if root and _folder_exists(root):
+        return [root]
     fallback = os.path.join(_documents_dir(), "Slippi")
-    return fallback if os.path.isdir(fallback) else None
+    if not root:
+        return [fallback]
+    # Keep the offline configured folder visible while still finding the
+    # Documents fallback whenever the old single-folder scan would use it.
+    return [root, fallback] if _folder_exists(fallback) else [root]
+
+
+def get_replay_root():
+    """The available Slippi replay directory used by the built-in games."""
+    return next((path for path in _slippi_replay_folders() if _folder_exists(path)), None)
 
 
 def replay_root(conn):
-    """The folder the index scans: the user's kv override if it still exists,
-    else launcher auto-detection (get_replay_root)."""
+    """The built-in games' existing write destination, also exposed to older clients."""
     from . import indexer
-    override = indexer.kv_get(conn, "replay_root_override")
-    if override and os.path.isdir(override):
-        return override
+    override = indexer.kv_get(conn, LEGACY_REPLAY_ROOT_KEY)
+    if override and _folder_exists(override):
+        return replay_folder_path(override)
     return get_replay_root()
+
+
+def added_replay_folders(conn):
+    """The saved list, or the single folder an older version recorded."""
+    from . import indexer
+    saved = indexer.kv_get(conn, REPLAY_FOLDERS_KEY)
+    if saved is None:
+        legacy = indexer.kv_get(conn, LEGACY_REPLAY_ROOT_KEY)
+        saved = [legacy] if legacy else []
+    paths = {}
+    for value in saved if isinstance(saved, list) else []:
+        try:
+            path = replay_folder_path(value)
+        except NotLocalPath:
+            continue
+        paths.setdefault(replay_path_key(path), path)
+    return paths
+
+
+def _inside(key, roots):
+    """Whether replay path key `key` is one of `roots` or inside one."""
+    path = os.path.normcase(key)
+    for root in roots:
+        root = os.path.normcase(root)
+        if path == root or path.startswith(root.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _chosen_folders(roots):
+    """The replay folders saved in the game's settings that are there now, outermost only: one that is a
+    listed root or inside one is left out, and so is one inside another chosen folder, whichever file named
+    it first. Compared by replay_path_key, so case and a trailing separator do not matter on Windows."""
+    found = {}
+    for value in unlocked_replay_folder.saved_folders():
+        try:
+            path = replay_folder_path(value)
+        except NotLocalPath:
+            continue
+        if not _folder_exists(path):
+            continue
+        key = os.path.normcase(replay_path_key(path))
+        if not _inside(key, roots):
+            found.setdefault(key, path)
+    return [path for key, path in found.items()
+            if not _inside(key, [other for other in found if other != key])]
+
+
+def replay_folders(conn, *, check_availability=True):
+    """The scan sources and, for Settings, their current availability."""
+    from . import indexer
+    added = added_replay_folders(conn)
+    folders = {}
+    empty = indexer.kv_get(conn, EMPTY_REPLAY_FOLDERS_KEY) if check_availability else None
+    empty_keys = {replay_path_key(path) for path in empty if isinstance(path, str)} if isinstance(empty, list) else set()
+
+    def add(value, source, name):
+        try:
+            path = replay_folder_path(value)
+        except NotLocalPath:
+            return
+        key = replay_path_key(path)
+        if key not in folders:
+            # Preserve the legacy spelling if it names an automatic folder.
+            path = added.get(key, path)
+            folder = folders[key] = {"path": path, "source": source, "name": name}
+            if check_availability:
+                folder["available"] = key not in empty_keys and _folder_exists(path)
+
+    for path in _slippi_replay_folders():
+        add(path, "slippi", "Slippi Launcher")
+    if gates.enabled("play"):
+        from play import shelf
+        # Nucleus Unlocked saves to the Slippi folder above (replay_root, play/launch.py); its own
+        # folder is used only when there is none, so it is listed then or once it holds replays.
+        own = shelf.data_dir({"id": shelf.RETAIL_ID}) / shelf.REPLAY_DIR
+        if _folder_exists(own) or replay_root(conn) is None:
+            add(own, "unlocked", "Nucleus Unlocked")
+    # A folder chosen in the game's own settings (Play's files, or a start outside Nucleus) wins over the
+    # launch folder. It is listed while it is there (an unplugged drive drops out quietly and comes back
+    # with it), and only when no listed folder or other chosen folder already covers it.
+    for path in _chosen_folders([*folders, *added]):
+        add(path, "chosen", "Nucleus Unlocked (chosen folder)")
+    for path in added.values():
+        add(path, "added", "Added folder")
+    return list(folders.values())
 
 
 def get_launcher_accounts():

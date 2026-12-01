@@ -19,13 +19,14 @@
 //                   CORS preflights, and platform "mobile" is accepted for chat
 //                   reports only (no release manifest -> version gate skipped).
 //   capability_gap  a Randall feature request (wishes)
+//   suggestion      an idea sent from Unlocked
 // Unknown kinds are filed as bugs rather than refused.
 //
 // Reports are accepted anonymously. If the client sends its Discord-linked
 // Supabase token we resolve the Discord username for the embed; an invalid
 // token degrades to anonymous rather than failing — nobody opted into auth to
 // file a bug. Outdated clients are refused with 426 so "update first" is
-// always step one. Retention is R2 lifecycle rules, not code (see README).
+// always step one. Reports are never deleted; only unsent slots expire (README).
 
 const SERVICE = "nucleus-bugreport";
 const VERSION = 1;
@@ -39,12 +40,13 @@ const DAY_RE = /^\d{8}$/;
 const CHANNELS = new Set(["windows", "mac", "linux"]);
 // A platform without a desktop release manifest; allowed for chat reports only.
 const MOBILE_PLATFORM = "mobile";
-const KINDS = new Set(["bug", "chat", "capability_gap"]);
+const KINDS = new Set(["bug", "chat", "capability_gap", "suggestion"]);
 const CHAT_SURFACES = new Set(["mods", "tracker", "mobile"]);
 const KIND_LABEL = {
   bug: { title: "", username: "Nucleus bug reports", file: "bugreport", color: 0xd4a83b },
   chat: { title: "💬 Randall chat report", username: "Nucleus chat reports", file: "chatreport", color: 0x5b8def },
   capability_gap: { title: "💡 Randall feature request", username: "Nucleus bug reports", file: "wish", color: 0x7bc47f },
+  suggestion: { title: "💡 Suggestion", username: "Nucleus bug reports", file: "suggestion", color: 0x7bc47f },
 };
 
 const DESCRIPTION_MAX = 4000;
@@ -89,7 +91,7 @@ const intVar = (v, dflt) => {
   return Number.isFinite(n) && n > 0 ? n : dflt;
 };
 const maxZipBytes = (env) => intVar(env.MAX_ZIP_BYTES, 64 * 1024 * 1024);
-const retentionMs = (env) => intVar(env.RETENTION_DAYS, 90) * 24 * 60 * 60 * 1000;
+const retentionMs = (env) => intVar(env.RETENTION_DAYS, 36500) * 24 * 60 * 60 * 1000;
 
 // --- version gate ------------------------------------------------------------
 

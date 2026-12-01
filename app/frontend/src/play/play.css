@@ -63,7 +63,175 @@
   color: var(--color-text-tertiary);
 }
 
-/* "Game settings": the app's secondary button, at the card controls' height. */
+.play-account--none p {
+  display: inline;
+  margin: 0 var(--space-2) 0 0;
+}
+
+/* The account as a dropdown: the current account with a chevron, then the list under it. */
+.play-account-switch {
+  position: relative;
+}
+
+.play-account-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.play-account-button:hover,
+.play-account-button[aria-expanded="true"] {
+  border-color: var(--color-border-subtle);
+  background: var(--color-bg-hover);
+}
+
+.play-account-button .play-account-code,
+.play-account-row .play-account-code {
+  margin-left: 0;
+}
+
+.play-account-chevron {
+  flex: none;
+  color: var(--color-text-tertiary);
+  transition: transform 120ms ease;
+}
+
+.play-account-button[aria-expanded="true"] .play-account-chevron {
+  transform: rotate(180deg);
+}
+
+.play-account-list {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: calc(-1 * var(--space-2));
+  z-index: 30;
+  width: max-content;
+  min-width: 280px;
+  max-width: min(420px, 90vw);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.play-account-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.play-account-row--current {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-primary);
+}
+
+.play-account-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.play-account-pick:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.play-account-pick:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.play-account-pick--add {
+  width: 100%;
+  color: var(--color-text-secondary);
+}
+
+.play-account-check {
+  flex: none;
+  width: 1em;
+  color: var(--color-gold);
+}
+
+.play-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-account-forget {
+  flex: none;
+  margin-right: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.play-account-forget:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-danger);
+}
+
+.play-account-divider {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--color-border-subtle);
+}
+
+.play-account-add {
+  padding: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--color-text-secondary);
+  white-space: normal;
+}
+
+.play-account-add p {
+  margin: 0 0 var(--space-2);
+}
+
+.play-account-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-tertiary);
+  white-space: normal;
+}
+
+.play-account-note--busy,
+.play-account-note--error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.play-account-note--error {
+  color: var(--color-danger);
+}
+
+.play-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .play-header-button {
   min-height: 2.5rem;
   padding-block: var(--space-2);
@@ -299,16 +467,33 @@
   color: var(--color-gold);
 }
 
-/* The client install's Cancel and the quiet "a newer Nucleus Unlocked is ready" line: small, never a button
-   that competes with Play. */
+/* "Send crash report" under a crash message: a small secondary button, and why a send failed. */
+.play-card-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.play-crash-button {
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.play-card-crash-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+/* Secondary client actions, including Cancel for an install or update. */
 .play-card-update {
   margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-}
-
-.play-card-update--busy {
-  color: var(--color-gold);
 }
 
 /* ── card actions: the menu and where to play (quiet), then Play (the app's primary button) ── */
@@ -451,117 +636,28 @@
   cursor: default;
 }
 
-.play-secondary--quiet {
-  background: transparent;
-}
-
 /* ── settings ──────────────────────────── */
 
 .play-settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 760px;
-}
-
-.play-settings-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-}
-
-.play-settings-card h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  color: var(--color-text-primary);
-}
-
-.play-settings-help {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.play-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.play-settings-actions:empty {
-  display: none;
-}
-
-.play-progress--wide {
-  width: 100%;
-  margin-top: 0;
-}
-
-.play-client-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 2px var(--space-3);
-  margin: 0;
-  font-size: var(--text-sm);
+  justify-items: start;
+  gap: var(--space-3);
 }
 
-.play-client-facts dt {
+.play-settings-detail,
+.play-settings-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.play-settings-detail {
   color: var(--color-text-secondary);
 }
 
-.play-client-facts dd {
-  margin: 0;
-  color: var(--color-text-primary);
-}
-
-.play-folder {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-deep);
-}
-
-.play-folder--ok {
-  border-color: var(--color-success);
-}
-
-.play-folder--bad {
-  border-color: var(--color-danger);
-}
-
-.play-folder-path {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.play-message {
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
-.play-message--error {
+.play-settings-error {
   color: var(--color-danger);
-}
-
-.play-message--success {
-  color: var(--color-success);
 }
 
 /* ── a game being added ── */

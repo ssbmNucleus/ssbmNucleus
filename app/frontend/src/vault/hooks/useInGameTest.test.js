@@ -9,6 +9,7 @@ test('the in-game hook starts the shared store before mounting and passes its ex
   const { useInGameTest } = loadModule(new URL('./useInGameTest.js', import.meta.url), {
     react: h.react, '../../shared/transport/socket': { channel() {} }, '../../shared/transport/api': { api: {} },
     '../../shared/audio/sounds': { playSound() {} },
+    '../../shared/config/gamePaths': { readIsoPath: () => 'original.iso', readSlippiPath: () => 'netplay' },
     '../../shared/jobs/jobs': { jobStore: store, refreshJob: refresh, startJobStore: () => calls.push('store') },
     './inGameSession': { initialTestState, createInGameSession: options => {
       sessionOptions = options
@@ -18,6 +19,7 @@ test('the in-game hook starts the shared store before mounting and passes its ex
   }, { localStorage: { getItem: key => key }, sessionStorage: {} })
   const hook = h.render(() => useInGameTest())
   assert.deepEqual(calls, ['store', 'mount'])
+  assert.deepEqual(sessionOptions.readPaths(), { vanillaIsoPath: 'original.iso', slippiDolphinPath: 'netplay' })
   assert.deepEqual(sessionOptions.jobs, { get: store.get, subscribe: store.subscribe, refresh })
   hook.captureStageScreenshot({ stageCode: 'GrOp', variantId: 'blue' })
   hook.capturePauseScreenshot({ modId: 'm', name: 'Blue Fox' })

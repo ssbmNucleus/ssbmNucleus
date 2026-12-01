@@ -1371,9 +1371,7 @@ class FirstRunSetup:
                 progress_callback('deriving_sprites', 0,
                                   'Deriving replay-browser sprites...', 0, 1)
             try:
-                from shared.vanilla_extract import vanilla_refs
                 from tracker.video import sprites
-                vanilla_refs.record_vanilla_iso(iso_path)
                 if sprites.ensure_sprites() is not None:
                     logger.info("Derived nucleOME sprite set")
                 if progress_callback:

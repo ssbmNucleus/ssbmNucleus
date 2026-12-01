@@ -2,11 +2,10 @@ from tests.paths import BACKEND
 import builtins
 import hashlib
 import io
+import json
 import os
-import shutil
 import sys
 import time
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -42,11 +41,11 @@ def setup_module():
 
 
 @pytest.fixture
-def workspace_iso_dir():
-    temp_dir = BACKEND_DIR.parent / 'storage' / 'pytest_setup_blueprint' / uuid.uuid4().hex
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    yield temp_dir
-    shutil.rmtree(temp_dir, ignore_errors=True)
+def workspace_iso_dir(tmp_path):
+    # The test's own folder, not the checkout's app/storage (issue 70).
+    temp_dir = tmp_path / 'isos'
+    temp_dir.mkdir()
+    return temp_dir
 
 
 @pytest.fixture
@@ -100,6 +99,155 @@ def test_verify_iso_file_uses_cache_until_metadata_changes(workspace_iso_dir, mo
     assert third['valid'] is True
     assert third['cached'] is False
     assert open_calls['count'] == 2
+
+
+def test_shared_iso_setting_updates_and_clears_the_disc_unlocked_uses(tmp_path, monkeypatch, setup_module):
+    from shared.vanilla_extract import vanilla_refs
+
+    first = tmp_path / 'first.iso'
+    second = tmp_path / 'second.iso'
+    for disc in (first, second):
+        disc.write_bytes(b'GALE01 synthetic')
+    monkeypatch.setattr(vanilla_refs, 'ISO_RECORD_PATH', tmp_path / 'vanilla_iso.json')
+    monkeypatch.setenv('NUCLEUS_UI_APPROVAL_KEY', 'test-window-key')
+    monkeypatch.setattr(setup_module, 'check_vanilla_iso', lambda path: {
+        'valid': path != str(first), 'md5': 'test', 'expected': 'test', 'cached': False,
+    })
+    app = Flask(__name__)
+    app.register_blueprint(setup_module.setup_bp)
+    client = app.test_client()
+    setting = '/api/mex/settings/vanilla-iso'
+    window = {'X-Nucleus-UI-Key': 'test-window-key'}
+
+    assert client.get(setting).json == {'success': True, 'configured': False, 'path': None}
+    assert vanilla_refs.record_vanilla_iso(first) is True
+    assert client.get(setting).json['path'] == str(first)
+    assert client.post(setting, json={'isoPath': str(second)}).status_code == 403
+    assert client.delete(setting).status_code == 403
+    assert client.post('/api/mex/verify-iso', json={'isoPath': str(second)}).json['valid'] is True
+    assert vanilla_refs.known_vanilla_iso() == first
+    assert client.post(setting, json={'isoPath': str(first)}, headers=window).json['valid'] is False
+    assert vanilla_refs.known_vanilla_iso() == first
+    assert client.post(setting, json={'isoPath': str(second)}, headers=window).json['valid'] is True
+    assert vanilla_refs.known_vanilla_iso() == second
+    assert client.delete(setting, headers=window).status_code == 200
+    assert vanilla_refs.known_vanilla_iso() is None
+    assert client.get(setting).json == {'success': True, 'configured': True, 'path': None}
+    assert second.is_file()
+
+
+def test_shared_slippi_setting_is_saved_and_cleared_for_mcp(tmp_path, monkeypatch):
+    from randall.mcp import window
+    from shared.ingame import slippi_settings
+    from shared.routes import slippi
+
+    folder = tmp_path / 'netplay'
+    (folder / 'User' / 'Config').mkdir(parents=True)
+    monkeypatch.setattr(slippi, 'slippi_user_dir', lambda path: Path(path) / 'User')
+    monkeypatch.setattr(slippi_settings, 'SLIPPI_RECORD_PATH', tmp_path / 'slippi_dolphin.json')
+    monkeypatch.setattr(window, 'launcher_dolphin', lambda: str(tmp_path / 'default'))
+    monkeypatch.setenv('NUCLEUS_UI_APPROVAL_KEY', 'test-window-key')
+    app = Flask(__name__)
+    app.register_blueprint(slippi.slippi_bp)
+    client = app.test_client()
+    setting = '/api/mex/settings/slippi-path'
+    headers = {'X-Nucleus-UI-Key': 'test-window-key'}
+    body = {'slippiPath': str(folder)}
+
+    assert client.get(setting).json['configured'] is False
+    assert client.post(setting, json=body).status_code == 403
+    assert client.delete(setting).status_code == 403
+    assert client.post(setting + '/verify', json=body).json['valid'] is True
+    assert client.get(setting).json['path'] is None
+    assert client.post(setting, json=body, headers=headers).json['path'] == str(folder)
+    assert window.slippi_dolphin_path() == str(folder)
+    assert client.post(setting, json={'slippiPath': str(tmp_path / 'missing')}, headers=headers).json['valid'] is False
+    assert client.get(setting).json['path'] == str(folder)
+    assert client.delete(setting, headers=headers).status_code == 200
+    assert client.get(setting).json == {'success': True, 'configured': True, 'path': None}
+    assert window.slippi_dolphin_path() is None
+    assert folder.is_dir()
+
+
+@pytest.mark.parametrize('kind', ['iso', 'slippi'])
+@pytest.mark.parametrize('backend,browser,selected,alternate', [
+    (None, True, 'browser', None),
+    (None, False, 'browser', None),
+    (True, None, 'backend', None),
+    (False, None, 'backend', None),
+    (True, True, 'backend', 'browser'),
+    (True, False, 'backend', 'browser'),
+    (False, True, 'browser', 'backend'),
+    (False, False, 'backend', 'browser'),
+])
+def test_upgrade_keeps_saved_paths_and_accepts_a_valid_replacement(
+    tmp_path, monkeypatch, setup_module, kind, backend, browser, selected, alternate,
+):
+    from shared.ingame import slippi_settings
+    from shared.routes import slippi
+    from shared.vanilla_extract import vanilla_refs
+
+    app = Flask(__name__)
+    record = tmp_path / 'setting.json'
+    monkeypatch.setenv('NUCLEUS_UI_APPROVAL_KEY', 'test-window-key')
+    headers = {'X-Nucleus-UI-Key': 'test-window-key'}
+
+    if kind == 'iso':
+        app.register_blueprint(setup_module.setup_bp)
+        monkeypatch.setattr(vanilla_refs, 'ISO_RECORD_PATH', record)
+        disc = b'GALE01 synthetic test bytes'
+        monkeypatch.setattr(setup_module, 'VANILLA_ISO_MD5', hashlib.md5(disc).hexdigest())
+        setting, verify, field = '/api/mex/settings/vanilla-iso', '/api/mex/verify-iso', 'isoPath'
+
+        def create(path):
+            path.write_bytes(disc)
+    else:
+        app.register_blueprint(slippi.slippi_bp)
+        monkeypatch.setattr(slippi_settings, 'SLIPPI_RECORD_PATH', record)
+        monkeypatch.setattr(slippi, 'slippi_user_dir', lambda path: Path(path) / 'User')
+        setting, field = '/api/mex/settings/slippi-path', 'slippiPath'
+        verify = setting + '/verify'
+
+        def create(path):
+            (path / 'User' / 'Config').mkdir(parents=True)
+
+    paths = {name: tmp_path / name for name in ('backend', 'browser', 'replacement')}
+    for name, exists in (('backend', backend), ('browser', browser), ('replacement', True)):
+        if exists:
+            create(paths[name])
+    if backend is not None:
+        record.write_text(json.dumps({'path': str(paths['backend'])}), encoding='utf-8')
+    client = app.test_client()
+    if browser is not None:
+        body = {'legacyPath': str(paths['browser'])}
+        assert client.post(setting, json=body).status_code == 403
+        imported = client.post(setting, json=body, headers=headers)
+        assert imported.status_code == 200
+        assert imported.json == client.get(setting).json
+
+    saved = client.get(setting).json
+    assert saved['configured'] is True
+    assert saved['path'] == str(paths[selected])
+    assert saved.get('alternatePath') == (str(paths[alternate]) if alternate else None)
+    verification = client.post(verify, json={field: saved['path']})
+    if not (backend or browser):
+        if kind == 'iso':
+            assert verification.status_code == 404
+        else:
+            assert verification.json['missing'] is True
+    else:
+        assert verification.json['valid'] is True
+
+    replacement = str(paths['replacement'])
+    assert client.post(setting, json={field: replacement}, headers=headers).json['valid'] is True
+    if browser is not None:
+        # The old renderer key can still be present on later launches.
+        assert client.post(setting, json=body, headers=headers).json['path'] == replacement
+    assert client.get(setting).json['path'] == replacement
+    assert client.get(setting).json.get('alternatePath') == saved.get('alternatePath')
+    assert client.delete(setting, headers=headers).status_code == 200
+    if browser is not None:
+        assert client.post(setting, json=body, headers=headers).json['path'] is None
 
 
 def _write_fake_iso(path, size, game_id=b'GALE01', version=0x02, head=None):
@@ -547,3 +695,22 @@ def test_bugreport_happy_path_uploads_zip(tmp_path, monkeypatch, setup_module):
     with zipfile.ZipFile(io.BytesIO(seen['zip'])) as zf:
         names = set(zf.namelist())
         assert {'diagnostics.txt', 'report.json', 'renderer-errors.json', 'logs/mex_api.log'} <= names
+
+
+def test_health_without_an_iso_path_reads_the_saved_iso(tmp_path, monkeypatch, setup_module):
+    """The app's boot check sends no isoPath: the route reads the shared saved ISO record."""
+    from shared.vanilla_extract import vanilla_refs
+    monkeypatch.setattr(vanilla_refs, 'ISO_RECORD_PATH', tmp_path / 'vanilla_iso.json')
+    monkeypatch.setattr(setup_module, 'FirstRunSetup', lambda *_a: type(
+        'S', (), {'check_setup_needed': lambda self: {'complete': True}})())
+    client = _bugreport_app(setup_module)
+
+    resp = client.post('/api/mex/setup/health', json={})
+    assert resp.status_code == 200
+    assert [p['id'] for p in resp.get_json()['problems']] == ['iso_not_configured']
+
+    missing = tmp_path / 'gone' / 'Melee.iso'
+    vanilla_refs._write_iso_record(str(missing))
+    resp = client.post('/api/mex/setup/health', json={})
+    assert resp.status_code == 200
+    assert [p['id'] for p in resp.get_json()['problems']] == ['iso_missing']

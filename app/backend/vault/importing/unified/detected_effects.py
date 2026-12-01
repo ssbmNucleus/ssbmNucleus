@@ -72,12 +72,12 @@ def _effect_duplicate_response(temp_zip_path, zip_name, effect_type, duplicate_a
     }, 200
 
 
-def _import_detected_effects(temp_zip_path, filename, detail, custom_title, duplicate_action):
+def _import_detected_effects(temp_zip_path, filename, detail, custom_title, duplicate_action, *, selected_group=None):
     """Import every extra the detector found DIFFERING from vanilla, one mod
     per MOVE: a DAT recoloring laser + shine yields two mods, while flight
     puffs + charge flames + Up-B colors fold into ONE Up-B mod carrying those
-    parts (core.extra_types.UNIT_PARTS). Undecidable files (no vanilla
-    reference) ask; all-vanilla files are refused."""
+    parts (core.extra_types.UNIT_PARTS). Ask about options whose change cannot
+    be confirmed; all-vanilla files are refused."""
     from core.extra_lookup import part_owner
     from .effects import create_effect_unit_mod, attach_effect_part
     from vault.extras.derive import derive_modifications_from_dat
@@ -85,8 +85,17 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
     dats = detail.get('dats', [])
     differing = [(d, c) for d in dats for c in d['candidates'] if c['differs']]
     undecided = [(d, c) for d in dats for c in d['candidates'] if c['differs'] is None]
+    same_kind = {}
+    if len(dats) == 1 and dats[0]['target_file'].lower().startswith('pl'):
+        for dd, c in differing:
+            same_kind.setdefault((c['character'], c['kind']), []).append((dd, c))
+    same_kind = {key: items for key, items in same_kind.items() if len(items) > 1}
     errors = []
-    if not differing and undecided:
+    if selected_group is not None:
+        differing = same_kind.get(selected_group)
+        if not differing:
+            return {'success': False, 'error': 'Choose a group of changed Extras from this fighter file.'}, 400
+    elif undecided:
         d = undecided[0][0]
         options = [{
             'key': f"effect:{c['character']}:{c['extra_type']}",
@@ -94,12 +103,17 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
             'description': f"Import {dd['dat']} as this effect.",
             'hints': {'mod_type': 'effect', 'effect_type': c['extra_type'],
                       'character': c['character']},
-        } for dd, c in undecided]
-        return _choice_dialog(
-            filename,
-            f"{d['dat']} is an effect file, but no vanilla ISO is recorded to tell "
-            'which effect it changes. Import it as:',
-            options, default=options[0]['key'])
+        } for dd, c in differing + undecided]
+        group_options = [{
+            'key': f'effect_group:{character}:{kind}',
+            'label': ' and '.join(c['name'] for _, c in items),
+            'description': f"Import these changed Extras from {d['dat']}.",
+            'hints': {'mod_type': 'effect_group', 'effect_type': kind, 'character': character},
+        } for (character, kind), items in same_kind.items()]
+        question = (f"Nucleus could not tell whether every Extra in {d['dat']} changed. "
+                    "Which Extras would you like to import?")
+        return _choice_dialog(filename, question, options + group_options,
+                              default=(group_options or options)[0]['key'])
     for d in dats:
         if not any(c['differs'] for c in d['candidates']):
             if d['candidates']:
@@ -118,6 +132,17 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
             group['primary'] = (d, c)
         else:
             group['parts'].append((d, c))
+
+    # Resolve duplicates for the whole selection before saving any of it.
+    duplicates = {}
+    for (character, primary), group in groups.items():
+        if group['primary'] is not None:
+            dup = _effect_duplicate_response(temp_zip_path, _effect_zip_name(filename, character),
+                                             primary, duplicate_action)
+            if dup is not None:
+                if dup[0].get('type') == 'duplicate_dialog':
+                    return dup
+                duplicates[character, primary] = dup[0]
 
     base_title = custom_title or Path(filename).stem
     multi = len(groups) > 1
@@ -143,12 +168,8 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
         title = f"{base_title} ({unit_name})" if multi else base_title
         zip_name = _effect_zip_name(filename, character)
         if group['primary'] is not None:
-            dup = _effect_duplicate_response(temp_zip_path, zip_name, primary, duplicate_action)
-            if dup is not None:
-                payload, status = dup
-                if payload.get('type') == 'duplicate_dialog':
-                    return dup
-                results.append(payload)   # skipped duplicate summary
+            if (character, primary) in duplicates:
+                results.append(duplicates[character, primary])
                 continue
             result = _import_effect_mod(temp_zip_path, zip_name, primary, title)
             if not result or not result.get('success'):

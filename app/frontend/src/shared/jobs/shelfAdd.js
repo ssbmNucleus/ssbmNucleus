@@ -1,11 +1,10 @@
 /**
  * shelfAdd.js - putting a game on Play's shelf (POST /api/play/shelf/add, a shelf_add job in
  * play/adding.py), shared by the export panel (projects/export/IsoBuilder.jsx) and the Vault's
- * Add to Play (vault/hooks/useVaultShelfAdd.js). Pure: the caller hands in api.post / api.get and
+ * Add to Unlocked (vault/hooks/useVaultShelfAdd.js). Pure: the caller hands in api.post and
  * its confirm dialog, so neither of them imports play/.
  *
  *   startShelfAdd(fields, { cover, post, confirm })  -> the add route's answer ({ job_id })
- *   findSameGame(name, get)                           -> the added game that name would replace, or null
  *
  * A chosen cover picture goes as multipart (`cover`) with the other fields beside it; without one
  * the body is JSON. The backend checks and re-encodes the picture (play/shelf.py encode_cover).
@@ -51,9 +50,8 @@ export function replaceQuestion(existing, { cover = null } = {}) {
   const kept = cover
     ? 'Its saves and its place on the shelf are kept, with the new cover.'
     : 'Its saves, its cover and its place on the shelf are kept.'
-  const running = existing.running ? ' It is running now: close it before the new one is ready.' : ''
   return `"${existing.name}" is already on your Unlocked shelf. Replace it with this one? ${kept} `
-    + `The old version is removed.${running}`
+    + 'The old version is removed.'
 }
 
 export const REPLACE_DIALOG = { title: 'Replace game', confirmText: 'Replace', cancelText: 'Keep it' }
@@ -76,30 +74,6 @@ export async function startShelfAdd(fields, { cover = null, post, confirm }) {
     if (!yes) throw keptError(existing)
     return post('/api/play/shelf/add', shelfAddBody({ ...fields, replace: existing.id }, cover))
   }
-}
-
-/** The added game a new one called `name` would replace ({ id, name, running }), or null. */
-export async function findSameGame(name, get) {
-  const data = await get('/api/play/shelf/same', { query: { name } })
-  const existing = data?.existing
-  return existing && typeof existing.id === 'string' ? existing : null
-}
-
-/**
- * Before a long build (the export panel): ask now rather than after the build. Returns
- * { go: true, replace: id | null } to start, { go: false } when the person kept the old game.
- * A failed lookup starts anyway: the add itself asks again when it finds the same game.
- */
-export async function askBeforeShelfAdd(name, { cover = null, get, confirm }) {
-  let existing = null
-  try {
-    existing = await findSameGame(name, get)
-  } catch {
-    return { go: true, replace: null }
-  }
-  if (!existing) return { go: true, replace: null }
-  const yes = await confirm(replaceQuestion(existing, { cover }), REPLACE_DIALOG)
-  return yes ? { go: true, replace: existing.id } : { go: false }
 }
 
 /** The done line for an add job's result ({ name, replaced }). */

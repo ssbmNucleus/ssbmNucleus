@@ -37,17 +37,7 @@ import ComboLoading from './combos/ComboLoading'
 
 // Everything except Coach — these tabs are cheap and stateless enough to
 // mount on demand.
-function OtherTab({ tab, settingsContent, onTabChange }) {
-  // Settings is the real, shared nucleus Settings component (passed in from
-  // App.jsx so both modes edit the same config); other tabs are v1 shells.
-  if (tab.id === 'settings' && settingsContent) {
-    return (
-      <main className="app-content mode-enter">
-        <div className="app-panel app-panel--scroll">{settingsContent}</div>
-      </main>
-    )
-  }
-
+function OtherTab({ tab, onOpenSettings }) {
   // nucleOME monetization. The 0.7.0 launch rule was "see everything you have,
   // pay to do anything with it". That is over: everything already SHIPPED on
   // the desktop is free — Replays, Combos, Stats, Watch Lite, Watch with mods,
@@ -84,7 +74,7 @@ function OtherTab({ tab, settingsContent, onTabChange }) {
     return (
       <main className="app-content mode-enter">
         <div className="app-panel app-panel--scroll">
-          <Suspense fallback={null}><ReplaysPage /></Suspense>
+          <Suspense fallback={null}><ReplaysPage onOpenReplaySettings={() => onOpenSettings('replays')} /></Suspense>
         </div>
       </main>
     )
@@ -99,7 +89,7 @@ function OtherTab({ tab, settingsContent, onTabChange }) {
         <div className="app-panel app-panel--scroll">
           <Suspense fallback={<div className="stats-page" role="status">Loading tournaments…</div>}>
             <TournamentsPage
-              onGoToSettings={onTabChange ? () => onTabChange('settings') : undefined}
+              onGoToSettings={() => onOpenSettings('tournaments')}
             />
           </Suspense>
         </div>
@@ -134,9 +124,9 @@ function OtherTab({ tab, settingsContent, onTabChange }) {
   )
 }
 
-export default function NucleomeApp({ activeTab, onTabChange, settingsContent }) {
+export default function NucleomeApp({ activeTab, onOpenSettings }) {
   const tab = NUCLEOME_TABS.find((entry) => entry.id === activeTab) || NUCLEOME_TABS[0]
-  const coachActive = RANDALL_ENABLED && tab.id === 'coach'
+  const coachActive = RANDALL_ENABLED && activeTab === 'coach'
 
   // Coach stays mounted even when another tab is active — a coach turn takes
   // 10-50s of streaming tool calls, and leaving mid-answer must NOT throw that
@@ -152,12 +142,12 @@ export default function NucleomeApp({ activeTab, onTabChange, settingsContent })
         >
           <div className="app-panel app-panel--fill">
             <Suspense fallback={null}>
-              <CoachPage active={coachActive} onOpenSettings={() => onTabChange?.('settings')} />
+              <CoachPage active={coachActive} onOpenSettings={() => onOpenSettings('account')} />
             </Suspense>
           </div>
         </main>
       )}
-      {!coachActive && <OtherTab tab={tab} settingsContent={settingsContent} onTabChange={onTabChange} />}
+      {!coachActive && activeTab !== 'settings' && <OtherTab tab={tab} onOpenSettings={onOpenSettings} />}
     </>
   )
 }

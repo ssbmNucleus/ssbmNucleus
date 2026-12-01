@@ -154,6 +154,6 @@ export function chatToolsView(need, tools = null, job = null, requestError = nul
     note: state === 'installed' ? 'The tools are installed. Ask Randall to import it again.'
       : state === 'unsupported' ? 'Model import is not available on this computer.'
         : state === 'downloading' ? null
-          : 'A one-time download. You can also manage it in Settings, under AI.',
+          : 'A one-time download. You can also manage it in Settings → Nucleus → AI.',
   }
 }

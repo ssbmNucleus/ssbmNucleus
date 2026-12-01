@@ -2,9 +2,11 @@
 
 ## Report a bug
 
-**Settings → General → Bug Report → Report a Bug**. Say what happened and how to reproduce it. Logs are attached for you; tick the Dolphin logs option for in-game problems.
+**Settings → General → Bug Report → Report a Bug** is for the SSBM Nucleus app. For a problem in a game, use **Report a problem or idea** in Unlocked instead. Say what happened and how to reproduce it. App logs attach automatically. Tick the Dolphin logs option for in-game problems.
 
 ![The bug report form](../img/11-bug-report.png)
+
+For Unlocked problems and ideas, use the form on the Games page. See [Unlocked in The basics](02-basics.md).
 
 ## "Windows Smart App Control blocked …"
 

@@ -305,7 +305,7 @@ def test_manual_sync_fallback_and_cooldown_expiry(db, tmp_path, monkeypatch):
 def setup_chain(db, tmp_path, monkeypatch, raw=True):
     indexer.kv_set(db, vault_client.RAW_UPLOAD_KEY, raw)
     order = []
-    monkeypatch.setattr(indexer, "start_scan", lambda _d: order.append("index"))
+    monkeypatch.setattr(indexer, "start_scan", lambda: order.append("index"))
     monkeypatch.setattr(combo_index, "start_scan", lambda: order.append("combos"))
     monkeypatch.setattr(vault_jobs, "_maybe_refresh_wire_basis", lambda *_:
                         order.append("refresh"))
@@ -323,7 +323,7 @@ def test_autorun_chain_order_and_off_path(db, tmp_path, monkeypatch, raw):
             order.append("raw" if kwargs.get("raw") else "frames")
 
     monkeypatch.setattr(vault_jobs, "start_sync", start)
-    run_chain(True, True, "token", str(tmp_path))
+    run_chain(True, True, "token")
     assert order == (["index", "raw", "combos", "commit_pending_combos"] if raw else
                      ["index", "combos", "frames", "refresh"])
 
@@ -339,7 +339,7 @@ def test_autorun_defers_unsupported_fallback_until_after_combos(db, tmp_path, mo
             order.append("frames")
 
     monkeypatch.setattr(vault_jobs, "start_sync", start)
-    run_chain(True, True, "token", str(tmp_path))
+    run_chain(True, True, "token")
     assert order == ["index", "raw", "combos", "frames", "refresh"]
 
 
@@ -353,11 +353,11 @@ def test_autorun_rechecks_credentials_between_raw_steps(db, tmp_path, monkeypatc
             vault_jobs.cancel_sync()
             indexer.kv_set(db, vault_jobs.TOKEN_KEY, "replacement")
 
-    monkeypatch.setattr(indexer, "start_scan", lambda _: step("index"))
+    monkeypatch.setattr(indexer, "start_scan", lambda: step("index"))
     monkeypatch.setattr(combo_index, "start_scan", lambda: step("combos"))
     monkeypatch.setattr(vault_jobs, "start_sync", lambda _t, **k: step(
         "followup" if k.get("combos_only") else "raw"))
-    run_chain(True, True, "token", str(tmp_path))
+    run_chain(True, True, "token")
     assert "followup" not in order and "refresh" not in order
     if change_at == "index":
         assert "raw" not in order
@@ -423,7 +423,7 @@ def test_worker_cancellation_clears_raw_state_and_last_sync(db, tmp_path, monkey
 def test_raw_autorun_respects_auto_sync_off(db, tmp_path, monkeypatch):
     order = setup_chain(db, tmp_path, monkeypatch)
     monkeypatch.setattr(vault_jobs, "start_sync", lambda *_a, **_k: pytest.fail("sync disabled"))
-    run_chain(True, False, "token", str(tmp_path))
+    run_chain(True, False, "token")
     assert order == ["index", "combos"]
 
 
@@ -431,7 +431,7 @@ def test_fallback_cycle_stays_frames_if_cooldown_expires_during_scan(db, tmp_pat
     order = setup_chain(db, tmp_path, monkeypatch)
     indexer.kv_set(db, vault_client.RAW_RETRY_AFTER_KEY, time.time() + 1)
 
-    def scan(_dir):
+    def scan():
         order.append("index")
         indexer.kv_set(db, vault_client.RAW_RETRY_AFTER_KEY, 0)
 
@@ -441,7 +441,7 @@ def test_fallback_cycle_stays_frames_if_cooldown_expires_during_scan(db, tmp_pat
 
     monkeypatch.setattr(indexer, "start_scan", scan)
     monkeypatch.setattr(vault_jobs, "start_sync", sync)
-    run_chain(True, True, "token", str(tmp_path))
+    run_chain(True, True, "token")
     assert order == ["index", "combos", "frames", "refresh"]
 
 
@@ -465,7 +465,7 @@ def test_real_raw_chain_uploads_then_commits_new_combos(db, tmp_path, monkeypatc
 
     monkeypatch.setattr(combo_index, "start_scan", combos)
     monkeypatch.setattr(vault_jobs, "start_sync", start)
-    run_chain(True, True, "token", str(tmp_path))
+    run_chain(True, True, "token")
     assert order == ["index", "raw", "combos", "followup"]
     assert len(transport.puts) == 1 and len(transport.games) == 2
     assert transport.games[1]["combos"] == []

@@ -406,7 +406,7 @@ def parse_slp(path):
     }
 
 
-def game_start_names(path):
+def game_start_names(path, *, raise_io=False):
     """{port: (name, code)} from GameStart alone: the first few KB of the
     file, no metadata. The indexer's re-parse asks this first so a game with
     no online names (every offline game) costs one small read. Returns {} on
@@ -420,7 +420,11 @@ def game_start_names(path):
                 return {}
             _sizes, _off, gs_bytes = _game_start_bytes(f, head)
         return _parse_game_start(gs_bytes)["identity"]
-    except (OSError, SlpParseError, struct.error):
+    except OSError:
+        if raise_io:
+            raise
+        return {}
+    except (SlpParseError, struct.error):
         return {}
 
 
@@ -479,7 +483,7 @@ def read_final_stocks(path):
     return stocks
 
 
-def read_final_state(path, expected_last_frame=None):
+def read_final_state(path, expected_last_frame=None, *, raise_io=False):
     """{port: {"stocks": int, "percent": float}} at the last recorded frame,
     reading ONLY the tail of the raw block (~8KB) — cheap enough to run
     during a full scan, unlike read_final_stocks' whole-file walk.
@@ -491,7 +495,7 @@ def read_final_state(path, expected_last_frame=None):
     Works by scanning the tail chunk for Post-Frame events validated by
     field sanity (player index, stocks, percent, frame number near the
     metadata lastFrame when known) and keeping each port's latest frame.
-    Returns {} on any problem — callers treat it as optional."""
+    Returns {} on a problem unless the caller asks to receive I/O errors."""
     try:
         size = os.path.getsize(path)
         if size > MAX_SLP_BYTES:
@@ -517,7 +521,11 @@ def read_final_state(path, expected_last_frame=None):
             chunk_start = max(RAW_START, raw_end - 8192)
             f.seek(chunk_start)
             chunk = f.read(raw_end - chunk_start)
-    except (OSError, SlpParseError, struct.error):
+    except OSError:
+        if raise_io:
+            raise
+        return {}
+    except (SlpParseError, struct.error):
         return {}
 
     best = {}  # port -> (frame, stocks, percent)

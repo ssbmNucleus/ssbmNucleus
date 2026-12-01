@@ -65,6 +65,36 @@ def _raise_if_export_failed(result, output_file):
         raise RuntimeError('Export finished but produced no ISO file')
 
 
+def slots_without_portrait(project_path):
+    """One export warning per costume slot that would export with no portrait.
+
+    MexCLI saves a costume installed without a csp.png as `csp: null`, and the
+    m-ex export then points that slot at image 0, Mario's first portrait. Every
+    install path now gives such a costume one (core.active_portrait), so this is
+    only the safety net for a project made before that: the export adds these to
+    its warnings (logged as "Export warning: ..." and shown with the result) and
+    never stops. Nana's slots are left out (they never show on the character
+    select, and vanilla Nana has none), and so is a fighter with no portrait
+    anywhere (a boss with no character-select slot)."""
+    import json
+    from mexcli.project import fighter_files
+    missing = []
+    for path in fighter_files(Path(project_path)):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        name, costumes = data.get('name'), data.get('costumes') or []
+        if name == 'Nana' or not any(c.get('csp') for c in costumes):
+            continue
+        for slot, costume in enumerate(costumes):
+            if not costume.get('csp'):
+                label = f"{name} costume {slot + 1} ({(costume.get('file') or {}).get('fileName')})"
+                missing.append(f"{label} has no portrait; the game will show Mario's first "
+                               f"portrait for it. Replace or re-add that costume.")
+    return missing
+
+
 def _validate_iso_filename(filename):
     validate_path_segment(filename, field='filename')
     if not filename.lower().endswith('.iso') or filename.lower() == '.iso':
@@ -595,6 +625,11 @@ def run_export_job(options, *, background=True, project_path=None, mex_manager=N
             # texture-pack mode). When using texture pack mode, skip compression
             # entirely because placeholders must stay at fixed 16x16 size.
             skip_compression = texture_pack_mode
+            try:
+                portrait_warnings = slots_without_portrait(work_mex.project_path)
+            except Exception as e:  # noqa: BLE001 - the safety net never stops an export
+                portrait_warnings = []
+                logger.warning(f"Portrait check skipped: {e}")
             job.own('staging', str(staging_file))
             result = work_mex.export_iso(str(staging_file), progress_callback, csp_compression, use_color_smash, skip_compression)
             _raise_if_export_failed(result, staging_file)
@@ -609,7 +644,8 @@ def run_export_job(options, *, background=True, project_path=None, mex_manager=N
             # bootable (the character-select heap guard compresses portraits
             # when MnSlChr + mexSelectChr would overflow the CSS scene heap);
             # tell the user what happened and the portrait quality that shipped.
-            export_warnings = lload_warnings + list((result or {}).get('warnings') or [])
+            export_warnings = (portrait_warnings + lload_warnings
+                               + list((result or {}).get('warnings') or []))
             effective_csp = (result or {}).get('cspCompression', csp_compression)
             for w in export_warnings:
                 logger.warning(f"Export warning: {w}")

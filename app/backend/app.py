@@ -80,6 +80,11 @@ if len(sys.argv) > 1 and sys.argv[1] == '--mu-kit':
     from projects.install.mu_kit_runner import main as _mu_kit_main
     raise SystemExit(_mu_kit_main(sys.argv[2:]))
 
+# The detached Linux game watcher owns the game's wait statuses and exits before Flask boots.
+if sys.platform == 'linux' and sys.argv[1:2] == ['--play-watch']:
+    from shared.play_watch import main as _play_watch_main
+    raise SystemExit(_play_watch_main())
+
 # The frozen build's self-check (core/build_smoke.py): build.bat, build-linux.sh
 # and build-macos.sh run the packaged exe with this flag. It imports the packaged
 # tools, then exits before anything below imports Flask.
@@ -535,6 +540,11 @@ if __name__ == '__main__':
                 print(f"Removed {_swept} 3D viewer folders an earlier run left")
         except Exception as _exc:  # noqa: BLE001 - never blocks startup
             print(f"WARNING: viewer folder sweep failed: {_exc}")
+        try:
+            from shared.diagnostics import report_preview as _report_preview
+            _report_preview.sweep()
+        except OSError as _exc:
+            print(f"WARNING: bug report preview sweep failed: {_exc}")
         try:
             import csp_logs as _csp_logs
             _swept = _csp_logs.sweep(_core_config.SCRATCH_PATH)

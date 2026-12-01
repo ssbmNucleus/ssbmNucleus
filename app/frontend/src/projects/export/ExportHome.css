@@ -259,7 +259,7 @@
   --accent-tint: rgba(179, 157, 255, 0.13); --accent-line: rgba(179, 157, 255, 0.4); --accent-glow: rgba(179, 157, 255, 0.35);
 }
 
-/* Add to Play: the name and description the game gets on the shelf. */
+/* Name and description for the Unlocked game on the shelf. */
 .shelf-option .form-group { margin-bottom: var(--space-3, 0.75rem); }
 .shelf-option .form-group input,
 .shelf-option .form-group textarea {

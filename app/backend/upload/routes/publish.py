@@ -7,7 +7,9 @@ file on disk and server-to-server calls avoid CORS entirely:
 
   1. resolve the selected vault items to files, build the storage plan
      (nested archives reconstructed exactly like the site's uploader:
-     costume/stage zips stay downloadable as themselves inside files.zip)
+     costume/stage zips stay downloadable as themselves inside files.zip);
+     files added from disk get the costume and stage rows the site's upload
+     page would make for them (upload/card_rows.py)
   2. api_create_pending_post RPC   (Supabase, the user's access token — the
      ssbmnucleus.net login's, or the backend's Discord session's when there
      is no site login: both are Supabase Auth users of the same project)
@@ -19,6 +21,7 @@ All new posts land in the website's approval queue (status=pending).
 `dryRun: true` stops after step 1 and returns the plan for inspection.
 """
 
+import base64
 import io
 import json
 import logging
@@ -32,6 +35,7 @@ from flask import Blueprint, jsonify, request
 
 from core.config import STORAGE_PATH, SUPABASE_URL, SUPABASE_ANON_KEY
 from core.metadata import load_metadata
+from upload import card_rows
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,9 @@ publish_bp = Blueprint('publish', __name__)
 WEBSITE_URL = 'https://ssbmnucleus.net'
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
+# File-row fields only the Upload page's dry-run preview reads; never sent to
+# the website.
+PREVIEW_ONLY_FIELDS = ('item_key', 'csp_preview', 'stock_preview')
 CONTENT_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.gif': 'image/gif', '.webp': 'image/webp', '.zip': 'application/zip',
@@ -228,9 +235,82 @@ class PackageBuilder:
         self.add(rel, p.read_bytes())
         return rel
 
+    def _local_zip_name(self, name):
+        """A local zip's name in files.zip (as for any local file) whose stem is
+        also free as a nested-archive prefix."""
+        stem, ext = name[:-4], name[-4:]
+        i = 1
+        while True:
+            out = name if i == 1 else f'{stem}_{i}{ext}'
+            if out.lower() not in self.used_names and out[:-4].lower() not in self.used_prefixes:
+                break
+            i += 1
+        self.used_names.add(out.lower())
+        self.used_prefixes.add(out[:-4].lower())
+        return out
+
+    def add_local_files(self, uploads, *, preview=False):
+        """Files added from disk on the Upload page, [(filename, bytes)].
+
+        Each goes into files.zip exactly as it was added. A zip whose costumes
+        or stages get website rows (the rows the site's upload page makes for
+        the same files, upload/card_rows.py) also becomes a nested archive, as
+        a vault zip does: its entries, and those of the zips inside it, join
+        the plan under its name, where the rows and the export point. Any
+        other file is a plain entry with no row, as before. `preview` adds the
+        dry-run's portrait and stock pictures to the rows."""
+        # A local file may not take the name of a vault zip already in files.zip.
+        for arch in self.nested:
+            self.used_names.add(arch['archive_path'].lower())
+        named = []
+        for filename, data in uploads:
+            name = _safe_name(filename, 'file')
+            name = self._local_zip_name(name) if _ext(name) == '.zip' else _unique(name, self.used_names)
+            named.append((name, data))
+
+        entries, archives = card_rows.read_local_files(named)
+        rows = card_rows.card_rows(entries)
+        owner = {e['path']: e['owner'] for e in entries}
+        opened = {owner[path] for row in rows
+                  for path in (row['filename'], (row['csp'] or {}).get('path'), (row['stock'] or {}).get('path'))
+                  if path and owner[path] in archives}
+
+        for i, (name, data) in enumerate(named):
+            if i not in opened:
+                self.add(name, data)
+                continue
+            self.nested.extend(archives[i])
+            self.raw_archives[archives[i][0]['archive_path']] = data
+            for e in entries:
+                if e['owner'] == i:
+                    self.add(e['path'], e['data'])
+
+        for row in rows:
+            out = {
+                'filename': row['filename'],
+                'file_type': row['file_type'],
+                'character': row['character'],
+                'color': row['color'],
+                'symbol': row['symbol'],
+                'slippi_safe': row['slippi_safe'],
+                'csp_url': self.url(row['csp']['path']) if row['csp'] else None,
+                'stock_url': self.url(row['stock']['path']) if row['stock'] else None,
+                'file_url': None,
+                'preview_url': None,
+                'item_key': None,
+            }
+            if preview:
+                for role in ('csp', 'stock'):
+                    thumb = _make_thumb(row[role]['data']) if row[role] else None
+                    out[f'{role}_preview'] = (
+                        'data:image/webp;base64,' + base64.b64encode(thumb).decode('ascii') if thumb else None)
+            self.file_rows.append(out)
+        return len(rows)
+
     def build_files_zip(self):
         """files.zip: nested archives as their original bytes, everything
-        else (not claimed by a prefix) as plain entries."""
+        else (not claimed by a prefix) as plain entries. A zip inside a local
+        zip is a nested archive too, but its bytes are already in its parent's."""
         claimed = set()
         for arch in self.nested:
             for p in self.plan:
@@ -239,7 +319,8 @@ class PackageBuilder:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
             for arch in self.nested:
-                zf.writestr(arch['archive_path'], self.raw_archives[arch['archive_path']])
+                if arch['archive_path'] in self.raw_archives:
+                    zf.writestr(arch['archive_path'], self.raw_archives[arch['archive_path']])
             for p in self.plan:
                 if p['relPath'] not in claimed:
                     zf.writestr(p['relPath'], p['data'])
@@ -421,10 +502,8 @@ def publish_package():
 
     manual_files = sorted((k for k in request.files if k.startswith('manual_')),
                           key=lambda k: int(k.split('_')[1]))
-    for k in manual_files:
-        f = request.files[k]
-        rel = _unique(_safe_name(f.filename, 'file'), builder.used_names)
-        builder.add(rel, f.read())
+    builder.add_local_files([(request.files[k].filename, request.files[k].read()) for k in manual_files],
+                            preview=dry_run)
 
     if not builder.plan:
         return jsonify({'success': False, 'error': 'Nothing selected to publish'}), 400
@@ -453,12 +532,18 @@ def publish_package():
     manifest = [{'filename': p['relPath'], 'size': len(p['data']),
                  'compressed_size': len(p['data'])} for p in builder.plan]
     thumbs = []
+    # A zip may hold csp.png and csp.jpg, or its own x__thumb.webp: one object
+    # per name (the presign function refuses a plan that repeats one).
+    taken = {p['relPath'] for p in builder.plan}
     for p in list(builder.plan):
         if _ext(p['relPath']) in IMAGE_EXTS:
+            key = re.sub(r'\.[^./]+$', '__thumb.webp', p['relPath'])
+            if key in taken:
+                continue
             t = _make_thumb(p['data'])
             if t:
-                thumbs.append({'relPath': re.sub(r'\.[^./]+$', '__thumb.webp', p['relPath']),
-                               'data': t, 'contentType': 'image/webp'})
+                taken.add(key)
+                thumbs.append({'relPath': key, 'data': t, 'contentType': 'image/webp'})
 
     full_plan = builder.plan + thumbs + [
         {'relPath': 'files.zip', 'data': files_zip, 'contentType': 'application/zip'}]
@@ -533,11 +618,11 @@ def publish_package():
         logger.error(f'publish: upload failed: {e}')
         return jsonify({'success': False, 'error': str(e)}), 502
 
-    # 5) finalize (item_key is preview-only metadata, not a website field)
+    # 5) finalize (item_key and the pictures are preview-only, not website fields)
     try:
         _rpc('api_finalize_pending_post', token, {
             'p_post_id': post_id,
-            'p_files': [{k: v for k, v in row.items() if k != 'item_key'}
+            'p_files': [{k: v for k, v in row.items() if k not in PREVIEW_ONLY_FIELDS}
                         for row in builder.file_rows],
             'p_screenshots': screenshot_rows,
             'p_post_zip_url': f'/uploads/{folder}/files.zip',

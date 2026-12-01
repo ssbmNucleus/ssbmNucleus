@@ -386,7 +386,7 @@ def test_import_model_over_mcp_says_at_once_when_the_tools_are_not_downloaded(cl
     assert result['isError'] is False
     said = payload(result)
     assert said['status'] == 'needs_tools' and said['tools'] == need
-    assert 'Settings > AI > Model import tools' in said['next']
+    assert 'Settings > Nucleus > AI > Model import tools' in said['next']
     assert 'Do not try to download them yourself' in said['next'] and 'card above' not in said['next']
     assert [j['id'] for j in jobs.list_jobs(kind=model_jobs.KIND)] == before, 'no job started'
     (studio_import.root() / 'neos-1').mkdir(parents=True, exist_ok=True)
@@ -854,6 +854,9 @@ def test_the_account_route_is_guarded_and_checks_what_it_is_sent(client, monkeyp
 # ------------------------------------------------------------------ test_in_game over MCP
 
 def test_test_in_game_takes_the_settings_dolphin_folder_then_slippi_launchers(client, monkeypatch, tmp_path):
+    from shared.ingame import slippi_settings
+
+    monkeypatch.setattr(slippi_settings, 'SLIPPI_RECORD_PATH', tmp_path / 'slippi_dolphin.json')
     monkeypatch.setattr(window, 'launcher_dolphin', lambda: None)
     assert randall_tools._game_settings({})['slippiDolphinPath'] == ''
     monkeypatch.setattr(window, 'launcher_dolphin', lambda: str(tmp_path / 'netplay'))
@@ -861,11 +864,13 @@ def test_test_in_game_takes_the_settings_dolphin_folder_then_slippi_launchers(cl
     sent = client.post('/api/mcp/window', json={'slippi_dolphin_path': 'D:/Slippi'}, headers=WINDOW)
     assert sent.status_code == 200
     assert randall_tools._game_settings({})['slippiDolphinPath'] == 'D:/Slippi'
+    assert slippi_settings.slippi_snapshot()['path'] == 'D:/Slippi'
     refused = call(client, 'test_in_game', {'action': 'status', 'slippi_dolphin_path': 'E:/Other'})
     assert refused['isError'] is True                                    # the AI cannot name another Dolphin
     assert randall_tools._game_settings({})['slippiDolphinPath'] == 'D:/Slippi'
-    client.post('/api/mcp/window', json={'slippi_dolphin_path': None}, headers=WINDOW)
-    assert randall_tools._game_settings({})['slippiDolphinPath'] == str(tmp_path / 'netplay')
+    assert client.post('/api/mcp/window', json={'slippi_dolphin_path': None}, headers=WINDOW).status_code == 200
+    assert slippi_settings.slippi_setting() == (None, True)
+    assert randall_tools._game_settings({})['slippiDolphinPath'] == ''
 
 
 def test_the_window_route_is_guarded_and_checks_what_it_is_sent(client, monkeypatch):
@@ -1002,7 +1007,7 @@ def test_unconfigured_toolkit_tools_say_how_to_set_it_up(client):
         assert result['isError'] is True
         assert toolkit.REPO_URL in text and 'setup.ps1' in text and 'connect_creation_toolkit' in text
         assert 'Can I clone the Nucleus creation toolkit and set it up?' in text
-        assert 'Settings > AI > Creation toolkit' in text   # an AI with no shell points the user at the guide
+        assert 'Settings > Nucleus > AI > Creation toolkit' in text   # an AI with no shell points the user at the guide
     status = payload(call(client, 'creation_toolkit_status'))
     assert status['configured'] is False and status['setup']
 

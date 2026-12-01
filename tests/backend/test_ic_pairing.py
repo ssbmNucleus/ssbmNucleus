@@ -57,7 +57,7 @@ def test_all_four_vanilla_pairs_from_candidates():
 def test_modded_popo_pairs_with_canonical_vanilla_nana_from_pool():
     # Modded Popo Red; its Nana (White) is unchanged so it's only in the pool.
     res = _pair_ice_climbers([_popo('PlPpRe.dat')],
-                             nana_pool={('iso1', 'Wh', 'd'): '/iso/PlNnWh.dat'})
+                             partner_pool={('iso1', 'nn', 'Wh', 'd'): '/iso/PlNnWh.dat'})
     ics = _ics(res)
     assert ics[0]['paired_path'] == '/iso/PlNnWh.dat'   # correct colour, not solo
 
@@ -67,7 +67,7 @@ def test_does_not_mismatch_with_wrong_colour_candidate():
     # the ISO pool. Must use the pool (canonical), NOT guess the wrong candidate.
     res = _pair_ice_climbers(
         [_popo('PlPpRe.dat'), _nana('PlNnAq.dat', path='/cand/PlNnAq.dat')],
-        nana_pool={('iso1', 'Wh', 'd'): '/iso/PlNnWh.dat'})
+        partner_pool={('iso1', 'nn', 'Wh', 'd'): '/iso/PlNnWh.dat'})
     popo = _ics(res)[0]
     assert popo['paired_path'] == '/iso/PlNnWh.dat'     # White, not Aqua
 
@@ -90,7 +90,7 @@ def test_matches_color_and_extension_slot():
 def test_candidate_canonical_nana_preferred_over_pool():
     res = _pair_ice_climbers(
         [_popo('PlPpRe.dat'), _nana('PlNnWh.dat', path='/cand/PlNnWh.dat')],
-        nana_pool={('iso1', 'Wh', 'd'): '/iso/PlNnWh.dat'})
+        partner_pool={('iso1', 'nn', 'Wh', 'd'): '/iso/PlNnWh.dat'})
     assert _ics(res)[0]['paired_path'] == '/cand/PlNnWh.dat'
 
 
@@ -108,18 +108,18 @@ def test_guessed_pairing_last_resort():
     # candidate Nana -> cross-colour guess so the skin still renders paired.
     res = _pair_ice_climbers(
         [_popo('PlPpRe.dat'), _nana('PlNnGr.dat', path='/cand/PlNnGr.dat')],
-        nana_pool={})
+        partner_pool={})
     assert _ics(res)[0]['paired_path'] == '/cand/PlNnGr.dat'
 
 
 def test_truly_unmatched_popo_is_solo():
-    res = _pair_ice_climbers([_popo('PlPpRe.dat')], nana_pool={})
+    res = _pair_ice_climbers([_popo('PlPpRe.dat')], partner_pool={})
     assert not _ics(res)[0].get('paired_path')
 
 
 def test_pool_is_source_scoped():
     res = _pair_ice_climbers([_popo('PlPpRe.dat', src='isoA')],
-                             nana_pool={('isoB', 'Wh', 'd'): '/iso/PlNnWh.dat'})
+                             partner_pool={('isoB', 'nn', 'Wh', 'd'): '/iso/PlNnWh.dat'})
     assert not _ics(res)[0].get('paired_path')
 
 

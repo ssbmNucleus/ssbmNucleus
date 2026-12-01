@@ -74,8 +74,7 @@ def mcp_account():
 
 @mcp_bp.route('/api/mcp/window', methods=['POST'])
 def mcp_window():
-    """What the window knows that MCP calls need (randall/mcp/window.py): {"slippi_dolphin_path": "<folder>" or
-    null}, at launch and when Settings changes it. Kept in memory only."""
+    """Save an older window's Slippi folder to the shared Settings record."""
     if gates.enabled('assistant'):
         refused = _window_only('Only the Nucleus window can tell MCP calls where Slippi Dolphin is.')
         if refused:
@@ -88,6 +87,8 @@ def mcp_window():
             window.set_slippi_dolphin_path(body['slippi_dolphin_path'])
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+        except OSError:
+            return jsonify(error='Could not save the Slippi Dolphin path. Try again.'), 500
         return jsonify(ok=True)
     return jsonify(error='Not available in this build.'), 404
 

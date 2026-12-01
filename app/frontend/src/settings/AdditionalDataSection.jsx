@@ -8,6 +8,7 @@
 import { useState, useEffect } from 'react'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { api } from '../shared/transport/api'
+import { useGamePath } from '../shared/config/gamePaths'
 
 function formatBytes(bytes) {
   if (bytes === 0) return '0 B'
@@ -17,32 +18,31 @@ function formatBytes(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
-export default function AdditionalDataSection() {
-  const [textureStats, setTextureStats] = useState(null)
+export default function AdditionalDataSection({ active = true }) {
+  const [texture, setTexture] = useState(null)
+  const [revision, setRevision] = useState(0)
   const [showConfirmModal, setShowConfirmModal] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [message, setMessage] = useState({ text: '', type: '' })
 
-  const slippiPath = localStorage.getItem('slippi_dolphin_path') || ''
-
-  const fetchStats = () => {
-    // Fetch texture pack stats
-    if (slippiPath) {
-      api.get('/texture-pack/stats', { query: { slippiPath } })
-        .then(data => {
-          setTextureStats(data.stats)
-        })
-        .catch(err => console.error('Failed to fetch texture pack stats:', err))
-    }
-  }
+  const slippiPath = useGamePath('slippi')
+  const textureStats = texture?.path === slippiPath ? texture.stats : null
 
   useEffect(() => {
+    if (!active || !slippiPath) return
+    const request = new AbortController()
+    const fetchStats = async () => {
+      try {
+        const data = await api.get('/texture-pack/stats', { query: { slippiPath }, signal: request.signal })
+        if (!request.signal.aborted) setTexture({ path: slippiPath, stats: data.stats })
+      } catch (error) {
+        if (!request.signal.aborted) console.error('Failed to fetch texture pack stats:', error)
+      }
+    }
     fetchStats()
-
-    // Poll for updates every 5 seconds
     const interval = setInterval(fetchStats, 5000)
-    return () => clearInterval(interval)
-  }, [slippiPath])
+    return () => { request.abort(); clearInterval(interval) }
+  }, [active, slippiPath, revision])
 
   const handleClearTexturePack = () => {
     setShowConfirmModal(true)
@@ -57,11 +57,10 @@ export default function AdditionalDataSection() {
       const data = await api.post('/texture-pack/clear', { slippiPath })
 
       setMessage({ text: `Texture pack cleared! (${data.deletedCount} items removed)`, type: 'success' })
-      // Refresh stats
-      fetchStats()
-      setClearing(false)
+      setRevision(current => current + 1)
     } catch (err) {
       setMessage({ text: `Failed to clear: ${err.message}`, type: 'error' })
+    } finally {
       setClearing(false)
     }
   }

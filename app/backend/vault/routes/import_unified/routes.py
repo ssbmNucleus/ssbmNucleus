@@ -18,6 +18,7 @@ from pathlib import Path
 from flask import request, jsonify
 
 from core.rar_tools import rar_available
+from core.temporary_download import send_temporary_zip
 
 from . import import_bp
 from vault.importing.unified.detection import IMAGE_EXTS
@@ -50,6 +51,32 @@ def _batch_upload_name(files):
     stems = [Path(f.filename).stem for f in files]
     prefix = os.path.commonprefix(stems).rstrip(' _-()[]0123456789.')
     return (prefix if len(prefix) >= 2 else stems[0]) + '.zip'
+
+
+@import_bp.route('/api/mex/import/website-archive', methods=['GET'])
+def website_archive():
+    """Release the checked ZIP to the existing import and retry dialogs."""
+    from vault.importing.unified.normalize import normalized_upload
+    from vault.importing.unified.website_safety import download_archive, download_budget, inspect_archive
+
+    if request.method != 'GET':
+        return '', 405
+    fd, archive = tempfile.mkstemp(suffix='.zip')
+    os.close(fd)
+    try:
+        download_archive(request.args.get('url'), archive, user_agent='SSBM-Nucleus (desktop)')
+        budget = download_budget()
+        with normalized_upload(archive, request.args.get('filename') or 'mod.zip', budget=budget) as upload:
+            inspect_archive(upload.path, mod_type=request.args.get('type'), budget=budget)
+            if upload.path != archive:
+                os.replace(upload.path, archive)
+        return send_temporary_zip(archive, download_name='website-mod.zip')
+    except (ValueError, zipfile.BadZipFile, NotImplementedError, RuntimeError) as error:
+        Path(archive).unlink(missing_ok=True)
+        return jsonify({'success': False, 'error': _client_error(error)}), 400
+    except BaseException:
+        Path(archive).unlink(missing_ok=True)
+        raise
 
 
 @import_bp.route('/api/mex/import/file', methods=['POST'])

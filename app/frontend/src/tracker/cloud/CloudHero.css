@@ -61,7 +61,7 @@
   gap: var(--space-3) var(--space-4);
 }
 
-/* Patreon coral, the same as the Patreon row in Settings > Files & setup > Account: the
+/* Patreon coral, the same as the Patreon row in Settings > Account: the
    button says where it goes before it is pressed. */
 .cloud-hero-cta {
   display: inline-flex;

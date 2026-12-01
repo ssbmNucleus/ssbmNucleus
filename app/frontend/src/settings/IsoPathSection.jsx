@@ -1,119 +1,97 @@
-/**
- * IsoPathSection - Vanilla ISO path management
- *
- * Features:
- * - Browse for vanilla Melee ISO
- * - Verify ISO against MD5 hash
- * - Display verification status
- * - Persist path to localStorage
- */
-import { useState, useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { api } from '../shared/transport/api'
-import {
-  classifyIsoVerification, classifyIsoVerificationFailure, createIsoVerificationGate,
-} from './isoVerification'
+import { restoreAlternateGamePath, saveGamePath, useGamePath } from '../shared/config/gamePaths'
+import { classifyIsoVerification, classifyIsoVerificationFailure } from './isoVerification'
 
-export default function IsoPathSection({}) {
-  const [vanillaIsoPath, setVanillaIsoPath] = useState('')
-  const [isoMessage, setIsoMessage] = useState({ text: '', type: '' })
-  const [isoVerified, setIsoVerified] = useState(null) // null = not checked, true = valid, false = invalid
-  const [verifyingIso, setVerifyingIso] = useState(false)
-  const [verificationUnavailable, setVerificationUnavailable] = useState(false)
-  const verificationGate = useRef(createIsoVerificationGate())
-  const currentPath = useRef('')
+export default function IsoPathSection({ active = true }) {
+  const vanillaIsoPath = useGamePath('iso')
+  const [verification, setVerification] = useState(null)
+  const [operation, setOperation] = useState('')
+  const [notice, setNotice] = useState(null)
+  const [retry, setRetry] = useState(0)
+  const result = verification?.path === vanillaIsoPath ? verification : null
+  const verifyingIso = !!vanillaIsoPath && !result
+  const isoVerified = result?.status === 'valid' ? true : result?.status === 'invalid' ? false : null
+  const showNotice = (text, type, path = vanillaIsoPath) => setNotice({ text, type, path })
 
-  // Load vanilla ISO path from localStorage on mount and verify it
   useEffect(() => {
-    const savedPath = localStorage.getItem('vanilla_iso_path')
-    if (savedPath) {
-      setVanillaIsoPath(savedPath)
-      // Verify on load
-      verifyIso(savedPath)
-    }
-    return () => verificationGate.current.invalidate()
-  }, [])
-
-  const verifyIso = async (isoPath, { persistOnValid = false, clearInvalid = false } = {}) => {
-    const request = verificationGate.current.begin(isoPath)
-    currentPath.current = isoPath
-    setVerifyingIso(true)
-    setIsoVerified(null)
-    setVerificationUnavailable(false)
-
-    try {
-      const data = await api.post('/verify-iso', { isoPath })
-      if (!verificationGate.current.isCurrent(request, currentPath.current)) return
-      const result = classifyIsoVerification(data)
-      if (result.status === 'valid') {
-        if (persistOnValid) localStorage.setItem('vanilla_iso_path', isoPath)
-        setIsoVerified(true)
-        setIsoMessage({ text: result.message, type: 'success' })
-      } else {
-        setIsoVerified(false)
-        setIsoMessage({ text: result.message, type: 'error' })
-        if (clearInvalid) {
-          setVanillaIsoPath('')
+    if (!active || !vanillaIsoPath) return
+    const request = new AbortController()
+    setVerification(null)
+    api.post('/verify-iso', { isoPath: vanillaIsoPath }, { signal: request.signal })
+      .then(classifyIsoVerification)
+      .then(outcome => {
+        if (!request.signal.aborted) setVerification({ ...outcome, path: vanillaIsoPath })
+      })
+      .catch(error => {
+        if (!request.signal.aborted) {
+          setVerification({ ...classifyIsoVerificationFailure(error), path: vanillaIsoPath, missing: error.status === 404 })
         }
-      }
-    } catch (err) {
-      if (!verificationGate.current.isCurrent(request, currentPath.current)) return
-      const result = classifyIsoVerificationFailure(err)
-      setIsoVerified(null)
-      setVerificationUnavailable(true)
-      setIsoMessage({ text: result.message, type: 'warning' })
-    } finally {
-      if (verificationGate.current.isCurrent(request, currentPath.current)) {
-        setVerifyingIso(false)
-      }
-    }
-  }
+      })
+    return () => request.abort()
+  }, [active, vanillaIsoPath, retry])
 
-  const handleBrowseIso = async () => {
-    if (!window.electron) {
-      setIsoMessage({ text: 'Electron API not available', type: 'error' })
-      return
-    }
-
+  const chooseIso = async (find = false) => {
+    setOperation(find ? 'find' : 'browse')
+    setNotice(null)
     try {
-      const isoPath = await window.electron.openIsoDialog()
-      if (isoPath) {
-        verificationGate.current.invalidate()
-        currentPath.current = isoPath
-        setVanillaIsoPath(isoPath)
-        setIsoVerified(null)
-        setVerificationUnavailable(false)
-        setIsoMessage({ text: 'Verifying ISO...', type: '' })
-        await verifyIso(isoPath, { persistOnValid: true, clearInvalid: true })
+      if (find) {
+        if (await restoreAlternateGamePath('iso')) return
+        const detected = await api.get('/setup/auto-detect').catch(() => null)
+        if (detected?.slippiPath) {
+          saveGamePath('slippi', detected.slippiPath, { onlyIfUnset: true }).catch(() => {})
+        }
+        if (detected?.isoPath) {
+          const saved = await saveGamePath('iso', detected.isoPath).catch(() => null)
+          if (saved?.valid) {
+            setRetry(current => current + 1)
+            return
+          }
+        }
+        if (detected?.isoProblem) showNotice(detected.isoProblem.message, 'error')
       }
-    } catch (err) {
-      const result = classifyIsoVerificationFailure(err)
-      setVerificationUnavailable(true)
-      setIsoMessage({ text: result.message, type: 'warning' })
+      if (!window.electron?.openIsoDialog) throw new Error('Choosing a file needs the SSBM Nucleus app.')
+      const path = await window.electron.openIsoDialog()
+      if (!path) return
+      const outcome = classifyIsoVerification(await saveGamePath('iso', path))
+      if (outcome.status === 'valid') setRetry(current => current + 1)
+      else showNotice(outcome.message, 'error')
+    } catch (error) {
+      showNotice(classifyIsoVerificationFailure(error).message, 'warning')
+    } finally {
+      setOperation('')
     }
   }
 
-  const handleClearIsoPath = () => {
-    localStorage.removeItem('vanilla_iso_path')
-    verificationGate.current.invalidate()
-    currentPath.current = ''
-    setVanillaIsoPath('')
-    setIsoVerified(null)
-    setVerifyingIso(false)
-    setVerificationUnavailable(false)
-    setIsoMessage({ text: 'Vanilla ISO path cleared', type: 'success' })
+  const clearIso = async () => {
+    setOperation('clear')
+    try {
+      await saveGamePath('iso', '')
+      showNotice('Vanilla ISO path cleared', 'success', '')
+    } catch (error) {
+      showNotice(error.message, 'error')
+    } finally {
+      setOperation('')
+    }
   }
 
+  const busy = verifyingIso || !!operation
+  const verificationUnavailable = result?.status === 'unavailable'
+  const isoMessage = notice?.path === vanillaIsoPath ? notice : result && {
+    text: result.message,
+    type: verificationUnavailable ? 'warning' : isoVerified ? 'success' : 'error',
+  }
   return (
     <section className="settings-section">
       <h3>Vanilla ISO</h3>
       <p className="section-description">
-        Set the path to your vanilla Melee ISO. This is required for applying xdelta patches.
+        Choose your original NTSC 1.02 Melee ISO for Unlocked, project builds and xdelta patches.
       </p>
 
       <div className="iso-path-container">
         {vanillaIsoPath ? (
-          <div className={`iso-path-display ${isoVerified === true ? 'verified' : isoVerified === false ? 'invalid' : ''}`}>
+          <div className={`iso-path-display ${result?.missing ? 'missing' : isoVerified === true ? 'verified' : isoVerified === false ? 'invalid' : ''}`}>
             <span className="iso-status-icon">
               {verifyingIso ? '...' : isoVerified === true ? '✓' : isoVerified === false ? '✕' : '?'}
             </span>
@@ -121,8 +99,9 @@ export default function IsoPathSection({}) {
             <button
               className="iso-clear-button"
               onMouseEnter={playHoverSound}
-              onClick={() => { playSound('boop'); handleClearIsoPath(); }}
+              onClick={() => { playSound('boop'); clearIso(); }}
               title="Clear ISO path"
+              disabled={busy}
             >
               ×
             </button>
@@ -133,21 +112,27 @@ export default function IsoPathSection({}) {
         <button
           className="iso-browse-button"
           onMouseEnter={playHoverSound}
-          onClick={() => { playSound('boop'); handleBrowseIso(); }}
-          disabled={verifyingIso}
+          onClick={() => { playSound('boop'); chooseIso(); }}
+          disabled={busy}
         >
-          {verifyingIso ? 'Verifying...' : vanillaIsoPath ? 'Change' : 'Browse'}
+          {verifyingIso || operation === 'browse' ? 'Verifying...' : vanillaIsoPath && !result?.missing ? 'Change' : 'Browse'}
         </button>
+        {(!vanillaIsoPath || result?.missing) && (
+          <button className="iso-browse-button" onMouseEnter={playHoverSound} disabled={busy}
+            onClick={() => { playSound('boop'); chooseIso(true) }}>
+            {operation === 'find' ? 'Looking…' : 'Find ISO'}
+          </button>
+        )}
       </div>
 
-      {isoMessage.text && (
+      {isoMessage?.text && (
         <div className={`message ${isoMessage.type}`}>
           {isoMessage.text}
           {verificationUnavailable && vanillaIsoPath && (
             <button
               className="iso-browse-button"
-              onClick={() => verifyIso(vanillaIsoPath, { persistOnValid: true, clearInvalid: true })}
-              disabled={verifyingIso}
+              onClick={() => { setNotice(null); setRetry(current => current + 1) }}
+              disabled={busy}
             >
               Retry verification
             </button>

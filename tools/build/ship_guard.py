@@ -197,9 +197,9 @@ def _gates_table():
 
 def gate_ships_in_stable(name: str) -> bool:
     """True when packaged_off gate `name` is opened in stable builds of this platform all
-    the same (gates.release_features: Play once PLAY_IN_STABLE is True, Windows only).
-    build.bat then writes it into the packaged manifest as releaseFeatures, which
-    electron/main.js reads."""
+    the same (gates.release_features: Play once PLAY_IN_STABLE is True, on Windows and
+    Linux build hosts). build.bat and build-linux.sh then write it into the packaged
+    manifest as releaseFeatures, which electron/main.js reads."""
     return name.lower() in _gates_table().release_features()
 
 
@@ -884,7 +884,7 @@ def main(argv=None) -> int:
     p.add_argument("name", help="a gate name from app/backend/core/gates.py, e.g. assistant")
     p.add_argument("--stable", action="store_true",
                    help="exit 0 only if the gate is packaged_off but opened in stable builds all the "
-                        "same (gates.release_features; build.bat writes it as releaseFeatures)")
+                        "same (gates.release_features; build.bat and build-linux.sh write it as releaseFeatures)")
     p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser("scan", help="categorised inventory + release gate")

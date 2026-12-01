@@ -15,9 +15,8 @@ import math
 import struct
 from pathlib import Path
 
-import file_retry
-
 from .effect_model import EffectDat, EffectModelError
+from .helpers import write_dat
 
 
 MAGIC = b'NUCSIDEB'
@@ -303,9 +302,7 @@ def revert(raw):
 
 
 def _write(path, raw):
-    patch = path.with_name(path.name + '.patching')
-    patch.write_bytes(raw)
-    file_retry.replace(patch, path)
+    write_dat(path, raw)
 
 
 def install_mod(path, storage, mod):

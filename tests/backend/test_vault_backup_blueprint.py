@@ -17,7 +17,7 @@ import sys
 import time
 import zipfile
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from flask import Flask
@@ -643,6 +643,53 @@ def test_backup_then_restore_merge_round_trip(vault_env):
     assert (vault_env.storage_path / 'Fox' / 'fox-red.zip').read_bytes() == b'fox-data'
 
 
+@pytest.mark.parametrize('mode', ['merge', 'replace'])
+def test_backup_and_restore_keep_model_textures_beside_the_dae(vault_env, mode):
+    storage = vault_env.storage_path
+    model = 'models/gun_saved/gun_saved.dae'
+    _write_metadata(storage, {'characters': {'Fox': {'skins': [], 'extras': {'gun': [
+        {'id': 'gun_saved', 'type': 'model', 'model_file': model},
+    ]}}}})
+    dae_path = storage / 'Fox' / model
+    dae_path.parent.mkdir(parents=True)
+    dae_path.write_bytes(b'<COLLADA/>')
+    texture_path = dae_path.with_name('paint.png')
+    texture_path.write_bytes(b'texture bytes')
+    backup = vault_env.client.post('/api/mex/storage/backup')
+    assert backup.status_code == 200, backup.get_json()
+    backup_bytes = Path(backup.get_json()['path']).read_bytes()
+    dae_path.unlink()
+    texture_path.unlink()
+    _write_metadata(storage, {'characters': {}})
+
+    response = vault_env.client.post('/api/mex/storage/restore', data={
+        'mode': mode, 'file': (io.BytesIO(backup_bytes), 'backup.zip')})
+    assert response.status_code == 200, response.get_json()
+    assert _restore_done(vault_env) is not None, vault_env.socket.events
+    assert dae_path.read_bytes() == b'<COLLADA/>'
+    assert texture_path.read_bytes() == b'texture bytes'
+
+
+def test_vault_merge_skips_the_textures_of_a_model_it_keeps(vault_env):
+    entry = {'id': 'gun_kept', 'type': 'model', 'model_file': 'models/gun_kept/gun_kept.dae'}
+    catalog = {'characters': {'Fox': {'skins': [], 'extras': {'gun': [entry]}}}}
+    storage = vault_env.storage_path
+    dae = storage / 'Fox' / entry['model_file']
+    dae.parent.mkdir(parents=True)
+    dae.write_bytes(b'our model')
+    _write_metadata(storage, catalog)
+    backup = _make_backup_zip(catalog, {
+        dae.relative_to(storage).as_posix(): b'their model',
+        'Fox/models/gun_kept/paint.png': b'their texture',
+    })
+    response = vault_env.client.post('/api/mex/storage/restore', data={
+        'mode': 'merge', 'file': (backup, 'backup.zip')})
+    assert response.status_code == 200, response.get_json()
+    assert _restore_done(vault_env) is not None, vault_env.socket.events
+    assert dae.read_bytes() == b'our model'
+    assert not dae.with_name('paint.png').exists()
+
+
 # ---------------------------------------------------------------------------
 # Clear endpoint
 # ---------------------------------------------------------------------------
@@ -873,6 +920,28 @@ def test_export_replaces_the_file_the_user_chose_to_replace(vault_env, tmp_path)
     assert resp.status_code == 200, resp.get_json()
     with zipfile.ZipFile(chosen) as zf:
         assert json.loads(zf.read('metadata.json')) == {'bundles': [{'id': 'new'}]}
+
+
+def test_vault_backup_accepts_a_destination_that_resolves_to_a_network_share(vault_env, tmp_path, monkeypatch):
+    _write_metadata(vault_env.storage_path, {})
+    chosen = tmp_path / 'vault.zip'
+    resolve = Path.resolve
+
+    def resolve_mapped_drive(path, *args, **kwargs):
+        if path == chosen:
+            return PureWindowsPath('//example/share/vault.zip')
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', resolve_mapped_drive)
+    response = vault_env.client.post('/api/mex/storage/backup', json={'destination': str(chosen)})
+    assert response.status_code == 200, response.get_json()
+    assert zipfile.is_zipfile(chosen)
+
+    # Only the new selection export refuses paths that resolve off-machine.
+    response = vault_env.client.post('/api/mex/storage/costumes/export-selection', json={
+        'destination': str(chosen), 'skins': [{'character': 'Fox', 'skinId': 'blue'}],
+    })
+    assert response.status_code == 400, response.get_json()
 
 
 @pytest.mark.parametrize('destination, error', [

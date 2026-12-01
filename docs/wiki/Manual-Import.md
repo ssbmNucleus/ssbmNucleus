@@ -65,7 +65,7 @@ The same import button also accepts:
 - **custom character packages** (MexManager fighter ZIPs) — see [Custom Characters](Custom-Characters.md)
 - **custom stage packages**, including classic `stage.yml` packages, which are converted automatically — see [Custom Stages](Custom-Stages.md)
 - **menu mods** (CSS icon grids, backgrounds, doors, pause screens, HUD typefaces) — see [Menus And Select Screen Mods](Menus-And-Select-Screen-Mods.md)
-- **effect files** — an `Ef…Data.dat` (or a character's `Pl…dat` with editable effects) is read through the same offset system as the Extras editors; every effect it changes from vanilla becomes a mod in that character's Extras (one file recoloring both laser and shine yields two). A file that matches vanilla everywhere is refused rather than filed as an empty mod.
+- **effect files** — an `Ef…Data.dat` or fighter DAT can add several mods to a character's Extras. If Nucleus asks what to import, choose an individual Extra or a group of detected changes of the same kind. A file that matches vanilla everywhere is refused.
 
 ## Good Packaging
 

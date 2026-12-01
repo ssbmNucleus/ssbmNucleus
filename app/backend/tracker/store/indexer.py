@@ -1,6 +1,6 @@
 """SQLite replay index for nucleOME mode.
 
-Scans the Slippi replay directory (a ``replay_scan`` job: from Replays, or
+Scans the listed replay directories (a ``replay_scan`` job: from Replays, or
 from the cloud loop when automatic processing is on) into
 storage/nucleome.db, incrementally: files are re-parsed only when their
 (mtime, size) changed, or once when their row was written by an older parser
@@ -9,10 +9,13 @@ that this one improves on (PARSE_BASIS), and rows for deleted files are pruned.
 import json
 import os
 import sqlite3
+import stat
 import threading
+from pathlib import Path
 
 from core import jobs
 from core.config import STORAGE_PATH
+from . import backup, identity
 from .pass_progress import PassProgress
 from .slp_meta import (GS_NAMES_VERSION, PLAYER_TYPE_HUMAN, SlpParseError,
                        game_start_names, parse_slp, read_final_state)
@@ -37,6 +40,7 @@ DB_PATH = STORAGE_PATH / "nucleome.db"
 # A scan is a job (core/jobs.py). It runs every ten minutes under the cloud
 # loop and owns nothing to put back, so its records stay in memory.
 SCAN_KIND = "replay_scan"
+SCAN_START_LOCK = threading.RLock()
 jobs.register_kind(SCAN_KIND, label="Replay scan", keep=5)
 
 # The parser basis each games row was written under (games.parse_basis; NULL
@@ -163,20 +167,28 @@ def connect():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     path = str(DB_PATH)
-    if path not in _initialized_paths:
-        with _init_lock:
-            if path not in _initialized_paths:
-                _init_schema(conn)
-                _initialized_paths.add(path)
+    try:
+        if path not in _initialized_paths or not _has_delete_guard(conn):
+            with _init_lock:
+                if path not in _initialized_paths or not _has_delete_guard(conn):
+                    _init_schema(conn)
+                    _initialized_paths.add(path)
+    except BaseException:
+        conn.close()
+        raise
     return conn
+
+
+def _has_delete_guard(conn):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?",
+                        (backup.GAME_DELETE_GUARD,)).fetchone() is not None
 
 
 def parse_for_index(path):
     """parse_slp for the background scan, run in the scan_pool worker.
 
-    Returns (parsed, error) and never raises: an exception crossing the
-    process boundary would be indistinguishable from the pool itself failing
-    (see scan_pool), and the caller only ever stored the message.
+    Returns (parsed, error). An OSError signals an unreadable file, while a
+    string is a parse failure that can be stored with the file's stamp.
     """
     try:
         parsed = parse_slp(path)
@@ -186,8 +198,10 @@ def parse_for_index(path):
         # those games.
         if parsed.get("placements") is None or parsed.get("end_method") == 7:
             parsed["final_state"] = read_final_state(
-                path, parsed.get("last_frame"))
+                path, parsed.get("last_frame"), raise_io=True)
         return parsed, None
+    except OSError as e:
+        return None, e
     except SlpParseError as e:
         return None, str(e)
     except Exception as e:  # never let one weird file kill the scan
@@ -199,7 +213,11 @@ def reparse_for_index(path):
     (PARSE_BASIS), run in the scan_pool worker. (None, None) is "nothing to
     change": GameStart names nobody, as in every offline game, which so costs
     one small read instead of a parse."""
-    if not any(name or code for name, code in game_start_names(path).values()):
+    try:
+        names = game_start_names(path, raise_io=True)
+    except OSError as e:
+        return None, e
+    if not any(name or code for name, code in names.values()):
         return None, None
     return parse_for_index(path)
 
@@ -209,6 +227,7 @@ def _init_schema(conn):
     # later connections from taking even the brief journal-mode check lock.
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    backup.install_game_delete_guard(conn)
     # migrations (executescript only CREATEs; new columns need ALTER)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(games)")}
     if "final_state" not in cols:
@@ -337,6 +356,26 @@ def _forget_uploads(conn, game_id):
             conn.execute(f"DELETE FROM {table} WHERE game_id=?", (game_id,))
 
 
+def _delete_games(conn, paths):
+    if paths:
+        conn.create_function(backup.GAME_DELETE_AUTH, 0, lambda: 1)
+        conn.executemany("DELETE FROM games WHERE path=?", ((path,) for path in paths))
+
+
+def forget_replay_folder(conn, folder_key):
+    """Delete the folder's indexed games and their local data in the caller's transaction."""
+    games = [(row["id"], row["path"]) for row in conn.execute("SELECT id, path FROM games")
+             if folder_key in map(str, Path(identity.replay_path_key(row["path"])).parents)]
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # Most dependent rows cascade. These local references predate the foreign keys.
+    if "vault_shared_links" in tables:
+        conn.executemany("DELETE FROM vault_shared_links WHERE game_id=?", ((gid,) for gid, _ in games))
+    if "vault_hashes" in tables:
+        conn.executemany("DELETE FROM vault_hashes WHERE path=?", ((path,) for _, path in games))
+    conn.executemany("DELETE FROM kv WHERE key=?", ((f"stocks:{gid}",) for gid, _ in games))
+    _delete_games(conn, [path for _, path in games])
+
+
 def _version(text):
     try:
         return tuple(int(x) for x in (text or "").split("."))
@@ -385,7 +424,86 @@ def _store_reparse(conn, path, mtime, size, parsed):
     return False
 
 
-def _scan(job, replay_dir):
+def _replay_inventory(folder):
+    """Walk the same .slp tree without descending through links or junctions."""
+    files = {}
+    errors = []
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        try:
+            # Recheck ancestors before visiting each directory, even if they
+            # were safe when their children were first listed.
+            identity.check_replay_folder(directory)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    path = os.path.join(directory, entry.name)
+                    if entry.is_symlink():
+                        errors.append(f"Skipped linked replay path or junction: {path}")
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(path)
+                    elif entry.name.lower().endswith(".slp"):
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError as error:
+                            errors.append(str(error))
+                            continue
+                        if identity.is_replay_link(info):
+                            errors.append(f"Skipped linked replay path or junction: {path}")
+                        elif stat.S_ISREG(info.st_mode):
+                            files[path] = (info.st_mtime, info.st_size)
+        except (FileNotFoundError, NotADirectoryError) as error:
+            if directory == folder and not files:
+                return files, errors, True
+            errors.append(str(error))
+        except (OSError, ValueError) as error:
+            errors.append(str(error))
+    return files, errors, False
+
+
+def _collect_replays(known_keys, folders):
+    """Collect files and prune only under a complete, nonempty listed root."""
+    roots = {}
+    warnings = []
+    for value in folders:
+        try:
+            folder = identity.replay_folder_path(value)
+        except ValueError as error:
+            warnings.append(str(error))
+            continue
+        roots.setdefault(identity.replay_path_key(folder), folder)
+    indexed = {key: [] for key in roots}
+    for path, path_key in known_keys.items():
+        # If listed roots are nested, the most specific one decides whether
+        # its history can be pruned, even when the parent found other games.
+        for parent in Path(path_key).parents:
+            if (key := str(parent)) in indexed:
+                indexed[key].append(path)
+                break
+
+    seen = {}
+    prunable = {}
+    empty = []
+    for key, folder in roots.items():
+        files, errors, missing = _replay_inventory(folder)
+        for path, stamp in files.items():
+            seen.setdefault(identity.replay_path_key(path), (path, stamp))
+        if errors:
+            more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+            warnings.append(f"Could not scan all of {folder}: {errors[0]}{more}")
+        if not files and indexed[key]:
+            empty.append(folder)
+            if not errors:
+                reason = "is missing" if missing else "appears empty"
+                warnings.append(f"{folder} {reason}. Its indexed games were kept.")
+        elif not errors and not missing:
+            prunable[key] = indexed[key]
+    absent = {root: [path for path in paths if known_keys[path] not in seen]
+              for root, paths in prunable.items()}
+    return seen, absent, empty, warnings
+
+
+def _scan(job):
     # Inside the job, so a database that cannot open fails the scan instead
     # of leaving it running for the life of the backend (F-J-14).
     conn = connect()
@@ -393,50 +511,29 @@ def _scan(job, replay_dir):
         progress = PassProgress(job, "files", added=0, updated=0, removed=0, failed=0)
         known = {r["path"]: (r["mtime"], r["size"])
                  for r in conn.execute("SELECT path, mtime, size FROM games")}
-        todo = []  # (path, mtime, size, existed, reparse)
-        seen = set()
-        traversal_errors = []
-        def walk_error(error):
-            traversal_errors.append(error)
-
-        for root, _dirs, files in os.walk(replay_dir, onerror=walk_error):
-            for fn in files:
-                if not fn.lower().endswith(".slp"):
-                    continue
-                path = os.path.join(root, fn)
-                seen.add(path)
-                try:
-                    st = os.stat(path)
-                except OSError:
-                    continue
-                prior = known.get(path)
-                if prior is None or prior != (st.st_mtime, st.st_size):
-                    todo.append((path, st.st_mtime, st.st_size, prior is not None, False))
+        known_keys = {path: identity.replay_path_key(path) for path in known}
+        stored_paths = {key: path for path, key in known_keys.items()}
+        replay_dirs = [f["path"] for f in identity.replay_folders(conn, check_availability=False)]
+        seen, absent, empty, warnings = _collect_replays(known_keys, replay_dirs)
+        todo = []
+        for key, (path, stamp) in seen.items():
+            stored = stored_paths.get(key)
+            if known.get(stored) != stamp:
+                todo.append((path, stored, stamp, False))
         # Unchanged files whose rows an older parser wrote and this one can
         # improve. A row whose file this walk did not reach keeps its old
         # stamp and is looked at when a later walk reaches it.
-        queued = {item[0] for item in todo}
-        todo += [(path, *known[path], True, True) for path in _reparse_candidates(conn)
-                 if path in seen and path not in queued]
+        queued = {item[1] for item in todo}
+        for stored in _reparse_candidates(conn):
+            key = known_keys.get(stored)
+            if key in seen and stored_paths[key] == stored and stored not in queued:
+                todo.append((seen[key][0], stored, known[stored], True))
 
-        # os.walk otherwise suppresses enumeration failures. An incomplete
-        # traversal cannot prove that absent indexed paths were deleted.
-        removed_paths = [] if traversal_errors else [p for p in known if p not in seen]
-        warning = None
-        if traversal_errors:
-            first = traversal_errors[0]
-            warning = (f"directory traversal incomplete: {first}"
-                       + (f" (+{len(traversal_errors) - 1} more)"
-                          if len(traversal_errors) > 1 else ""))
-        progress.report(force=True, total=len(todo), removed=len(removed_paths))
-
-        for chunk_start in range(0, len(removed_paths), 500):
-            chunk = removed_paths[chunk_start:chunk_start + 500]
-            conn.executemany("DELETE FROM games WHERE path=?", [(p,) for p in chunk])
-        conn.commit()
+        progress.report(force=True, total=len(todo))
+        read_errors = []
 
         from . import scan_pool
-        for i, (path, mtime, size, existed, reparse) in enumerate(todo):
+        for i, (path, stored, (mtime, size), reparse) in enumerate(todo):
             # parsing is the expensive part -- off-process, so indexing a big
             # replay folder cannot make the app unresponsive
             # A file that crashes or hangs the worker is ScanFailed: recorded
@@ -444,42 +541,63 @@ def _scan(job, replay_dir):
             # not tried again until it changes). WorkerUnavailable is not the
             # file's fault and stops the pass, recording nothing.
             try:
+                info = identity.replay_path_stat(path)
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(f"Replay file is no longer a regular file: {path}")
                 parsed, error = scan_pool.run(
                     reparse_for_index if reparse else parse_for_index, path)
+            except ValueError as e:
+                parsed, error = None, OSError(str(e))  # path validation, including a newly linked ancestor
+            except OSError as e:
+                parsed, error = None, e
             except scan_pool.ScanFailed as e:
                 parsed, error = None, str(e)
-            if reparse:
+            if isinstance(error, OSError):
+                read_errors.append(f"Could not read replay file {path}: {error}")
+                # A read failure makes every listed ancestor incomplete.
+                for parent in Path(identity.replay_path_key(path)).parents:
+                    absent.pop(str(parent), None)
+                progress.add(failed=1)
+            elif reparse:
                 # a failed re-parse keeps the row the old parser wrote
-                if _store_reparse(conn, path, mtime, size, None if error else parsed):
+                if _store_reparse(conn, stored, mtime, size, None if error else parsed):
                     progress.add(updated=1)
                 elif error:
                     progress.add(failed=1)
             else:
-                game_id = _upsert_game(conn, path, mtime, size, parsed, error)
-                if existed:
+                game_id = _upsert_game(conn, stored or path, mtime, size, parsed, error)
+                if stored is not None:
                     _forget_uploads(conn, game_id)
                 if error:
                     progress.add(failed=1)
                 else:
-                    progress.add(**{"updated" if existed else "added": 1})
+                    progress.add(**{"updated" if stored is not None else "added": 1})
             progress.report(done=i + 1)
             if (i + 1) % 200 == 0:
                 conn.commit()
+        removed_paths = [path for paths in absent.values() for path in paths]
+        _delete_games(conn, removed_paths)
+        if empty != kv_get(conn, identity.EMPTY_REPLAY_FOLDERS_KEY, []):
+            kv_set(conn, identity.EMPTY_REPLAY_FOLDERS_KEY, empty)
         conn.commit()
+        progress.add(removed=len(removed_paths))
+        if read_errors:
+            more = f" (+{len(read_errors) - 1} more)" if len(read_errors) > 1 else ""
+            warnings.append(read_errors[0] + more)
         progress.report(force=True)
-        return {**progress.counts, "dir": replay_dir, "warning": warning}
+        return {**progress.counts, "warning": " ".join(warnings) or None}
     finally:
         conn.close()
 
 
-def start_scan(replay_dir):
+def start_scan():
     """Start a background scan: its job id, or None while one is running."""
-    try:
-        return jobs.start(SCAN_KIND, lambda job: _scan(job, replay_dir),
-                          params={"dir": replay_dir}, single=True,
-                          thread_name="nucleome-replay-scan")
-    except jobs.JobBusy:
-        return None
+    with SCAN_START_LOCK:
+        try:
+            return jobs.start(SCAN_KIND, _scan, single=True,
+                              thread_name="nucleome-replay-scan")
+        except jobs.JobBusy:
+            return None
 
 
 # ---------------------------------------------------------------------------

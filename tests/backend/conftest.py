@@ -16,7 +16,6 @@ Usage:
         resp = client.post('/api/mex/storage/...', json={...})
         assert vault.read()['characters']['Fox']['skins'] == [...]
 """
-import atexit
 import functools
 import os
 import shutil
@@ -25,7 +24,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 from flask import Flask
@@ -93,12 +92,170 @@ from tracker.store import indexer as tracker_indexer  # noqa: E402
 _REAL_CREDENTIAL_DBS = frozenset(
     os.path.normcase(os.path.abspath(core_config.STORAGE_PATH / name)) for name in ('nucleome.db',))
 
+
+# ---------------------------------------------------------------------------
+# The data folder. core.config points STORAGE_PATH, SCRATCH_PATH (and
+# tempfile and TMP/TEMP with it), OUTPUT_PATH and LOGS_PATH at the checkout's
+# own app/storage, app/scratch, app/output and app/logs when it is first
+# imported, and many modules copy those paths when they are imported
+# (`from core.config import STORAGE_PATH`, `XDELTA_PATH = STORAGE_PATH /
+# 'xdelta'`), some making the folder there and then. Patching core.config does
+# not move the copies, so a test that set its own root still read and wrote
+# the real one, and a full run left files in the checkout (issue 70). So:
+#   - before collection imports the test modules, the run moves to a data
+#     folder of its own under pytest's temp folder (pytest_sessionstart), and
+#     the folders modules make at import are made there;
+#   - each test gets its own storage, scratch, output and logs
+#     (private_data_folders), and every app module's copy of a path inside one
+#     of them follows it, as do tempfile and TMP/TEMP;
+#   - the vault fixtures point the copies at their own storage the same way.
+# The processor tools' log folder (NUCLEUS_LOGS_DIR) is the run's: their
+# logger opens its file once per process, so it cannot follow each test.
+# A few tests read real vanilla files from where the run started, read-only,
+# through tests/backend/checkout_vanilla.py.
 # Nothing should read nucleome.db while pytest collects, but if an import ever
-# does, it gets a throwaway database; private_nucleome_db below gives each test
-# its own.
-_collection_db_dir = tempfile.mkdtemp(prefix='nucleome-collect-')
-atexit.register(shutil.rmtree, _collection_db_dir, ignore_errors=True)
-tracker_indexer.DB_PATH = Path(_collection_db_dir) / 'nucleome.db'
+# does, it gets the run's throwaway one; private_nucleome_db below gives each
+# test its own.
+# ---------------------------------------------------------------------------
+
+#: The kinds of data folder, and the core.config path that names each.
+_CONFIG_PATHS = {'storage': 'STORAGE_PATH', 'scratch': 'SCRATCH_PATH',
+                 'output': 'OUTPUT_PATH', 'logs': 'LOGS_PATH'}
+
+
+def _folder_key(*parts):
+    return os.path.normcase(os.path.join(*parts))
+
+
+class _DataFolders:
+    def __init__(self, **folders):
+        #: Every data folder so far (the checkout's own first): normcased path -> kind.
+        self.roots = {}
+        #: (module name, attribute) of every app module copy of a path inside one of them -> whether it
+        #: named a folder when first seen (the module made it at import, so each test gets it made too).
+        self.copies = {}
+        self._scanned = {}          # module name -> id() of the module object last scanned
+        self._app = _folder_key(str(APP), '')
+        self.root = None            # this process's data folder, once the session starts
+        for kind, folder in folders.items():
+            self.learn(folder, kind)
+
+    def learn(self, folder, kind):
+        if not isinstance(folder, (str, os.PathLike)) or not os.path.isabs(folder):
+            return
+        key = _folder_key(str(Path(folder)))
+        if not self._app.startswith(_folder_key(key, '')):   # never app/ itself or a folder above it
+            self.roots[key] = kind
+
+    def place(self, path):
+        """(kind, parts below it) for a path inside a data folder, else None."""
+        parts = path.parts
+        for depth in range(len(parts), 0, -1):
+            kind = self.roots.get(_folder_key(*parts[:depth]))
+            if kind:
+                return kind, parts[depth:]
+        return None
+
+    def scan(self):
+        """Find the copies in app modules imported since the last scan."""
+        for name, module in list(sys.modules.items()):
+            if module is None or self._scanned.get(name) == id(module):
+                continue
+            if getattr(getattr(module, '__spec__', None), '_initializing', False):
+                continue            # another thread is still importing it: next time
+            self._scanned[name] = id(module)
+            file = getattr(module, '__file__', None)
+            if not isinstance(file, str) or not os.path.normcase(file).startswith(self._app):
+                continue
+            for attr, value in list(vars(module).items()):
+                if isinstance(value, PurePath) and (name, attr) not in self.copies and self.place(value):
+                    self.copies[(name, attr)] = Path(value).is_dir()
+
+    def point(self, monkeypatch, **folders):
+        """Point every copy inside a folder of a kind in `folders` at the same place in
+        folders[kind]; a scratch also becomes tempfile's folder and TMP/TEMP/TMPDIR. With
+        monkeypatch None it stays (the session's own folders), and the session's logs also
+        become NUCLEUS_LOGS_DIR."""
+        set_attr = setattr if monkeypatch is None else monkeypatch.setattr
+        set_env = os.environ.__setitem__ if monkeypatch is None else monkeypatch.setenv
+        for kind, folder in folders.items():
+            self.learn(folder, kind)
+        self.scan()
+        for (name, attr), made in list(self.copies.items()):
+            module = sys.modules.get(name)
+            value = getattr(module, attr, None)
+            place = self.place(value) if isinstance(value, PurePath) else None
+            if place is None or place[0] not in folders:
+                continue
+            target = folders[place[0]].joinpath(*place[1])
+            if made:
+                target.mkdir(parents=True, exist_ok=True)
+            if value != target:
+                set_attr(module, attr, target)
+        if 'scratch' in folders:
+            set_attr(tempfile, 'tempdir', str(folders['scratch']))
+            for key in ('TMP', 'TEMP', 'TMPDIR'):
+                set_env(key, str(folders['scratch']))
+        if 'logs' in folders and monkeypatch is None:
+            os.environ['NUCLEUS_LOGS_DIR'] = str(folders['logs'])
+
+    @staticmethod
+    def make(folder):
+        """A data folder of each kind inside `folder`: {kind: path}."""
+        made = {kind: folder / kind for kind in _CONFIG_PATHS}
+        for path in made.values():
+            path.mkdir(parents=True, exist_ok=True)
+        return made
+
+    def start(self, root):
+        """The session's data folder: what modules imported from now on (collection) copy."""
+        self.root = Path(root)
+        self.point(None, **self.make(self.root))
+
+    def finish(self):
+        """At a test's end, while its own patches still stand: learn the folders it set itself
+        and the modules it imported."""
+        for kind, attr in _CONFIG_PATHS.items():
+            self.learn(getattr(core_config, attr, None), kind)
+        self.learn(tempfile.tempdir, 'scratch')
+        self.scan()
+
+    @staticmethod
+    def tidy(folder, test_id):
+        """Once every fixture is torn down (a test may have patched shutil or os): a test's
+        folder goes when no file was left in it; one that holds files says which test left them."""
+        try:
+            if any(path.is_file() for path in folder.rglob('*')):
+                (folder / 'test.txt').write_text(test_id + '\n', encoding='utf-8')
+                return
+        except OSError:
+            return
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+_DATA = _DataFolders(**{kind: getattr(core_config, attr) for kind, attr in _CONFIG_PATHS.items()})
+_TEST_FOLDER = pytest.StashKey[Path]()
+
+# Notes the storage the run starts with before the session moves core.config away from it.
+from tests.backend import checkout_vanilla  # noqa: E402
+
+
+def pytest_sessionstart(session):
+    """Before collection imports the test modules, which import most of the app."""
+    factory = getattr(session.config, '_tmp_path_factory', None)
+    if factory is not None:
+        _DATA.start(factory.getbasetemp() / 'nucleus-data')
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    try:
+        return (yield)
+    finally:
+        folder = item.stash.get(_TEST_FOLDER, None)
+        if folder is not None:
+            del item.stash[_TEST_FOLDER]
+            _DATA.tidy(folder, item.nodeid)
 
 
 @pytest.fixture(scope='session')
@@ -225,16 +382,41 @@ def nucleus_api_workspace_is_per_test():
 
 
 @pytest.fixture(autouse=True)
-def private_scratch(tmp_path_factory, monkeypatch):
-    """core.config.SCRATCH_PATH is the real app/scratch, shared by every
-    xdist worker and every run on this machine. The website quarantine reads it
-    at call time, and each process empties its quarantine folder on first use,
-    so one worker deleted the objects another worker was reading (PermissionError
-    on a delete-pending .bin). Each test gets its own folder, created only if
-    something writes there.
+def private_data_folders(request, tmp_path_factory, monkeypatch):
+    """Each test has a storage, scratch, output and logs of its own, never the checkout's app/storage,
+    app/scratch, app/output and app/logs (see _DataFolders): core.config's STORAGE_PATH, SCRATCH_PATH,
+    OUTPUT_PATH and LOGS_PATH, every app module's import-time copy of a path inside them, tempfile's
+    folder and TMP/TEMP/TMPDIR.
+
+    The scratch is shared by every xdist worker otherwise. The website quarantine reads it at
+    call time, and each process empties its quarantine folder on first use, so one worker
+    deleted the objects another worker was reading (PermissionError on a delete-pending .bin).
+    Both sit beside the test's tmp_path, on its drive: a temp file the app moves into the
+    Vault stays on one drive, as it does in the app's own data folder. A test's folder is
+    removed afterwards unless it left a file there.
     """
-    root = tmp_path_factory.getbasetemp() / 'scratch' / uuid.uuid4().hex
-    monkeypatch.setattr(core_config, 'SCRATCH_PATH', root)
+    if _DATA.root is None:      # this conftest was not loaded before the session started
+        _DATA.start(tmp_path_factory.getbasetemp() / 'nucleus-data')
+    folder = _DATA.root / 'tests' / uuid.uuid4().hex[:12]
+    request.node.stash[_TEST_FOLDER] = folder       # tidied by pytest_runtest_teardown
+    _DATA.point(monkeypatch, **_DATA.make(folder))
+    yield
+    _DATA.finish()
+
+
+@pytest.fixture
+def checkout_storage():
+    """The storage the run started with (checkout_vanilla.STORAGE). A test of the route itself
+    overrides it with a stand-in."""
+    return checkout_vanilla.STORAGE
+
+
+@pytest.fixture
+def checkout_vanilla_refs(monkeypatch, checkout_storage):
+    """For a test that needs real vanilla files: vanilla_refs also finds the reference files and
+    the recorded vanilla ISO of the storage the run started with, read-only, as the test did
+    before each test had a storage of its own (tests/backend/checkout_vanilla.py)."""
+    checkout_vanilla.route(monkeypatch, checkout_storage)
 
 
 @pytest.fixture(autouse=True)
@@ -247,6 +429,33 @@ def private_nucleome_db(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.getbasetemp() / 'nucleome'
     root.mkdir(exist_ok=True)
     monkeypatch.setattr(tracker_indexer, 'DB_PATH', root / f'{uuid.uuid4().hex}.db')
+
+
+@pytest.fixture(autouse=True)
+def no_real_slippi_account(monkeypatch):
+    """play.accounts looks for the Slippi Launcher's user.json, which on a developer's machine is
+    their real account file and holds its play key. No test reads it or copies it into a temp
+    folder: every test starts with no Slippi Launcher file, and one that needs an account points
+    `launcher_user_file` at a made-up file of its own.
+    """
+    from play import accounts
+    monkeypatch.setattr(accounts, 'launcher_user_file', lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_unlocked_settings(tmp_path_factory, monkeypatch):
+    """Tracker lists the replay folder chosen in a Nucleus Unlocked started outside Nucleus, from that
+    game's settings file under LOCALAPPDATA (XDG_DATA_HOME on Linux and macOS;
+    tracker/store/unlocked_replay_folder.py standalone_settings_file). On a developer's machine that is
+    their real game's file. Every test starts with a LOCALAPPDATA, XDG_DATA_HOME and home (HOME,
+    USERPROFILE: the fallback when XDG_DATA_HOME is unset) of its own that hold nothing; a test that needs
+    the file writes it there. The folder is never created here.
+    """
+    root = tmp_path_factory.getbasetemp() / 'unlocked-settings' / uuid.uuid4().hex
+    monkeypatch.setenv('LOCALAPPDATA', str(root / 'Local'))
+    monkeypatch.setenv('XDG_DATA_HOME', str(root / 'share'))
+    monkeypatch.setenv('HOME', str(root / 'home'))
+    monkeypatch.setenv('USERPROFILE', str(root / 'home'))
 
 
 @pytest.fixture(autouse=True)
@@ -372,6 +581,8 @@ def vault(tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, 'VAULT_BACKEND', 'json', raising=False)
     monkeypatch.setattr(core_config, 'VAULT_DB_PATH', storage / 'vault.db', raising=False)
     monkeypatch.setattr(core_config, 'VAULT_DUAL_WRITE', False, raising=False)
+    # And every module's import-time copy of the storage path (_DataFolders).
+    _DATA.point(monkeypatch, storage=storage)
     return VaultHarness(storage, monkeypatch)
 
 
@@ -388,6 +599,26 @@ def dual_backend(request, tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, 'VAULT_BACKEND', request.param, raising=False)
     # Test each backend in isolation; dual-write is covered by its own test.
     monkeypatch.setattr(core_config, 'VAULT_DUAL_WRITE', False, raising=False)
+    _DATA.point(monkeypatch, storage=storage)
     harness = VaultHarness(storage, monkeypatch)
     harness.backend = request.param
     return harness
+
+
+#: The Play test files written with the Windows stand-in client (melee_source.exe, the Windows feed).
+#: test_play_linux.py hands each rule its platform instead, and is not one of them.
+_WINDOWS_CLIENT_TESTS = frozenset({
+    'test_play_adding', 'test_play_client_feed', 'test_play_launch', 'test_play_managed', 'test_play_routes',
+    'test_play_routing', 'test_play_shelf',
+})
+
+
+@pytest.fixture(autouse=True)
+def _windows_client_tests_run_on_any_host(request, monkeypatch):
+    """Those files check the Windows client's rules, so the platform is Windows for them whatever
+    computer runs the tests (play/platforms.py host(); on Windows this changes nothing). What a test
+    asks about the running computer itself (client.supported, paths) is not touched."""
+    if request.module.__name__.rsplit('.', 1)[-1] in _WINDOWS_CLIENT_TESTS:
+        from play import platforms
+        monkeypatch.setattr(platforms, 'host', lambda: platforms.WINDOWS)
+    yield

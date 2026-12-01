@@ -4,8 +4,8 @@ Import Unified Blueprint package - Unified file import endpoint.
 Handles importing both character costumes and stage mods from ZIP/7z files,
 with auto-detection and slippi safety validation.
 
-The one route, /api/mex/import/file, is routes.py and registers on the
-`import_bp` blueprint defined here. The import engine behind it (detection,
+The upload and checked website download routes live in routes.py and register
+on the `import_bp` blueprint defined here. The import engine behind them (detection,
 normalization, the per-kind importers, archive dispatch) is
 vault/importing/unified/.
 

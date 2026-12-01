@@ -2,13 +2,16 @@
 
 Use Nucleus on your phone to browse the games you sync from desktop Tracker.
 The phone app and whole-library sync come with any paid Patreon tier, from
-**$5/month**. Open desktop **Settings → Cloud** and press **Link Patreon**: the
-card at the top shows what your account includes and the next step. A free
+**$5/month**. Open desktop **Settings → Account** and press **Link Patreon**.
+**Settings → Tracker → Cloud** shows what your account includes and the next step. A free
 Patreon membership is enough to share single replays (choose **Join**; a Follow
 is not a membership).
 
-You can also open **Mobile setup guide** in desktop **Settings → Cloud**, in the
-Cloud library card.
+Return to Nucleus after pledging or renewing in the browser to refresh **Account** and **Cloud**.
+During a paid grace period, **Renew on Patreon** is available in Cloud and your phone keeps syncing until the date shown.
+
+Until a phone has connected, desktop **Settings → Tracker → Cloud** lists these steps beside
+**Pair your phone**.
 
 ## Set Up Your Phone
 
@@ -18,13 +21,13 @@ Cloud library card.
    Choose **Add to Home Screen** from the browser's share or menu options, then
    close the browser.
 3. **Show the desktop QR code.** In desktop Tracker, go to
-   **Settings → Cloud** and press **Pair your phone**.
+   **Settings → Tracker → Cloud** and press **Pair your phone**.
 4. **Pair inside the phone app.** Open Nucleus from your phone's Home Screen.
    Tap **Scan pairing code**, allow camera access, and scan the QR code displayed
    on your desktop.
 5. **Let your games upload.** Keep desktop Nucleus open. Large replay libraries
    take time to upload; watch progress in the **Cloud library** card in
-   **Settings → Cloud**. If an upload has not started, choose **Sync now**.
+   **Settings → Tracker → Cloud**. If an upload has not started, choose **Sync now**.
 
 The desktop QR code hides after two minutes. If it disappears before you scan
 it, choose **Pair your phone** again. Once paired, the phone can refresh its library
@@ -41,7 +44,7 @@ It says so, with a link to renew; after renewing, syncing picks up again.
 
 ## Your Cloud Activity
 
-The Cloud activity card sits beside the Cloud library card in Settings → Cloud. It lists uploads
+The Cloud activity card sits beside the Cloud library card in Settings → Tracker → Cloud. It lists uploads
 by date and shared replay links from your connected account, including existing
 cloud history. The card initially shows up to 30 upload dates and 50 shared
 replays. Use Load more to see additional entries, or Refresh to update the lists.

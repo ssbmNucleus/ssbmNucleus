@@ -15,6 +15,7 @@
  * never lands on a later one.
  */
 
+import { readIsoPath } from '../../shared/config/gamePaths'
 import { useEffect, useRef, useState } from 'react'
 import { appConfirm } from '../../shared/ui/appDialogs'
 import { API_URL, backendMediaUrl } from '../../shared/config/config.js'
@@ -208,7 +209,7 @@ export function useXdeltaPatches({ onBundleImportSuccess }) {
 
   // Build ISO from patch
   const handleBuildXdeltaIso = async (patch) => {
-    const vanillaIsoPath = localStorage.getItem('vanilla_iso_path')
+    const vanillaIsoPath = readIsoPath()
 
     if (!vanillaIsoPath) {
       alert('No vanilla ISO path set. Please set it in Settings first.')
@@ -268,7 +269,7 @@ export function useXdeltaPatches({ onBundleImportSuccess }) {
       return
     }
 
-    const vanillaIsoPath = localStorage.getItem('vanilla_iso_path')
+    const vanillaIsoPath = readIsoPath()
     if (!vanillaIsoPath) {
       alert('No vanilla ISO path set. Please set it in Settings first.')
       return

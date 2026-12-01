@@ -1,7 +1,9 @@
 import './Settings.css'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { RECORD_MODE } from '../shared/config/recordMode'
-import { ASSISTANT_ENABLED } from '../shared/config/features'
+import { ASSISTANT_ENABLED, NUCLEOME_ENABLED, PLAY_ENABLED } from '../shared/config/features'
+import { settingsTabs, resolveSettingsSection } from './settingsNavigation'
+import TabList from './SettingsTabList'
 import BackupRestore from './BackupRestore'
 import StorageStatsSection from './StorageStatsSection'
 import AdditionalDataSection from './AdditionalDataSection'
@@ -18,81 +20,93 @@ import AccountSection from './AccountSection'
 import CreditsSection from './CreditsSection'
 import VaultSection from '../tracker/cloud/VaultSection'
 import StorageLocationSection from './StorageLocationSection'
+import ReplayFoldersSection from './ReplayFoldersSection'
 import McpSection from './McpSection'
 import ModelImportToolsSection from './ModelImportToolsSection'
 import CreationToolkitSection from './CreationToolkitSection'
+import StartggSection from './StartggSection'
+import ExportSkinsSection from './ExportSkinsSection'
 
-export default function Settings({ metadata, onOpenFirstRunSetup, mode = 'nucleus', section, onSectionChange }) {
-  // In nucleOME mode, hide the vault/ISO-workshop sections (backup/export,
-  // texture packs, storage stats) — they belong to the modding app.
-  // Paths, setup, account, sounds, Discord, updates apply to both modes.
-  const nucleome = mode === 'nucleome'
-  const [localSection, setLocalSection] = useState('general')
-  const panelId = useId()
-  // AI (owner 11-20: "it should have its own tab on the left ... like all the ai stuff"): connecting your own AI,
-  // the model import's download and the creation toolkit. Builds with the assistant only.
-  const aiTab = ASSISTANT_ENABLED && !RECORD_MODE
-  const groups = [
-    { id: 'general', label: 'General', cards: <>
+const tabs = settingsTabs({ assistant: ASSISTANT_ENABLED, tracker: NUCLEOME_ENABLED, unlocked: PLAY_ENABLED, record: RECORD_MODE })
+
+function SettingsPanel({ id, active, children }) {
+  return <section id={id} role="tabpanel" aria-labelledby={id + '-tab'} hidden={!active}
+    tabIndex={0} className="settings-category-panel">{children}</section>
+}
+
+export default function Settings({ metadata, onOpenFirstRunSetup, mode = 'nucleus', section, onSectionChange,
+  unlockedRef, visible = true }) {
+  const [localSection, setLocalSection] = useState(null)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const prefix = useId()
+  const requested = section === undefined ? localSection : section
+  const selected = resolveSettingsSection(mode, requested, tabs)
+  const [visited, setVisited] = useState(() => new Set())
+  useEffect(() => {
+    if (!visible) return
+    setVisited(current => current.has(selected.section) ? current : new Set([...current, selected.section]))
+  }, [selected.section, visible])
+
+  const select = id => { setLocalSection(id); onSectionChange?.(id) }
+  const shown = id => visible && selected.section === id
+  const cards = {
+    general: <>
       <VolumeSection />
-      {!RECORD_MODE && <UpdateSection />}<DiscordSection />
-      {!RECORD_MODE && <BugReportSection />}<CreditsSection />
-    </> },
-    { id: 'setup', label: 'Files & setup', cards: <>
-      {!RECORD_MODE && <AccountSection nucleome={nucleome} />}
-      <IsoPathSection /><SlippiPathSection />
-      <MeleeUnlockedSection />
+      {!RECORD_MODE && <UpdateSection />}
+      <DiscordSection />
+      {!RECORD_MODE && <BugReportSection />}
+      <CreditsSection />
+    </>,
+    setup: <>
+      <IsoPathSection active={shown('setup')} />
+      <SlippiPathSection active={shown('setup')} />
       <SetupSection onOpenFirstRunSetup={onOpenFirstRunSetup} />
-    </> },
-    ...(aiTab ? [{ id: 'ai', label: 'AI', cards: <>
-      <McpSection />
-      {/* The model import's own download: the assistant build gate, open to everyone (no entitlement). */}
-      <ModelImportToolsSection />
-      <CreationToolkitSection />
-    </> }] : []),
-    ...(nucleome ? [{ id: 'cloud', label: 'Cloud', cards: <VaultSection /> }] : []),
-    { id: 'storage', label: nucleome ? 'Storage' : 'Storage & backups', cards: <>
-      <StorageLocationSection />
-      {!nucleome && <><BackupRestore /><AdditionalDataSection />
-        <StorageStatsSection metadata={metadata} /><ClearStorageSection metadata={metadata} /></>}
-    </> },
-  ]
-  const selected = groups.some(group => group.id === (section ?? localSection)) ? (section ?? localSection) : 'general'
-  const selectSection = id => { setLocalSection(id); onSectionChange?.(id) }
-
-  const handleNavigationKey = event => {
-    const index = groups.findIndex(group => group.id === selected)
-    const next = event.key === 'ArrowDown' ? (index + 1) % groups.length
-      : event.key === 'ArrowUp' ? (index + groups.length - 1) % groups.length
-      : event.key === 'Home' ? 0 : event.key === 'End' ? groups.length - 1 : null
-    if (next === null) return
-    event.preventDefault()
-    selectSection(groups[next].id)
-    event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next]?.focus()
+    </>,
+    account: <><AccountSection active={shown('account')} />{NUCLEOME_ENABLED && <StartggSection />}</>,
+    storage: <><StorageLocationSection /><BackupRestore onBusyChange={setBackupBusy} /></>,
+    nucleus: <>
+      <MeleeUnlockedSection />
+      <ExportSkinsSection backupBusy={backupBusy} />
+      <AdditionalDataSection active={shown('nucleus')} />
+      <StorageStatsSection metadata={metadata} />
+      <ClearStorageSection metadata={metadata} />
+    </>,
+    ai: <><McpSection /><ModelImportToolsSection /><CreationToolkitSection /></>,
+    replays: <ReplayFoldersSection active={shown('replays')} />,
+    cloud: <VaultSection active={shown('cloud')} onOpenAccount={RECORD_MODE ? undefined : () => select('account')} />,
+    unlocked: <div ref={unlockedRef} />,
   }
+  const renderCards = id => (shown(id) || visited.has(id)) && (
+    <div className={'settings-category-cards' + (id === 'cloud' ? ' settings-cloud-cards' : '')}>{cards[id]}</div>
+  )
 
   return (
     <div className="settings-container">
       <div className="settings-content">
         <h2>Settings</h2>
-
         <div className="settings-layout">
-          <div className="settings-navigation" role="tablist" aria-label="Settings categories" aria-orientation="vertical">
-            {groups.map(group => <button key={group.id} type="button" role="tab"
-              id={`${panelId}-${group.id}-tab`} aria-controls={`${panelId}-${group.id}`}
-              aria-selected={selected === group.id} tabIndex={selected === group.id ? 0 : -1}
-              className="settings-category-button" onClick={() => selectSection(group.id)} onKeyDown={handleNavigationKey}>
-              {group.label}
-            </button>)}
-          </div>
+          <TabList items={tabs} selected={selected.tab} select={select} prefix={prefix} label="Settings categories" vertical />
           <div className="settings-panels">
-            {/* Keep cards mounted so switching categories preserves drafts and ongoing operations. */}
-            {groups.map(group => <section key={group.id} id={`${panelId}-${group.id}`} role="tabpanel"
-              aria-labelledby={`${panelId}-${group.id}-tab`} hidden={selected !== group.id} tabIndex={0}
-              className="settings-category-panel">
-              <h3 className="settings-category-heading">{group.label}</h3>
-              <div className={`settings-category-cards${group.id === 'cloud' ? ' settings-cloud-cards' : ''}`}>{group.cards}</div>
-            </section>)}
+            {tabs.map(tab => {
+              const active = selected.tab === tab.id
+              const subPrefix = prefix + '-' + tab.id
+              return (
+                <SettingsPanel key={tab.id} id={subPrefix} active={active}>
+                  {tab.sections ? (
+                    <>
+                      {tab.sections.length > 1 && <TabList items={tab.sections}
+                        selected={active ? selected.section : tab.sections[0].id}
+                        select={select} prefix={subPrefix} label={tab.label + ' settings'} />}
+                      {tab.sections.map(({ id }) => tab.sections.length > 1 ? (
+                        <SettingsPanel key={id} id={subPrefix + '-' + id} active={selected.section === id}>
+                          {renderCards(id)}
+                        </SettingsPanel>
+                      ) : renderCards(id))}
+                    </>
+                  ) : renderCards(tab.id)}
+                </SettingsPanel>
+              )
+            })}
           </div>
         </div>
       </div>

@@ -8,7 +8,7 @@
  * Hovering an image shows its buttons: the ones that write to it (replace,
  * retake, generate) along the bottom, Export -- save that one image to a file
  * -- along the top, so a tall row never covers a short one.
- * Footer: Export and Delete only. Close is the X, the overlay or Escape (editModalKeys.js: the name field keeps
+ * The footer holds file actions. Close is the X, the overlay or Escape (editModalKeys.js: the name field keeps
  * Escape only to revert an unsaved name). While the vault is not the page on screen (VaultActiveContext) the modal
  * is kept but not shown: it is portaled into .app-content, so it used to stay over the AI page and the other tabs.
  */
@@ -100,6 +100,11 @@ const Icon = {
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
       <polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line>
+    </svg>
+  ),
+  folder: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M3 17V5a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v3M3 17l3-7h15l-3 8H4a1 1 0 0 1-1-1Z" />
     </svg>
   ),
   // the same tray as `export`, arrow pointing in: save this one image out
@@ -303,6 +308,16 @@ export default function EditModal({
   const cspSrc = heldCspSrc || (displayCspUrl ? `${displayCspUrl}?t=${lastImageUpdate}` : null)
 
   const handleClose = () => { playSound('back'); onClose() }
+  const revealSkin = async () => {
+    playSound('boop')
+    try {
+      const result = await window.electron.revealVaultSkin(d.character, d.id)
+      if (!result.success) throw new Error(result.error)
+    } catch (err) {
+      playSound('error')
+      alert(`Could not show the skin in its folder. ${err.message}`)
+    }
+  }
 
   const modal = (
     <div className="edit-modal-fullscreen-overlay" onClick={handleClose} style={hidden ? { display: 'none' } : undefined}>
@@ -568,7 +583,6 @@ export default function EditModal({
           )}
         </div>
 
-        {/* Footer: only the two non-form actions */}
         <div className="edit-modal-actions edit-modal-actions--end">
           {isCostume && (
             /* Slippi verdict: click to expand Retest + override to the right */
@@ -634,12 +648,19 @@ export default function EditModal({
               )}
             </div>
           )}
-          <button className="edit-modal-action-btn edit-modal-action-btn--export" onClick={onExport} disabled={locked || renaming}>
-            {exporting ? <><span className="edit-modal-action-spinner"></span>Exporting...</> : <>{Icon.export}Export</>}
-          </button>
-          <button className="edit-modal-action-btn edit-modal-action-btn--delete" onClick={onDelete} disabled={locked || renaming}>
-            {deleting ? <><span className="edit-modal-action-spinner"></span>Deleting...</> : <>{Icon.trash}Delete</>}
-          </button>
+          <div className="edit-modal-file-actions">
+            {isCostume && window.electron?.revealVaultSkin && (
+              <button type="button" className="edit-modal-action-btn edit-modal-action-btn--cancel" onClick={revealSkin} disabled={locked}>
+                {Icon.folder}Show in Folder
+              </button>
+            )}
+            <button className="edit-modal-action-btn edit-modal-action-btn--export" onClick={onExport} disabled={locked || renaming}>
+              {exporting ? <><span className="edit-modal-action-spinner"></span>Exporting...</> : <>{Icon.export}Export</>}
+            </button>
+            <button className="edit-modal-action-btn edit-modal-action-btn--delete" onClick={onDelete} disabled={locked || renaming}>
+              {deleting ? <><span className="edit-modal-action-spinner"></span>Deleting...</> : <>{Icon.trash}Delete</>}
+            </button>
+          </div>
         </div>
 
         {/* In-game test overlay (progress / result / error) */}

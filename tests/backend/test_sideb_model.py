@@ -1,5 +1,6 @@
 """Static Phantasm model import is bounded, lossless and reversible."""
 import io
+import json
 import os
 import struct
 import subprocess
@@ -125,11 +126,15 @@ def test_stored_source_cannot_escape_storage(tmp_path):
 
 
 @pytest.fixture
-def api(vault, monkeypatch):
+def api(vault, monkeypatch, open_project):
     original = model_dat()
     monkeypatch.setattr(sm, 'COLOR_MODEL_SIGNATURE', sm.read_model(original).color_layout_signature())
     reference = vault.touch('test-base', 'files', 'PlFc.dat', data=original)
     target = vault.touch('project', 'files', 'PlFc.dat', data=original)
+    # Side-B Color installs into the data file the open project registers for Falco.
+    open_project(vault.touch('project', 'fixture.mexproj', data=b'{}'))
+    vault.touch('project', 'data', 'fighters', '000.json',
+                data=json.dumps({'name': 'Falco', 'files': {'fighterDataPath': 'PlFc.dat'}}).encode())
     monkeypatch.setattr(helpers, 'STORAGE_PATH', vault.storage)
     monkeypatch.setattr(effects, 'STORAGE_PATH', vault.storage)
     monkeypatch.setattr(helpers, 'get_project_files_dir', lambda: target.parent)

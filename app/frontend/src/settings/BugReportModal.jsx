@@ -9,6 +9,7 @@
  * form is replaced by an update prompt — the worker enforces the same rule
  * server-side (HTTP 426), so stale clients can't file already-fixed bugs.
  */
+import { useGamePath } from '../shared/config/gamePaths'
 import { useEffect, useRef, useState } from 'react'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { api, ApiError } from '../shared/transport/api'
@@ -29,7 +30,7 @@ export default function BugReportModal({ show, onClose }) {
   const cleanupRef = useRef(null)
 
   const { update } = useUpdateStatus()
-  const slippiPath = localStorage.getItem('slippi_dolphin_path') || ''
+  const slippiPath = useGamePath('slippi')
   // Known update from the background check, or one the server told us about.
   const pendingUpdate = update || gate
 
@@ -134,7 +135,7 @@ export default function BugReportModal({ show, onClose }) {
               </button>
             ) : (
               <p className="setup-section-note">
-                Use Settings → Updates to install the new version, then come back.
+                Use Settings → General → Updates to install the new version, then come back.
               </p>
             )}
             {error && <p className="update-status-error">{error}</p>}
@@ -152,7 +153,7 @@ export default function BugReportModal({ show, onClose }) {
             <p className="credits-modal-sub">
               What happened, and what were you doing when it happened? Your app
               logs are attached automatically (usernames and tokens are removed)
-              and go privately to the developer. Kept 90 days.
+              and go privately to the developer.
             </p>
             <textarea
               className="bugreport-description"

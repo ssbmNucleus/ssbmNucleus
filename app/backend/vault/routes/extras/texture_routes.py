@@ -201,7 +201,8 @@ def install_texture_extra():
             }), 404
 
         # Hue-shift every target texture of the extra (from vanilla refs)
-        apply_texture_extra_hue(character, extra_type, type_config, hue, dat_path)
+        with helpers.project_dat_lock(dat_path, files_dir):
+            apply_texture_extra_hue(character, extra_type, type_config, hue, dat_path)
 
         return jsonify({
             'success': True,

@@ -2,15 +2,15 @@
 
 import hashlib
 import json
-import re
 import shutil
 import tempfile
 import threading
-import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import requests
+
+from vault.importing.unified.website_safety import MAX_DOWNLOAD, download_archive
 
 from .website_exports import (ANY_MOD_REFUSAL, DOWNLOADABLE_TYPES, EXPORT_TYPES,
                               any_mod_download_enabled, assert_download_allowed, _default_variant,
@@ -21,7 +21,6 @@ from .website_receipts import NO_DUPLICATE_DETECTION, _completed_operation, _rec
 from .website_scope import _choice_destination, _declared_destinations, _pending_choice, _scope_refusal
 
 
-MAX_DOWNLOAD = 256 * 1024 * 1024
 _IMPORT_LOCK = threading.Lock()
 
 
@@ -271,89 +270,11 @@ def prepare_download(args, quarantine=True):
     return plan, preview
 
 
-ALLOWED_DOWNLOAD_HOSTS = ('media.ssbmnucleus.net', 'ssbmnucleus.net')
-REDIRECTS = (301, 302, 303, 307, 308)
-# The public API's counted download: it records the download for the creator,
-# then redirects once to the zip (or, with ?file=, one file) on the media host.
-_COUNTED_PATH = re.compile(r'/api/public/v1/mods/[1-9][0-9]{0,9}/download')
-_COUNTED_QUERY = re.compile(r'(?:file=[1-9][0-9]{0,9})?')
-
-
-def _check_download_url(url):
-    """HTTPS, one of our two hosts, no credentials, no port, no control bytes.
-
-    `_media` validates the URLs that come out of a post, but `_download` is
-    also handed the fixed `/export-nucleus` route and the artwork URLs, so the
-    check belongs at the fetch itself: this is the last point before bytes
-    arrive.
-    """
-    if not isinstance(url, str) or not url or any(ord(c) < 32 for c in url):
-        raise ValueError('That download link is not a Nucleus website address.')
-    parsed = urlsplit(url)
-    if (parsed.scheme != 'https' or parsed.username or parsed.password
-            or parsed.port is not None or parsed.hostname not in ALLOWED_DOWNLOAD_HOSTS):
-        raise ValueError('That download link is not a Nucleus website address.')
-    return url
-
-
-def _counted(url):
-    """True for the public API's counted download link, the one URL that may redirect."""
-    parsed = urlsplit(url)
-    return (parsed.hostname == 'ssbmnucleus.net' and not parsed.fragment
-            and bool(_COUNTED_PATH.fullmatch(parsed.path))
-            and bool(_COUNTED_QUERY.fullmatch(parsed.query)))
-
-
-def _redirect_target(response):
-    """Where a counted download sends us: the media host and nowhere else."""
-    location = response.headers.get('Location') or ''
-    try:
-        _check_download_url(location)
-    except ValueError:
-        location = ''
-    if urlsplit(location).hostname != 'media.ssbmnucleus.net':
-        raise ValueError('The website download was redirected elsewhere. Nothing was downloaded.')
-    return location
-
-
 def _download(url, destination, *, allowed=None):
-    # URLs come exclusively from a public post or a fixed export route, never
-    # from the model. Only the counted download link may redirect, exactly
-    # once, and only to the media host; every other redirect is refused.
-    _check_download_url(url)
     if allowed is not None:
         assert_download_allowed(allowed.get('selected'),
                                 whole_archive=allowed.get('whole_archive', False))
-    started = time.monotonic()
-    headers = {'User-Agent': user_agent()}
-    try:
-        response = requests.get(url, stream=True, timeout=(10, 30), allow_redirects=False,
-                                headers=headers)
-        if response.status_code in REDIRECTS and _counted(url):
-            with response:
-                target = _redirect_target(response)
-            response = requests.get(target, stream=True, timeout=(10, 30),
-                                    allow_redirects=False, headers=headers)
-        with response:
-            if response.status_code in REDIRECTS:
-                # A redirect off the media host (or a second hop) is exactly how
-                # an approved link would become a different object after the
-                # user said yes.
-                raise ValueError('The website download was redirected elsewhere. '
-                                 'Nothing was downloaded.')
-            if response.status_code != 200:
-                raise ValueError(f'The website download failed (HTTP {response.status_code}).')
-            if int(response.headers.get('Content-Length', 0)) > MAX_DOWNLOAD:
-                raise ValueError('This mod exceeds the 256 MB chat download limit. Download it from the website.')
-            size = 0
-            with open(destination, 'wb') as output:
-                for chunk in response.iter_content(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_DOWNLOAD or time.monotonic() - started > 180:
-                        raise ValueError('This download exceeded the chat size or time limit. Use the website for this mod.')
-                    output.write(chunk)
-    except requests.RequestException as exc:
-        raise ValueError('The mod download was interrupted. Nothing was imported.') from exc
+    download_archive(url, destination, user_agent=user_agent(), max_bytes=MAX_DOWNLOAD)
 
 
 def _import_archive(path, title, slippi_action='import_as_is', protocol_url=None,

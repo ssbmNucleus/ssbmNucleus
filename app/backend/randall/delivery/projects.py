@@ -215,40 +215,63 @@ def prepare_install(args):
                       'confirm_label': f"Install {len(selected)} costume{'s' if len(selected) != 1 else ''}"}
 
 
+_NANA_FIGHTER_ID = 11   # prepare_install installs a paired Nana as fighter 11
+
+
 def apply_install(args, plan):
+    """Install an approved plan. Each costume ships the portrait the Add button
+    would give it (core.active_portrait.prepare_install_zips): its active
+    alternate, else a render of a costume that has none. Those renders run before
+    `mexcli_lock` is taken, and the plan is checked again under it."""
     from mexcli.project import MexManager, MexManagerError
     from falcon_neutralize import convert_falcon_zip
+    from core.active_portrait import keep_rendered_portraits, prepare_install_zips
+    changed = 'The project or selected costumes changed. Request a fresh install review.'
     with state.mexcli_lock:
         if prepare_install(args)[0] != plan:
-            raise ValueError('The project or selected costumes changed. Request a fresh install review.')
-        path = _resolve(args['project_id'])
-        with tempfile.TemporaryDirectory(prefix='randall-install-') as scratch:
-            manifest, converted = {}, []
-            try:
-                for index, source in enumerate(plan['sources']):
-                    copy = Path(scratch) / f'{index}.zip'
-                    shutil.copyfile(source['path'], copy)
-                    if sha256_file(copy) != source['sha256']:
-                        raise ValueError('A costume changed while preparing the installation. Request a fresh review.')
-                    install = copy
-                    if source['character'] == 'C. Falcon':
-                        neutral = convert_falcon_zip(copy)
-                        if neutral:
-                            converted.append(neutral)
-                            install = neutral
-                    manifest.setdefault(str(source['fighter']), []).append(str(install))
-                mex = MexManager(str(config.MEXCLI_PATH), str(path))
+            raise ValueError(changed)
+    kept = []
+    with tempfile.TemporaryDirectory(prefix='randall-install-') as scratch:
+        manifest, temporary, jobs = {}, [], []
+        try:
+            for index, source in enumerate(plan['sources']):
+                copy = Path(scratch) / f'{index}.zip'
+                shutil.copyfile(source['path'], copy)
+                if sha256_file(copy) != source['sha256']:
+                    raise ValueError('A costume changed while preparing the installation. Request a fresh review.')
+                install = copy
+                if source['character'] == 'C. Falcon':
+                    neutral = convert_falcon_zip(copy)
+                    if neutral:
+                        temporary.append(neutral)
+                        install = neutral
+                character = 'Nana' if source['fighter'] == _NANA_FIGHTER_ID else source['character']
+                jobs.append((Path(source['path']), install, character))
+            portraits = prepare_install_zips(jobs, load_metadata(default={}), keep=kept)
+            for source, (_, install, _), portrait in zip(plan['sources'], jobs, portraits):
+                if portrait is not None:
+                    temporary.append(portrait)
+                    install = portrait
+                manifest.setdefault(str(source['fighter']), []).append(str(install))
+            with state.mexcli_lock:
                 try:
-                    result = mex.import_costumes(manifest)
-                except MexManagerError as exc:
-                    raise ValueError(f'Project installation failed. Inspect the project before retrying: {exc}') from exc
-            finally:
-                for temporary in converted:
-                    Path(temporary).unlink(missing_ok=True)
-                state.reload_mex_manager()
-        failed = result.get('totalFailed', 0)
-        return {'project_action': 'installed', 'project': plan['project'], 'project_changed': True,
-                'installed_count': result.get('totalImported', 0), 'failed_count': failed,
-                'per_fighter': result.get('perFighter', {}),
-                'installed_items': plan['items'] if not failed else [],
-                **({'error': f'{failed} costume(s) could not be installed. Inspect the project before retrying.'} if failed else {})}
+                    if prepare_install(args)[0] != plan:
+                        raise ValueError(changed)
+                    path = _resolve(args['project_id'])
+                    mex = MexManager(str(config.MEXCLI_PATH), str(path))
+                    try:
+                        result = mex.import_costumes(manifest)
+                    except MexManagerError as exc:
+                        raise ValueError(f'Project installation failed. Inspect the project before retrying: {exc}') from exc
+                finally:
+                    state.reload_mex_manager()
+        finally:
+            for path_ in temporary:
+                Path(path_).unlink(missing_ok=True)
+    keep_rendered_portraits(kept)
+    failed = result.get('totalFailed', 0)
+    return {'project_action': 'installed', 'project': plan['project'], 'project_changed': True,
+            'installed_count': result.get('totalImported', 0), 'failed_count': failed,
+            'per_fighter': result.get('perFighter', {}),
+            'installed_items': plan['items'] if not failed else [],
+            **({'error': f'{failed} costume(s) could not be installed. Inspect the project before retrying.'} if failed else {})}

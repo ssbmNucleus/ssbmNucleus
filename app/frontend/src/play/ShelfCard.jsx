@@ -2,15 +2,22 @@
  * ShelfCard - one game on the shelf: its picture (coverKind: the built-in Nucleus Unlocked game's is drawn
  * from the app's own logo and the game's name, Vanilla's is the user's disc banner, an added game's is its
  * cover), its name and one line (cardLine), what state it is in (playCards.js), and its Play
- * button, with the quieter menu and "where to play" beside it. With no game client installed the
- * built-in cards' button installs it (Install, then Installing 42%, then Play), and a newer client
- * shows as a quiet line under them (clientUpdate) that never stops Play. Names and descriptions
- * are rendered as text.
+ * button, with the quieter menu and "where to play" beside it. A game that cannot start yet because
+ * of setup the user can do has that step on the button instead of a disabled Play (cardState
+ * `action`): with no game client installed it installs it (Install, then Installing 42%, then
+ * Play), with no Melee ISO it finds or asks for it (Choose ISO), and with a newer managed client
+ * it updates it (Update). A game that crashed has
+ * "Send crash report" under its red line (usePlayCrashReport: it asks first, and sends once per
+ * crash). Names and descriptions are rendered as text.
  */
 import { useLayoutEffect, useRef, useState } from 'react'
+import LeftOutMods from './LeftOutMods'
 import { backendMediaUrl } from '../shared/config/config'
 import { playHoverSound } from '../shared/audio/sounds'
-import { bannerFit, cardLine, cardState, clientUpdate, coverKind, engineNote, percent } from './playCards'
+import {
+  APP_TOO_OLD, NUCLEUS_ID, bannerFit, cardLine, cardState, clientJobStatus, coverKind, crashButton, crashJobId, engineNote,
+  installJob, managedUpdate, pendingUpdateLine, percent, updateOfferLine,
+} from './playCards'
 
 /** The Nucleus Unlocked game's picture: the app's logo and the game's name in the header wordmark's style, banner-shaped like Vanilla's. */
 function NucleusArt() {
@@ -74,52 +81,93 @@ function Cover({ entry, coverVersion, badge }) {
   )
 }
 
-/** The quiet line about a newer client on a built-in card: never in the way of Play. */
-function UpdateLine({ update, onUpdate, onCancel }) {
-  if (update.busy) {
-    return (
-      <p className="play-card-update play-card-update--busy">
-        {update.label}{update.detail ? ` (${update.detail})` : ''}{' '}
-        <button type="button" className="play-link" onClick={onCancel}>Cancel</button>
-      </p>
-    )
-  }
+/** Under a crash message: send it to the developer (asks first), then Sent; a failure can be tried again. */
+function CrashReportLine({ report, onSend }) {
+  const button = crashButton(report)
   return (
-    <p className="play-card-update">
-      A newer Nucleus Unlocked is ready.{' '}
-      <button type="button" className="play-link" onMouseEnter={playHoverSound} onClick={onUpdate}>{update.label}</button>
-    </p>
+    <div className="play-card-crash">
+      <button type="button" className="btn-secondary play-crash-button" disabled={button.disabled}
+        onMouseEnter={playHoverSound} onClick={onSend}>
+        {button.label}
+      </button>
+      {button.error && <p className="play-card-crash-error" role="alert">{button.error}</p>}
+    </div>
   )
 }
 
 export default function ShelfCard({
-  entry, env, active, last, requestError, onPlay, onInstall, onUpdate, onCancelInstall, children, coverVersion,
+  entry, env, active, last, checking, verdict, requestError, onPlay, onInstall, onUpdate, onCancelInstall, children, coverVersion,
+  checkedManually, crash = null, setup = null, onCheckClient,
 }) {
   const [target, setTarget] = useState(null)
-  const card = cardState({ entry, env, active, last, target })
-  const update = clientUpdate({ entry, env })
-  const reason = requestError || card.reason
-  const state = requestError ? 'error' : card.state
+  const card = cardState({ entry, env, active, last, target, checking, verdict, requestError })
+  const quiet = card.state === 'unsupported' || card.state === 'checking-requirements'
+  const requestNotice = !quiet && !card.canPlay && card.state !== 'update-required' ? requestError?.message : null
+  const reason = requestNotice || card.reason
+  const state = requestNotice ? 'error' : card.state
   const engine = engineNote(entry)
   const line = cardLine(entry, card.target)
   const busy = state === 'launching' || state === 'running'
-  const installing = card.state === 'installing'
-  const installs = card.action === 'install'
+  const showClient = entry.id === NUCLEUS_ID && env.platform?.supported === true && env.client?.source !== 'dev'
+  const managed = showClient ? env.managed : null
+  const job = showClient ? installJob(env) : null
+  const update = showClient && env.client?.source === 'managed' && !job ? managedUpdate(env, verdict) : null
+  const offer = update?.offer
+  const checkedOffer = !job && (offer || managed?.available)
+  const appNotice = checkedOffer?.appTooOld ? APP_TOO_OLD(checkedOffer) : null
+  const cardShowsJob = card.state === 'installing' || card.state === 'updating'
+  const progress = cardShowsJob ? card.progress : job?.progress
+  const jobStatus = job && !cardShowsJob ? clientJobStatus(job) : null
+  const updating = card.state === 'updating' || jobStatus?.state === 'updating'
+  const updateNotice = update?.reason && !reason?.includes(update.reason) ? update.reason : null
+  const installError = !job && managed?.errorAction === 'install' && managed.error !== reason ? managed.error : null
+  const checkError = !job && managed?.checkError
+  const checkedAt = checkedManually && !job && !offer && !managed?.updateAvailable && !managed?.pending && !checkError
+    ? managed?.checkedAt : null
+  const steps = { ...setup, install: onInstall, update: onUpdate }
+  const step = steps[card.action]
+  const stepping = !!card.action && card.action !== 'play'
+  const crashId = crash ? crashJobId({ state, last }) : null
 
   return (
     <article className={`play-card play-card--${state}`} data-entry={entry.id}>
       <Cover entry={entry} coverVersion={coverVersion}
-        badge={busy ? (state === 'running' ? 'Playing' : 'Starting') : installing ? 'Installing' : null} />
+        badge={busy ? (state === 'running' ? 'Playing' : 'Starting') : card.state === 'installing' ? 'Installing' : null} />
       <div className="play-card-body">
         <h3 className="play-card-name" title={entry.name}>{entry.name}</h3>
-        {line && <p className="play-card-description">{line}</p>}
+        {quiet && <p className="play-card-description" role="status">{reason}</p>}
+        {!quiet && line && <p className="play-card-description">{line}</p>}
         {engine && <p className="play-card-engine">{engine}</p>}
-        {reason && <p className={`play-card-reason play-card-reason--${state}`} role={state === 'error' || state === 'crashed' || state === 'install-failed' ? 'alert' : undefined}>{reason}</p>}
-        {installing && (
+        <LeftOutMods items={entry.leftOut} collapsed />
+        <LeftOutMods items={entry.changed} heading="Changed" collapsed />
+        {!quiet && reason && <p className={`play-card-reason play-card-reason--${state}`} role={state === 'error' || state === 'crashed' || state === 'install-failed' ? 'alert' : undefined}>{reason}</p>}
+        {crashId && <CrashReportLine report={crash.byJob[crashId]} onSend={() => crash.send(crashId)} />}
+        {offer && <p className="play-card-reason">{updateOfferLine(offer)}</p>}
+        {updateNotice && <p className="play-card-reason">{updateNotice}</p>}
+        {appNotice && !reason?.includes(appNotice) && !updateNotice?.includes(appNotice) && (
+          <p className="play-card-reason play-card-reason--error" role="alert">{appNotice}</p>
+        )}
+        {offer && !offer.appTooOld && card.state !== 'update-required' && card.action !== 'install' && !checking && onUpdate && (
+          <p className="play-card-update">
+            <button type="button" className="play-secondary" onMouseEnter={playHoverSound} onClick={onUpdate}>Update</button>
+          </p>
+        )}
+        {installError && <p className="play-card-reason play-card-reason--error" role="alert">{installError}</p>}
+        {checkError && checkError !== reason && checkError !== updateNotice && (
+          <p className="play-card-reason" role="status">{checkError}</p>
+        )}
+        {checkedAt && <p className="play-card-reason" role="status">
+          Up to date (checked {new Date(checkedAt * 1000).toLocaleString()}).
+        </p>}
+        {managed?.pending && <p className="play-card-reason" role="status">{pendingUpdateLine(managed.pending)}</p>}
+        {jobStatus && <p className="play-card-reason">
+          {jobStatus.label} · {jobStatus.detail}
+        </p>}
+        {progress != null && (
           <>
             <div className="play-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100}
-              aria-valuenow={percent(card.progress)} aria-label="Installing Nucleus Unlocked">
-              <div className="play-progress-fill" style={{ width: `${percent(card.progress)}%` }} />
+              aria-valuenow={percent(progress)} aria-label={updating ? 'Updating Nucleus Unlocked' : 'Installing Nucleus Unlocked'}>
+              <div className="play-progress-fill" style={{ width: `${percent(progress)}%` }} />
             </div>
             {onCancelInstall && (
               <p className="play-card-update">
@@ -128,19 +176,22 @@ export default function ShelfCard({
             )}
           </>
         )}
-        {update && <UpdateLine update={update} onUpdate={onUpdate} onCancel={onCancelInstall} />}
       </div>
       <div className="play-card-actions">
-        {children?.({ target: card.target, setTarget })}
-        <button
+        {children?.({ target: card.target, setTarget, updateRequired: card.state === 'update-required' })}
+        {card.state === 'checking-requirements' && entry.id === NUCLEUS_ID && env.managed?.checkError
+          && !env.checkingClient && onCheckClient && (
+            <button type="button" className="btn-secondary" onClick={onCheckClient}>Retry check</button>
+        )}
+        {!quiet && <button
           type="button"
           className="btn-primary play-button"
-          disabled={installs ? !onInstall : !card.canPlay || busy}
+          disabled={stepping ? !step : !card.canPlay || busy}
           onMouseEnter={playHoverSound}
-          onClick={() => (installs ? onInstall() : onPlay(entry, card.target))}
+          onClick={() => (stepping ? step() : onPlay(entry, card.target))}
         >
           {card.label}
-        </button>
+        </button>}
       </div>
     </article>
   )

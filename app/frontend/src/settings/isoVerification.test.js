@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  classifyIsoVerification, classifyIsoVerificationFailure, createIsoVerificationGate,
+  classifyIsoVerification, classifyIsoVerificationFailure,
 } from './isoVerification.js'
 
 test('only an explicit MD5 mismatch is classified as an invalid ISO', () => {
@@ -41,14 +41,4 @@ test('HTTP and connection failures are verification unavailable', () => {
   const missing = classifyIsoVerificationFailure({ message: 'ISO file not found', status: 404 })
   assert.equal(missing.status, 'unavailable')
   assert.match(missing.message, /choose the file again/i)
-})
-
-test('a response for an older path cannot replace the current result', () => {
-  const gate = createIsoVerificationGate()
-  const oldRequest = gate.begin('old.iso')
-  const currentRequest = gate.begin('new.iso')
-  assert.equal(gate.isCurrent(oldRequest, 'new.iso'), false)
-  assert.equal(gate.isCurrent(currentRequest, 'new.iso'), true)
-  gate.invalidate()
-  assert.equal(gate.isCurrent(currentRequest, 'new.iso'), false)
 })

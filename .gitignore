@@ -49,3 +49,6 @@ ISO DUMPS/
 # Test scratch beside the backend tests, and local artifact campaigns (conftest ARTIFACT_ROOT)
 /tests/backend/.tmp*/
 /tests/artifacts/
+
+# A Nucleus Unlocked folder you built, for run.bat only (tools/dev/launch.cjs)
+tools/dev/client-folder.txt

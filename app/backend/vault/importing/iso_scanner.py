@@ -21,6 +21,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -40,7 +41,7 @@ from vault.importing.iso_costume_files import (SKIP_CHARACTERS, _character_from_
     _is_custom_fighter_file, _is_character_file, _ensure_dat_ext)
 from vault.importing.iso_known_hashes import (_md5_file, _load_vault_hashes,
     _load_vanilla_hashes, _slippi_fixed_hash)
-from vault.importing.iso_slot_art import _slot_asset, _build_stock_maps, _build_csp_maps
+from vault.importing.iso_slot_art import _slot_asset, _build_stock_maps, _build_csp_map_for_iso
 from vault.importing.iso_ice_climbers import _ic_key, _pair_ice_climbers
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,7 @@ class CandidateSkin:
     # Popo DAT (when the primary is Nana). None for non-paired skins.
     paired_dat_path: Optional[str] = None
     paired_costume_code: Optional[str] = None
+    source_filename: Optional[str] = None
 
 
 @dataclass
@@ -159,7 +161,7 @@ class ScanCandidates:
     stats: dict = field(default_factory=lambda: {
         'existing': 0, 'vanilla': 0, 'dupes': 0,
         'slippi_matched': 0, 'data_mod': 0, 'custom_fighter': 0,
-        'unknown': 0, 'errors': 0, 'preview_failed': 0,
+        'unknown': 0, 'errors': 0, 'preview_failed': 0, 'unpaired': 0,
         'stock_icons': 0,
         'total_files': 0,
     })
@@ -177,6 +179,7 @@ class ScanCandidates:
                     'costume_code': s.costume_code,
                     'csp_url': f"{csp_url_base}/{s.key}/csp" if s.csp_path else None,
                     'source_iso': s.source_iso,
+                    'source_filename': s.source_filename,
                     'dat_hash': s.dat_hash[:12],
                 }
                 for s in skins
@@ -205,8 +208,7 @@ def _validate_csp_preview(path: str | Path) -> tuple[bool, str]:
     """Reject renderer outputs that would create blank scan tiles.
 
     HSDRawViewer can occasionally produce a PNG even when the model viewport did
-    not actually render. The importer should not surface those as selectable
-    skins, because users then import entries that looked blank in the scan grid.
+    not actually render. The tile should show a placeholder in that case.
     Keep this conservative: reject fully transparent/tiny renders and solid
     full-frame images, but allow flat silhouettes such as Mr. Game & Watch.
     """
@@ -320,7 +322,7 @@ def _run_scan(job: ScanCandidates):
     extract_root = job.work_dir / "extracted"
     extract_root.mkdir(exist_ok=True)
 
-    extracted_count = 0
+    sources: dict[str, str] = {}
     for i, iso_path_str in enumerate(job.iso_paths):
         if job.job.should_stop():
             break
@@ -330,23 +332,21 @@ def _run_scan(job: ScanCandidates):
               f"Extracting {iso_path.name} ({i+1}/{len(job.iso_paths)})", pct,
               current=i + 1, total=len(job.iso_paths))
         dest = extract_root / iso_path.stem
-        if dest.exists():
-            # Reuse existing extraction
-            extracted_count += 1
-            continue
+        while dest.exists():
+            dest = dest.with_name(f'{dest.name} ({i + 1})')
         ok = _extract_iso(iso_path, dest)
         if not ok:
             shutil.rmtree(dest, ignore_errors=True)
             job.stats['errors'] += 1
             job.extraction_failures.append(iso_path.name)
         else:
-            extracted_count += 1
+            sources[dest.name] = iso_path_str
 
     if job.job.should_stop():
         job.job.check_stop()
         return
 
-    if not extracted_count:
+    if not sources:
         failed = ', '.join(job.extraction_failures)
         raise ValueError(f"Could not extract any selected ISO: {failed}. Check that the files are valid, unpacked ISO/GCM images.")
 
@@ -356,8 +356,6 @@ def _run_scan(job: ScanCandidates):
     vanilla_hashes = _load_vanilla_hashes()
     stock_maps = _build_stock_maps(extract_root, job.work_dir / "stocks")
     job.stats['stock_icons'] = sum(len(v) for v in stock_maps.values())
-    csp_maps = _build_csp_maps(extract_root, job.work_dir / "css_csps")
-    job.stats['css_csps'] = sum(len(v) for v in csp_maps.values())
 
     all_files: list[tuple[str, str]] = []  # (path, source_iso_stem)
     for iso_dir in extract_root.iterdir():
@@ -398,8 +396,6 @@ def _run_scan(job: ScanCandidates):
         if file_hash in seen_hashes:
             job.stats['dupes'] += 1
             continue
-        seen_hashes.add(file_hash)
-
         # Custom-fighter costume slots (PlQp*, ...) are NOT vanilla-char
         # skins: their content symbols still say e.g. Fox (cloned from
         # Fox), so the symbol-based identification below would misfile
@@ -423,18 +419,7 @@ def _run_scan(job: ScanCandidates):
                 )
                 continue
             character, symbol = parser.detect_character()
-            # Filename-prefix override: PlBoXX.dat and PlClXX.dat both
-            # carry an "ftDataBoy" symbol, so symbol-based detection tags
-            # wireframes as Young Link. The 2-char filename prefix is the
-            # authoritative signal — trust it when it disagrees.
             filename_character = _character_from_filename(fp)
-            if filename_character and filename_character != character:
-                logger.warning(
-                    f"[iso-scan][id] OVERRIDE {os.path.basename(fp)}: "
-                    f"symbol={symbol!r} said {character!r} but filename "
-                    f"prefix says {filename_character!r} — trusting filename"
-                )
-                character = filename_character
             if not character:
                 job.stats['unknown'] += 1
                 root_syms = [n.get('symbol') for n in parser.root_nodes][:5]
@@ -452,7 +437,7 @@ def _run_scan(job: ScanCandidates):
             continue
 
         # Drop characters the user has marked uninteresting.
-        if character in SKIP_CHARACTERS:
+        if character in SKIP_CHARACTERS or filename_character in SKIP_CHARACTERS:
             logger.info(
                 f"[iso-scan][id] SKIP {character} ({costume_code}) — in SKIP_CHARACTERS"
             )
@@ -462,12 +447,13 @@ def _run_scan(job: ScanCandidates):
             f"[iso-scan][id] {character:22} code={costume_code!r:14} "
             f"symbol={symbol!r} src={source!r}"
         )
+        if character not in ('Ice Climbers', 'Ice Climbers (Nana)'):
+            seen_hashes.add(file_hash)
         pre_candidates.append({
             'path': fp, 'hash': file_hash,
             'character': character, 'costume_code': costume_code,
             'source_iso': source, 'symbol': symbol,
-            'stock_path': _slot_asset(stock_maps.get(source, {}), fp, costume_code),
-            'csp_override': _slot_asset(csp_maps.get(source, {}), fp, costume_code),
+            'use_disc_csp': filename_character == character,
         })
 
     if job.job.should_stop():
@@ -475,18 +461,19 @@ def _run_scan(job: ScanCandidates):
         return
 
     # --- Phase 2b: pair Ice Climbers Popo + Nana by (source_iso, color suffix) ---
-    # Pool of EVERY Nana DAT in each ISO (incl. vanilla ones filtered out as
-    # candidates) so a modded Popo with an unchanged Nana still gets the
-    # correct same-colour Nana in its CSP instead of rendering solo.
-    nana_pool: dict[tuple, str] = {}
+    # Include unchanged Popo and Nana files so a modded half can be imported
+    # with the partner it actually plays alongside on the disc.
+    partner_pool: dict[tuple, str] = {}
     for fp, source in all_files:
-        if os.path.basename(fp).startswith('PlNn'):
+        prefix = os.path.basename(fp)[2:4].lower()
+        if prefix in ('pp', 'nn'):
             colour, slot = _ic_key({'path': fp})
-            nana_pool.setdefault((source, colour, slot), fp)
-    candidates = _pair_ice_climbers(pre_candidates, nana_pool)
+            partner_pool.setdefault((source, prefix, colour, slot), fp)
+    candidates = _pair_ice_climbers(pre_candidates, partner_pool)
 
     # --- Phase 3: Slippi-fixed hash check (against both vault AND vanilla) ---
     survivors: list[dict] = []
+    seen_skins = set()
     for i, c in enumerate(candidates):
         if job.job.should_stop():
             break
@@ -494,12 +481,34 @@ def _run_scan(job: ScanCandidates):
             pct = 52 + int((i / max(1, len(candidates))) * 18)
             _progress(job, 'slippi',
                   f"Slippi-fix check {i}/{len(candidates)}", pct, current=i, total=len(candidates))
+        paired_path = c.get('paired_path')
+        if c['character'] in ('Ice Climbers', 'Ice Climbers (Nana)') and not paired_path:
+            job.stats['unpaired'] += 1
+            continue
         fixed = _slippi_fixed_hash(c['path'])
-        if fixed and (fixed in vault_hashes or fixed in vanilla_hashes):
+        if not paired_path and fixed and (fixed in vault_hashes or fixed in vanilla_hashes):
             job.stats['slippi_matched'] += 1
             if fixed in vault_hashes and fixed not in vanilla_hashes:
                 _record_vault_match(job, vault_hashes[fixed], c['source_iso'])
             continue
+        identity = (fixed or c['hash'],)
+        if paired_path:
+            try:
+                raw_pair_hash = _md5_file(paired_path)
+            except OSError:
+                job.stats['errors'] += 1
+                continue
+            identity += (_slippi_fixed_hash(paired_path) or raw_pair_hash,)
+            if all(h in vault_hashes or h in vanilla_hashes for h in identity):
+                job.stats['slippi_matched'] += 1
+                for h in identity:
+                    if h in vault_hashes and h not in vanilla_hashes:
+                        _record_vault_match(job, vault_hashes[h], c['source_iso'])
+                continue
+        if identity in seen_skins:
+            job.stats['dupes'] += 1
+            continue
+        seen_skins.add(identity)
         survivors.append(c)
 
     if job.job.should_stop():
@@ -513,13 +522,32 @@ def _run_scan(job: ScanCandidates):
         _finalize(job)
         return
 
+    # Read portraits only for surviving, unambiguous disc filenames.
+    files_by_slot = Counter((source, os.path.basename(path).lower()) for path, source in all_files)
+    wanted_by_source: dict[str, set[str]] = {}
+    for c in survivors:
+        source = c['source_iso']
+        name = os.path.basename(c['path']).lower()
+        if c['use_disc_csp'] and files_by_slot[(source, name)] == 1:
+            wanted_by_source.setdefault(source, set()).add(name)
+    csp_maps = {
+        source: _build_csp_map_for_iso(extract_root / source, job.work_dir / 'css_csps' / source, names)
+        for source, names in wanted_by_source.items()
+    }
+    job.stats['css_csps'] = sum(map(len, csp_maps.values()))
+    for c in survivors:
+        name = os.path.basename(c['path']).lower()
+        c['stock_path'] = _slot_asset(stock_maps.get(c['source_iso'], {}), c['path'], c['costume_code'])
+        if c['use_disc_csp'] and files_by_slot[(c['source_iso'], name)] == 1:
+            c['csp_override'] = csp_maps.get(c['source_iso'], {}).get(name)
+
     # --- Phase 3b: Diet-family source detection ---
     # A Diet Melee-style ISO (hacked DOL entry point = injected engine
     # patches, plus at least one costume with stripped-texture materials)
     # authors its skins for the LOW-poly display its engine forces. Those
     # skins are repaired per-candidate in _build_candidate; see
     # shared/rendering/lowpoly_promote.py for the whole story.
-    job.diet_sources = _detect_diet_sources(job.iso_paths, survivors)
+    job.diet_sources = _detect_diet_sources(sources, survivors)
     if job.diet_sources:
         logger.info(
             f"[iso-scan] Diet-family ISO(s) detected: {sorted(job.diet_sources)} "
@@ -586,15 +614,15 @@ def _run_scan(job: ScanCandidates):
 
 
 
-def _detect_diet_sources(iso_paths, survivors) -> set[str]:
-    """Source-ISO stems that are Diet Melee-family builds: a hacked DOL entry
+def _detect_diet_sources(sources, survivors) -> set[str]:
+    """Source ISOs that are Diet Melee-family builds: a hacked DOL entry
     point (their injected engine patches boot before the game) AND at least
     one candidate costume carrying the stripped-texture fingerprint. The
     second condition keeps ordinary code-injected packs (20XX, Animelee, ...)
     out — their skins are authored for the normal high-poly display."""
     try:
         from shared.rendering import lowpoly_promote as lp
-        hacked = {Path(p).stem for p in iso_paths if lp.dol_entry_hacked(p)}
+        hacked = {source for source, path in sources.items() if lp.dol_entry_hacked(path)}
         if not hacked:
             return set()
         diet: set[str] = set()
@@ -680,7 +708,7 @@ def _build_candidate(idx: int, c: dict, skins_dir: Path, job: ScanCandidates) ->
             )
         except Exception as e:
             logger.warning(f"[iso-scan][csp][{worker}] paired DAT copy fail for {key}: {e}")
-            paired_dest = None
+            return None, 'copy_error'
 
     # Diet Melee-family skins are repaired on the staged copy, so the CSP
     # below and the eventual vault import both see the fixed file.
@@ -691,18 +719,18 @@ def _build_candidate(idx: int, c: dict, skins_dir: Path, job: ScanCandidates) ->
         _apply_diet_fix(paired_dest, c.get('paired_costume_code') or '',
                         diet_source, worker, character=c['character'])
 
-    csp_dest: Optional[Path] = None
-    csp_status = 'ok'
+    portrait = skin_folder / 'csp.png'
+    csp_dest = None
+    csp_status = 'no_output'
     try:
         # a modded ISO that ships its OWN CSS portrait for this slot (art
         # that differs from vanilla) contributes it directly — the pack's
         # authored look beats a fresh render of the model
         csp_override = c.get('csp_override')
-        if csp_override and os.path.exists(csp_override):
-            csp_dest = skin_folder / "csp.png"
-            shutil.copy2(csp_override, csp_dest)
-            csp_status = 'from_iso_css'
-        else:
+        if csp_override and _validate_csp_preview(csp_override)[0]:
+            shutil.copy2(csp_override, portrait)
+            csp_dest, csp_status = portrait, 'from_iso_css'
+        if csp_dest is None:
             # Serialize HSDRawViewer LAUNCHES so each gets a clean ~1.5s init
             # window, then render in parallel. Shared policy — see
             # shared/rendering/csp_concurrency.staggered_launch, which additionally
@@ -715,18 +743,12 @@ def _build_candidate(idx: int, c: dict, skins_dir: Path, job: ScanCandidates) ->
                     paired_dat_filepath=str(paired_dest) if paired_dest else None,
                 )
             if generated and os.path.exists(generated):
-                csp_dest = skin_folder / "csp.png"
-                shutil.move(generated, csp_dest)
-                ok, reason = _validate_csp_preview(csp_dest)
-                if not ok:
+                ok, reason = _validate_csp_preview(generated)
+                if ok:
+                    shutil.move(generated, portrait)
+                    csp_dest, csp_status = portrait, 'rendered'
+                else:
                     csp_status = f'invalid:{reason}'
-                    try:
-                        csp_dest.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    csp_dest = None
-            else:
-                csp_status = 'no_output'
     except Exception as e:
         csp_status = f'exception: {e}'
 
@@ -747,9 +769,8 @@ def _build_candidate(idx: int, c: dict, skins_dir: Path, job: ScanCandidates) ->
             'paired_costume_code': c.get('paired_costume_code'),
         })
         logger.warning(
-            f"[iso-scan][csp][{worker}] dropping {key}: preview failed ({csp_status})"
+            f"[iso-scan][csp][{worker}] {key} has no portrait ({csp_status})"
         )
-        return None, 'preview_failed'
 
     stock_dest: Optional[Path] = None
     stock_path = c.get('stock_path')
@@ -772,7 +793,8 @@ def _build_candidate(idx: int, c: dict, skins_dir: Path, job: ScanCandidates) ->
         source_iso=c['source_iso'],
         paired_dat_path=str(paired_dest) if paired_dest else None,
         paired_costume_code=c.get('paired_costume_code'),
-    ), None
+        source_filename=os.path.basename(c['path']),
+    ), 'preview_failed' if csp_dest is None else None
 
 
 def _finalize(scan: ScanCandidates):

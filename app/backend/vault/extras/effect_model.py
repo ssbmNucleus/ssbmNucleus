@@ -64,7 +64,6 @@ CONFIG SHAPE (extra_types.py)
 import io
 import logging
 import struct
-import file_retry
 import hashlib
 import uuid
 from pathlib import Path
@@ -893,9 +892,7 @@ def install_mod(dat_path, storage_dir, mod, type_config):
     dat_path = Path(dat_path)
     px = texels_from_mod(storage_dir, mod, type_config)
     patched = install_image(dat_path.read_bytes(), px, type_config)
-    tmp = dat_path.with_name(dat_path.name + '.patching')
-    tmp.write_bytes(patched)
-    file_retry.replace(tmp, dat_path)
+    helpers.write_dat(dat_path, patched)
     return dat_path
 
 
@@ -905,9 +902,7 @@ def revert_installed(dat_path, type_config):
     out, changed = revert_dat(dat_path.read_bytes(), type_config)
     if not changed:
         return False
-    tmp = dat_path.with_name(dat_path.name + '.patching')
-    tmp.write_bytes(out)
-    file_retry.replace(tmp, dat_path)
+    helpers.write_dat(dat_path, out)
     return True
 
 

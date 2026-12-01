@@ -4,7 +4,7 @@
  *   iso    : export
  *   patch  : export -> patch      (xdelta patch into the Patches library)
  *   bundle : export -> textures -> package   (texture-pack ISO, HD portraits, .ssbm)
- *   shelf  : export -> shelf      (the ISO onto Play's shelf; only offered when Play is on)
+ *   project: project              (install Vault mods into its own Unlocked game)
  *
  * Every step is one backend job (core/jobs.py). A run follows only the job its
  * current step started (`run.jobId`), so a job from an earlier run, or one this
@@ -16,11 +16,15 @@ export const PIPELINES = {
   iso: ['export'],
   patch: ['export', 'patch'],
   bundle: ['export', 'textures', 'package'],
-  shelf: ['export', 'shelf'],
+  project: ['project'],
 }
 
 // Where each step's result is kept on the run.
-const RESULT_KEY = { export: 'exported', patch: 'patch', textures: 'textures', package: 'bundle', shelf: 'shelf' }
+const RESULT_KEY = { export: 'exported', patch: 'patch', textures: 'textures', package: 'bundle', project: 'shelf' }
+
+export function projectShelfFields({ name, description, kitPath, gccBin }) {
+  return { project: 'current', name, description, kitPath, gccBin }
+}
 
 export function nextStep(action, step) {
   const steps = PIPELINES[action] || []

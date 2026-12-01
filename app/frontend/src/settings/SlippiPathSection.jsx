@@ -1,115 +1,83 @@
-/**
- * SlippiPathSection - Slippi Dolphin path management
- *
- * Features:
- * - Browse for Slippi Dolphin netplay folder
- * - Verify path against expected structure
- * - Display derived Dump/Load paths
- * - Persist path to localStorage
- */
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { api } from '../shared/transport/api'
+import { restoreAlternateGamePath, saveGamePath, useGamePath } from '../shared/config/gamePaths'
 
-export default function SlippiPathSection({}) {
-  const [slippiDolphinPath, setSlippiDolphinPath] = useState('')
-  const [slippiMessage, setSlippiMessage] = useState({ text: '', type: '' })
-  const [slippiVerified, setSlippiVerified] = useState(null)
-  const [verifyingSlippi, setVerifyingSlippi] = useState(false)
+export default function SlippiPathSection({ active = true }) {
+  const slippiDolphinPath = useGamePath('slippi')
+  const [verification, setVerification] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [operation, setOperation] = useState('')
+  const [retry, setRetry] = useState(0)
+  const result = verification?.path === slippiDolphinPath ? verification : null
+  const slippiVerified = result?.valid ?? null
+  const verifyingSlippi = !!slippiDolphinPath && !result
+  const showNotice = (text, type, path = slippiDolphinPath) => setNotice({ text, type, path })
 
-  // Load Slippi Dolphin path from localStorage on mount and verify it
   useEffect(() => {
-    const savedPath = localStorage.getItem('slippi_dolphin_path')
-    if (savedPath) {
-      setSlippiDolphinPath(savedPath)
-      // Verify on load
-      verifySlippiPath(savedPath)
-    }
-  }, [])
-
-  const verifySlippiPath = async (slippiPath) => {
-    setVerifyingSlippi(true)
-    setSlippiVerified(null)
-
-    try {
-      const data = await api.post('/settings/slippi-path/verify', { slippiPath })
-
-      setSlippiVerified(data.valid)
-      if (!data.valid) {
-        setSlippiMessage({
-          text: data.error || 'Invalid Slippi Dolphin path',
-          type: 'error'
-        })
-      }
-    } catch (err) {
-      setSlippiVerified(false)
-      setSlippiMessage({ text: `Verification failed: ${err.message}`, type: 'error' })
-    } finally {
-      setVerifyingSlippi(false)
-    }
-  }
-
-  const handleBrowseSlippi = async () => {
-    if (!window.electron) {
-      setSlippiMessage({ text: 'Electron API not available', type: 'error' })
-      return
-    }
-
-    try {
-      const selectedPath = await window.electron.selectDirectory()
-      if (selectedPath) {
-        setSlippiDolphinPath(selectedPath)
-        setSlippiMessage({ text: 'Verifying path...', type: '' })
-
-        // Verify the path
-        setVerifyingSlippi(true)
-        const data = await api.post('/settings/slippi-path/verify', { slippiPath: selectedPath })
-
-        if (data.valid) {
-          localStorage.setItem('slippi_dolphin_path', selectedPath)
-          window.dispatchEvent(new Event('nucleus:slippi-dolphin-path'))  // the MCP mirror (randall/assistant/mcpAccount.js)
-          setSlippiVerified(true)
-          setSlippiMessage({ text: 'Valid Slippi Dolphin path!', type: 'success' })
-          setTimeout(() => setSlippiMessage({ text: '', type: '' }), 3000)
-        } else {
-          setSlippiVerified(false)
-          setSlippiMessage({
-            text: data.error || 'Invalid path. Please select the Slippi netplay folder.',
-            type: 'error'
-          })
-          // Don't save invalid path
-          setSlippiDolphinPath('')
+    if (!active || !slippiDolphinPath) return
+    const request = new AbortController()
+    setVerification(null)
+    api.post('/settings/slippi-path/verify', { slippiPath: slippiDolphinPath }, { signal: request.signal })
+      .then(data => {
+        if (!request.signal.aborted) setVerification({ ...data, path: slippiDolphinPath })
+      })
+      .catch(error => {
+        if (!request.signal.aborted) {
+          setVerification({ path: slippiDolphinPath, valid: false, error: error.message, missing: error.data?.missing })
         }
-        setVerifyingSlippi(false)
+      })
+    return () => request.abort()
+  }, [active, slippiDolphinPath, retry])
+
+  const chooseSlippi = async (find = false) => {
+    setOperation(find ? 'find' : 'browse')
+    setNotice(null)
+    try {
+      if (find) {
+        if (await restoreAlternateGamePath('slippi')) return
+        const detected = await api.get('/setup/auto-detect').catch(() => null)
+        if (detected?.slippiPath) {
+          const saved = await saveGamePath('slippi', detected.slippiPath).catch(() => null)
+          if (saved?.valid) {
+            setRetry(current => current + 1)
+            return
+          }
+        }
       }
-    } catch (err) {
-      if (err.data) {
-        // backend answered success:false — the old code treated that like an
-        // invalid path: report it and don't keep the path
-        setSlippiVerified(false)
-        setSlippiMessage({ text: err.message || 'Invalid path. Please select the Slippi netplay folder.', type: 'error' })
-        setSlippiDolphinPath('')
-      } else {
-        setSlippiMessage({ text: `Error: ${err.message}`, type: 'error' })
-      }
-      setVerifyingSlippi(false)
+      if (!window.electron?.selectDirectory) throw new Error('Choosing a folder needs the SSBM Nucleus app.')
+      const path = await window.electron.selectDirectory()
+      if (!path) return
+      const saved = await saveGamePath('slippi', path)
+      if (!saved?.valid) throw new Error(saved?.error || 'Invalid path. Please select the Slippi netplay folder.')
+      setRetry(current => current + 1)
+      showNotice('Valid Slippi Dolphin path!', 'success', saved.path ?? path)
+    } catch (error) {
+      showNotice(error.message, 'error')
+    } finally {
+      setOperation('')
     }
   }
 
-  const handleClearSlippiPath = () => {
-    localStorage.removeItem('slippi_dolphin_path')
-    window.dispatchEvent(new Event('nucleus:slippi-dolphin-path'))  // the MCP mirror (randall/assistant/mcpAccount.js)
-    setSlippiDolphinPath('')
-    setSlippiVerified(null)
-    setSlippiMessage({ text: 'Slippi Dolphin path cleared', type: 'success' })
-    setTimeout(() => setSlippiMessage({ text: '', type: '' }), 3000)
+  const clearSlippi = async () => {
+    setOperation('clear')
+    setNotice(null)
+    try {
+      await saveGamePath('slippi', '')
+      showNotice('Slippi Dolphin path cleared', 'success', '')
+    } catch (error) {
+      showNotice(error.message, 'error')
+    } finally {
+      setOperation('')
+    }
   }
 
+  const slippiMessage = notice?.path === slippiDolphinPath ? notice : result?.error && { text: result.error, type: 'error' }
   return (
     <section className="settings-section">
       <h3>Slippi Dolphin</h3>
       <p className="section-description">
-        Set the path to your Slippi Dolphin netplay folder for texture pack generation.
+        Set the path to your Slippi Dolphin netplay folder for Dolphin playback and texture packs.
         <br />
         <span className="path-hint">
           {navigator.platform?.startsWith('Win')
@@ -120,7 +88,7 @@ export default function SlippiPathSection({}) {
 
       <div className="iso-path-container">
         {slippiDolphinPath ? (
-          <div className={`iso-path-display ${slippiVerified === true ? 'verified' : slippiVerified === false ? 'invalid' : ''}`}>
+          <div className={`iso-path-display ${result?.missing ? 'missing' : slippiVerified === true ? 'verified' : slippiVerified === false ? 'invalid' : ''}`}>
             <span className="iso-status-icon">
               {verifyingSlippi ? '...' : slippiVerified === true ? '✓' : slippiVerified === false ? '✕' : '?'}
             </span>
@@ -128,8 +96,8 @@ export default function SlippiPathSection({}) {
             <button
               className="iso-clear-button"
               onMouseEnter={playHoverSound}
-              onClick={() => { playSound('boop'); handleClearSlippiPath(); }}
-              title="Clear Slippi path"
+              onClick={() => { playSound('boop'); clearSlippi(); }}
+              title="Clear Slippi path" disabled={!!operation}
             >
               ×
             </button>
@@ -140,11 +108,17 @@ export default function SlippiPathSection({}) {
         <button
           className="iso-browse-button"
           onMouseEnter={playHoverSound}
-          onClick={() => { playSound('boop'); handleBrowseSlippi(); }}
-          disabled={verifyingSlippi}
+          onClick={() => { playSound('boop'); chooseSlippi(); }}
+          disabled={verifyingSlippi || !!operation}
         >
-          {verifyingSlippi ? 'Verifying...' : slippiDolphinPath ? 'Change' : 'Browse'}
+          {verifyingSlippi || operation === 'browse' ? 'Verifying...' : slippiDolphinPath && slippiVerified !== false ? 'Change' : 'Browse'}
         </button>
+        {(!slippiDolphinPath || slippiVerified === false) && (
+          <button className="iso-browse-button" onMouseEnter={playHoverSound}
+            disabled={verifyingSlippi || !!operation} onClick={() => { playSound('boop'); chooseSlippi(true) }}>
+            {operation === 'find' ? 'Looking…' : 'Find Slippi Dolphin'}
+          </button>
+        )}
       </div>
 
       {slippiVerified && slippiDolphinPath && (
@@ -160,7 +134,7 @@ export default function SlippiPathSection({}) {
         </div>
       )}
 
-      {slippiMessage.text && (
+      {slippiMessage?.text && (
         <div className={`message ${slippiMessage.type}`}>
           {slippiMessage.text}
         </div>

@@ -13,7 +13,7 @@ import { appAlert } from '../../shared/ui/appDialogs'
  * replay, crashed), the job's message is shown.
  *
  * Returns null when Play is off (the action is not offered), else
- * { available, reason, watch(game), refresh() }.
+ * { available, reason, checkingPath, watch(game), refresh() }.
  */
 const QUIET = new Set(['quit', 'started', 'unwatched'])
 
@@ -29,6 +29,8 @@ export function endedBadly(record) {
 export function useMuReplay(enabled) {
   const [status, setStatus] = useState(null)
   const [jobId, setJobId] = useState(null)
+  const [checkingPath, setCheckingPath] = useState(null)
+  const starting = useRef(false)
   const told = useRef(null)
   const job = useJob(jobId)
 
@@ -50,15 +52,21 @@ export function useMuReplay(enabled) {
   }, [job, jobId])
 
   const watch = useCallback(async (game) => {
+    if (starting.current) return
+    starting.current = true
+    setCheckingPath(game.path)
     try {
       const data = await api.post('/api/play/replay', { path: game.path })
       setJobId(data.job_id || null)
     } catch (err) {
       appAlert(err.message || 'Nucleus Unlocked could not play that replay.')
       refresh()
+    } finally {
+      starting.current = false
+      setCheckingPath(null)
     }
   }, [refresh])
 
   if (!enabled || !status) return null
-  return { ...status, watch, refresh }
+  return { ...status, checkingPath, watch, refresh }
 }

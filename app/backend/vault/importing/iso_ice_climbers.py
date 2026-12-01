@@ -10,6 +10,7 @@ import logging
 import os
 from typing import Optional
 from vault.importing.iso_costume_files import _split_costume_stem
+from vault.importing.iso_known_hashes import _md5_file
 
 logger = logging.getLogger(__name__)
 
@@ -49,19 +50,16 @@ def _ic_key(entry: dict) -> tuple[Optional[str], str]:
     if parts:
         colour = parts[1]
         slot += parts[2]
-    return colour, slot
+    return colour.title() if colour else None, slot
 
 
 def _pair_ice_climbers(pre_candidates: list[dict],
-                       nana_pool: Optional[dict] = None) -> list[dict]:
-    """Combine Popo + Nana DATs from the same (source_iso, color) into a single
-    paired 'Ice Climbers' candidate. Unmatched halves pass through as solo
-    entries — never silently dropped.
+                       partner_pool: Optional[dict] = None) -> list[dict]:
+    """Combine Popo + Nana DATs from the same disc into one candidate.
 
-    nana_pool maps (source_iso, color_suffix) -> Nana DAT path for EVERY Nana in
-    the ISO (incl. vanilla ones filtered out of candidates). It lets a modded
-    Popo whose Nana is unchanged still pair with the correct same-colour Nana,
-    instead of rendering a Nana-less solo CSP."""
+    The pool includes unchanged partners that were filtered out of candidates.
+    Unmatched halves are returned for the caller to count as skipped.
+    """
     popo = [c for c in pre_candidates if c['character'] == 'Ice Climbers']
     nana = [c for c in pre_candidates if c['character'] == 'Ice Climbers (Nana)']
     other = [c for c in pre_candidates
@@ -121,9 +119,9 @@ def _pair_ice_climbers(pre_candidates: list[dict],
     for p in unmatched_popo:
         pcolour, pslot = _ic_key(p)
         pool_nana = None
-        if nana_pool:
+        if partner_pool:
             for ecolour in _expected_nana_sufs(pcolour):
-                pool_nana = nana_pool.get((p['source_iso'], ecolour, pslot))
+                pool_nana = partner_pool.get((p['source_iso'], 'nn', ecolour, pslot))
                 if pool_nana:
                     break
         if not pool_nana:
@@ -139,6 +137,25 @@ def _pair_ice_climbers(pre_candidates: list[dict],
         )
         paired.append(out)
         pool_pairs += 1
+
+    # A disc may replace Nana alone. The unchanged Popo is still part of the
+    # skin and owns the CSS slot for the pair.
+    for key, n in list(nana_index.items()):
+        source, ncolour, slot = key
+        for pcolour in [p for p, colour in _POPO_TO_NANA_CODE.items() if colour == ncolour] + [ncolour]:
+            pool_popo = (partner_pool or {}).get((source, 'pp', pcolour, slot))
+            if not pool_popo:
+                continue
+            paired.append({
+                **n, 'character': 'Ice Climbers', 'path': pool_popo,
+                'hash': _md5_file(pool_popo),
+                'costume_code': os.path.splitext(os.path.basename(pool_popo))[0],
+                'paired_path': n['path'], 'paired_costume_code': n['costume_code'],
+                'use_disc_csp': True,
+            })
+            del nana_index[key]
+            pool_pairs += 1
+            break
 
     # Guessed pairing for ISOs where Popo/Nana don't share suffixes AND the ISO
     # has no same-colour Nana at all (e.g. Akaneia ships PlPpNr + PlPpBu +
@@ -159,6 +176,7 @@ def _pair_ice_climbers(pre_candidates: list[dict],
             out = dict(p)
             out['paired_path'] = n['path']
             out['paired_costume_code'] = n['costume_code']
+            out['use_disc_csp'] = False
             logger.info(
                 f"[iso-scan][ic] PAIR {p.get('costume_code')} <-> "
                 f"{n.get('costume_code')}  (suf mismatch, "
@@ -167,20 +185,17 @@ def _pair_ice_climbers(pre_candidates: list[dict],
             paired.append(out)
             guess_pairs += 1
         # Anything left over in popos beyond min(len(popos), len(nanas)) is
-        # truly unmatched — pair with a placeholder Nana=None so generate_csp
-        # falls through to solo render rather than dropping the skin entirely.
+        # truly unmatched. Leave these for the scan's skipped count.
         for p in popos[len(nanas):]:
             logger.info(
                 f"[iso-scan][ic] SOLO Popo {p.get('costume_code')!r} — no "
-                f"Nana left to guess-pair in source={source!r}, rendering solo"
+                f"Nana left to guess-pair in source={source!r}"
             )
             paired.append(dict(p))
         for n in nanas[len(popos):]:
-            # Lone Nana with no Popo at all: solo Nana — generate_csp's Ice
-            # Climbers path renders her solo when no pair_file is provided.
             logger.info(
                 f"[iso-scan][ic] SOLO Nana {n.get('costume_code')!r} — no "
-                f"Popo left to guess-pair in source={source!r}, rendering solo"
+                f"Popo left to guess-pair in source={source!r}"
             )
             paired.append(dict(n))
 
@@ -191,7 +206,7 @@ def _pair_ice_climbers(pre_candidates: list[dict],
         for n in nanas:
             logger.info(
                 f"[iso-scan][ic] SOLO Nana {n.get('costume_code')!r} — no "
-                f"unmatched Popo in source={source!r}, rendering solo"
+                f"unmatched Popo in source={source!r}"
             )
             paired.append(dict(n))
 

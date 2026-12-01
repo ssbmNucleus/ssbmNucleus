@@ -35,7 +35,7 @@ from vault.importing.unified.helpers import (
     sanitize_filename)
 from vault.importing.unified.characters import fix_ice_climbers_pairing, import_character_costume
 from vault.importing.unified.stages import import_stage_mod
-from vault.importing.unified.effects import _import_effect_mod
+from vault.importing.unified.effects import EFFECT_IMPORT_HINTS, _import_effect_mod
 from vault.importing.vanilla_stage_import import import_vanilla_stage_dats
 from vault.importing.unified.menu_import import (_MENU_HINT_TYPES, _located,
     _mnslchr_is_ambiguous, _import_background, _percent_result, _import_menu_by_hint)
@@ -173,6 +173,9 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
     its safety preflight already started spending.
     """
     from core.safe_extract import new_budget
+    if budget is None and mod_type in EFFECT_IMPORT_HINTS:
+        from .website_safety import download_budget
+        budget = download_budget()
     budget = budget or new_budget()
     # The archive on disk, not the upload name: .7z uploads are repacked to a
     # temp .zip at entry (route + container both convert), raw .dat/.usd get
@@ -180,6 +183,16 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
     is_zip = Path(temp_zip_path).suffix.lower() == '.zip'
 
     logger.info(f"=== UNIFIED IMPORT: {filename} (depth {depth}) ===")
+
+    if mod_type in EFFECT_IMPORT_HINTS:
+        _charge_archive(temp_zip_path, budget)
+
+    if mod_type == 'effect_group':
+        verdict = detect_content_type(temp_zip_path, filename, deep=True, budget=budget)
+        if verdict['type'] != 'effect':
+            return {'success': False, 'error': 'Choose a fighter DAT containing these Extras.'}, 400
+        return _import_detected_effects(temp_zip_path, filename, verdict['detail'], custom_title,
+                                        duplicate_action, selected_group=(character, effect_type))
 
     # EXPLICIT EFFECT ROUTING: If website told us this is an effect mod,
     # bypass auto-detection (which would misidentify the .dat as a costume)
@@ -400,6 +413,7 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
         # filters matching entries and keeps importing the rest.
         skipped_duplicate_count = 0
         skipped_duplicates = []
+        skipped_nana_hashes = {}
         if duplicate_action != 'import_anyway':
             # Run the check-and-backfill under one locked read-modify-write.
             # check_duplicate_skin caches computed dat_hash values onto
@@ -419,6 +433,9 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
                         existing_skin = check_duplicate_skin(char_info['character'], dat_hash, metadata)
                         if existing_skin:
                             duplicate_dat_files.add(char_info['dat_file'])
+                            if (duplicate_action == 'skip' and char_info['character'] == 'Ice Climbers'
+                                    and char_info.get('is_nana')):
+                                skipped_nana_hashes[char_info['dat_file']] = dat_hash
                             # Build CSP URL for preview
                             csp_url = f"/storage/{char_info['character']}/{existing_skin['id']}_csp.png"
                             duplicate_skins.append({
@@ -521,7 +538,7 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
         # Import each detected costume
         results = list(routed_special)
         fixed_count = 0
-        imported_skin_ids = {}  # Track actual skin IDs: costume_code -> skin_id
+        imported_skin_ids = {}  # Archive DAT path -> new Ice Climbers skin ID
         should_play_camera_sound = False
         for character_info in character_infos_sorted:
             logger.info(f"  - Importing {character_info['character']} - {character_info['color']}")
@@ -538,13 +555,14 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
                     'csp_source': result.get('csp_source')
                 })
                 # Track the actual skin ID that was created
-                if result.get('skin_id'):
-                    imported_skin_ids[character_info['costume_code']] = result['skin_id']
+                if character_info['character'] == 'Ice Climbers' and result.get('skin_id'):
+                    imported_skin_ids[character_info['dat_file']] = result['skin_id']
 
         # Post-process: Fix Ice Climbers pairing with actual skin IDs
         pairing_complete = None
         if any(ci.get('is_popo') or ci.get('is_nana') for ci in character_infos_sorted):
-            pairing_complete = bool(fix_ice_climbers_pairing(character_infos_sorted, imported_skin_ids))
+            pairing_complete = bool(fix_ice_climbers_pairing(
+                character_infos_sorted, imported_skin_ids, skipped_nana_hashes))
 
         message = f"Imported {len(results)} costume(s)"
         if fixed_count:

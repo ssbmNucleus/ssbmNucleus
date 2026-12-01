@@ -152,6 +152,72 @@ def _write_main_csp(storage_dir, skin, sd_bytes, hd_bytes=None, pose_name=None, 
     return True
 
 
+def skin_install_portrait(slug, entry, skin, skin_zip):
+    """The portrait a skin with none at all installs with. -> (png | None, rendered)
+
+    The install rule (core.active_portrait.install_portrait), with this
+    character's own pieces: the render is the skin in the character's default
+    pose, the way the Vault makes a skin's main portrait; the fallback is the
+    character's default skin portrait. Without one MexCLI saves the costume as
+    `csp: null` and the export shows Mario's first portrait for it (issue 71)."""
+    from core.active_portrait import install_portrait
+
+    def render():
+        dat_name, dat_bytes = _dat_from_zip_bytes(Path(skin_zip).read_bytes())
+        return _custom_pose_render_bytes(slug, dat_bytes, dat_name,
+                                         (entry or {}).get('default_pose'), scales=(1,)).get(1)
+
+    return install_portrait(render, lambda: default_skin_portrait(slug),
+                            label=f"{slug} skin {skin.get('id')}")
+
+
+def default_skin_portrait(slug):
+    """The portrait of a custom character's default (first) costume, or None."""
+    import json
+    char_dir = CUSTOM_CHARACTERS_PATH / slug
+    paths = []
+    try:
+        costumes = json.loads((char_dir / 'fighter.json').read_text(encoding='utf-8')).get('costumes') or []
+        dat = (costumes[0].get('file') or {}).get('fileName') if costumes else None
+        if dat:
+            paths.append(char_dir / 'costumes' / f'{Path(dat).stem}_csp.png')
+    except (OSError, ValueError, AttributeError):
+        pass  # no readable fighter.json: the scan-time portrait below
+    paths.append(char_dir / 'csp_0.png')
+    return next((p.read_bytes() for p in paths if p.is_file()), None)
+
+
+class _Unchanged(Exception):
+    """Leave the metadata as it was (metadata_transaction saves only on a clean exit)."""
+
+
+def keep_skin_portrait(slug, skin_id, png):
+    """File an install's render as the skin's main portrait, only while it still has
+    none (a csp.png in its zip, a main portrait file or an active alternate means
+    it has one, which is never changed). The skin zip is not touched. -> bool."""
+    from core.metadata import metadata_transaction
+    from core.active_portrait import _zip_has_csp
+    from vault.catalog.custom_characters import _active_csp_path_for_skin
+    skins_dir = CUSTOM_CHARACTERS_PATH / slug / 'skins'
+    try:
+        with metadata_transaction(default={}) as metadata:
+            entry = next((c for c in (metadata or {}).get('custom_characters', [])
+                          if c.get('slug') == slug), None) or {}
+            skin = next((s for s in entry.get('added_skins', []) if s.get('id') == skin_id), None)
+            skin_zip = skins_dir / (skin or {}).get('filename', '')
+            if not png or skin is None or not skin_zip.is_file() or _zip_has_csp(skin_zip) \
+                    or (skins_dir / _main_csp_filename(skin)).exists() \
+                    or _active_csp_path_for_skin(f'custom_characters/{slug}/skins', skin):
+                raise _Unchanged
+            _write_main_csp(skins_dir, skin, png, pose_name=entry.get('default_pose') or None)
+    except _Unchanged:
+        return False
+    except Exception as exc:  # noqa: BLE001 - the install already has its portrait
+        logger.warning(f"Could not file the install render on {slug} skin {skin_id}: {exc}")
+        return False
+    return True
+
+
 def _copy_existing_pose_alt_to_main(storage_dir, skin, pose_name):
     """Use an existing alternate for pose_name as the main CSP without new alts."""
     if not pose_name:

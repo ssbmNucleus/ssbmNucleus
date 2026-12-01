@@ -412,10 +412,7 @@ def test_a_connection_that_drops_partway_is_said_plainly(release, tmp_path):
 
 
 def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(release, tmp_path, monkeypatch):
-    # A real loopback server that sends half the ZIP and then stalls. The read is blocked in the socket,
-    # which another thread cannot wake on Windows: the body is read on a helper thread, so the Cancel is
-    # noticed within a fraction of a second, the partial file is already closed (it can be removed at
-    # once), and the abandoned reader ends on its own at the read timeout.
+    # A real loopback server sends half the ZIP and then waits for the client to close the connection.
     pytest.importorskip('requests')
     import threading
     import time
@@ -423,7 +420,7 @@ def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(relea
 
     zip_bytes = release[0]
     half = len(zip_bytes) // 2
-    stalled, release_server = threading.Event(), threading.Event()
+    stalled, disconnected = threading.Event(), threading.Event()
 
     class Stalls(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -436,10 +433,13 @@ def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(relea
             self.wfile.write(zip_bytes[:half])
             self.wfile.flush()
             stalled.set()
-            release_server.wait(20)
             try:
-                self.wfile.write(zip_bytes[half:])
-            except OSError:
+                self.connection.settimeout(4)
+                if not self.connection.recv(1):
+                    disconnected.set()
+            except ConnectionResetError:
+                disconnected.set()
+            except TimeoutError:
                 pass
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Stalls)
@@ -448,7 +448,7 @@ def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(relea
         port = server.server_address[1]
         src = client_feed.Source(f'http://127.0.0.1:{port}/latest.json', Key().public, 'http', '127.0.0.1',
                                  port, '/', True)
-        monkeypatch.setattr(client_feed.Fetcher, 'TIMEOUT', (5, 1.5))      # the read timeout, made short
+        monkeypatch.setattr(client_feed.Fetcher, 'TIMEOUT', (5, 5))
         stop, stopped_at = threading.Event(), []
 
         def cancel_once_stalled():
@@ -464,16 +464,59 @@ def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(relea
         assert done is False
         assert time.monotonic() - stopped_at[0] < 1.0
         target.unlink()                                  # closed already: removable at once, even on Windows
-        readers = [t for t in threading.enumerate() if t.name == 'client-download-reader']
-        assert readers                                   # still blocked on the stalled server
-        for reader in readers:
-            reader.join(1.5 + 3)
-            assert not reader.is_alive()                 # ended on its own at the read timeout
+        assert disconnected.wait(0.5)
         assert not target.exists()
     finally:
-        release_server.set()
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize('cancel', [False, True], ids=['deadline', 'cancel'])
+def test_a_read_can_close_the_socket_during_the_tls_handshake(cancel):
+    import socket
+    import threading
+    import time
+
+    waiting, stopped, disconnected = threading.Event(), threading.Event(), threading.Event()
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        listener.settimeout(3)
+        port = listener.getsockname()[1]
+        url = f'https://127.0.0.1:{port}/latest.json'
+        src = client_feed.Source(url, Key().public, 'https', '127.0.0.1', port, '/', True)
+
+        def stall_handshake():
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(3)
+                # Consume the TLS hello, then wait for closure without sending a ServerHello.
+                try:
+                    if peer.recv(4096):
+                        waiting.set()
+                        if cancel:
+                            stopped.set()
+                        while peer.recv(4096):
+                            pass
+                        disconnected.set()
+                except ConnectionResetError:
+                    disconnected.set()
+                except TimeoutError:
+                    pass
+
+        server = threading.Thread(target=stall_handshake, daemon=True)
+        server.start()
+        fetcher = client_feed.Fetcher(src, timeout=5)
+        began = time.monotonic()
+        read = lambda: fetcher.get_bytes(url, limit=1024, deadline=began + 0.5, should_stop=stopped.is_set)
+        if cancel:
+            assert read() is None
+        else:
+            with pytest.raises(client_feed.FeedError, match='took too long'):
+                read()
+        assert time.monotonic() - began < 0.85
+        assert waiting.is_set() and disconnected.wait(0.35)
+        server.join(0.35)
 
 
 def test_redirects_stay_on_the_trusted_origin(release, tmp_path):
@@ -703,3 +746,20 @@ def test_the_publisher_helper_writes_the_feed_the_app_reads(release, tmp_path):
     refused({'zip': {**sidecar['zip'], 'name': 'other.zip'}}, "names 'other.zip'")
     # The command it prints is the release tool's client mode, never run here.
     assert '--client-zip' in helper.release_command(Path('a.zip'), Path('a.manifest.json'), '0.9.3', '', True)
+
+
+def test_a_new_client_needs_the_app_it_ships_with():
+    sys.path.insert(0, str(APP.parent / 'tools' / 'build'))
+    try:
+        import client_feed as helper
+    finally:
+        sys.path.pop(0)
+    helper.require_its_app('0.10.1', '0.10.1')
+    helper.require_its_app('0.10.1', '0.10.1-play-preview.2')       # a prerelease tag on the app is ignored
+    for other in ('0.10.0', '0.10.2', '0.10', 'latest'):              # older, newer, or not a version
+        with pytest.raises(SystemExit, match=r'needs the app it ships with: --min-app-version 0\.10\.1'):
+            helper.require_its_app(other, '0.10.1')
+    # Both publish paths run the check before building the feed.
+    for script in ('client_feed.py', 'release_to_r2.py'):
+        source = (APP.parent / 'tools' / 'build' / script).read_text(encoding='utf-8')
+        assert source.index('require_its_app(args.') < source.index('build_feed(args.')

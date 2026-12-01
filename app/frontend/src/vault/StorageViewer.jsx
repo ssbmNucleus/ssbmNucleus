@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useCallback } from 'react'
 import './StorageViewer.css'
+import './ModeButtons.css'
 import { useContext } from 'react'
 import { EditorContext } from '../shared/lib/EditorContext'
 import './VaultGrids.css'
@@ -27,6 +28,7 @@ import CharactersGrid from './characters/CharactersGrid'
 import StagesGrid from './stages/StagesGrid'
 import BulkStageCaptureModal from './stages/BulkStageCaptureModal'
 import BulkCharacterCspModal from './characters/BulkCharacterCspModal'
+import SkinExportDialog from './characters/SkinExportDialog'
 import PatchesGrid from './patches/PatchesGrid'
 import CharacterDetailView from './characters/CharacterDetailView'
 import StageDetailView from './stages/StageDetailView'
@@ -109,6 +111,7 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
   const [showBulkCapture, setShowBulkCapture] = useState(false)
   // Vault-wide bulk CSP retake (the characters-mode twin of showBulkCapture)
   const [showBulkRetake, setShowBulkRetake] = useState(false)
+  const [showSkinExport, setShowSkinExport] = useState(false)
 
   // "Play" (launch in real Slippi) state + handlers - shared by bundles and
   // patches. Each Play is a backend job the hook follows.
@@ -742,7 +745,7 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
 
       {mode === 'characters' ? (
         <>
-          <div className="bulk-capture-row">
+          <div className="bulk-capture-row bulk-capture-row--characters">
             <button
               className="mode-btn"
               onMouseEnter={playHoverSound}
@@ -750,6 +753,10 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
               title="Re-render CSP portraits for many costumes at once (each with its active pose, SD + HD)"
             >
               📸 Bulk Retake CSPs
+            </button>
+            <button type="button" className="mode-btn" onMouseEnter={playHoverSound}
+              onClick={() => { playSound('boop'); setShowSkinExport(true) }}>
+              Export skins
             </button>
           </div>
           <CharactersGrid
@@ -927,6 +934,7 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
         }}
         onClose={() => setShowBulkRetake(false)}
       />
+      {showSkinExport && <SkinExportDialog onClose={() => setShowSkinExport(false)} />}
     </div>
   )
 }

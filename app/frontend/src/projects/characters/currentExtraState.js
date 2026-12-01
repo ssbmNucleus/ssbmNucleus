@@ -9,7 +9,7 @@
  * the newest read for the selection still on screen may land.
  */
 
-export const currentKey = (fighterName, typeId) => `${fighterName}\u0000${typeId}`
+export const currentKey = (fighterName, typeId, fighterId = '') => `${fighterName}\u0000${typeId}\u0000${fighterId}`
 
 /**
  * Tracks which fighter/effect is on screen and which read is the newest.

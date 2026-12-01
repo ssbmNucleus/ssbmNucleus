@@ -31,6 +31,7 @@ worker = importlib.util.module_from_spec(_SPEC)
 sys.path.insert(0, str(BACKEND))
 try:
     _SPEC.loader.exec_module(worker)
+    from tracker.store import backup as tracker_backup
 finally:
     sys.path.pop(0)
 
@@ -352,9 +353,12 @@ class StorageRelocationTests(unittest.TestCase):
                                  'CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT);'
                                  'CREATE TABLE friends_messages(id TEXT PRIMARY KEY, payload TEXT);')
         connection.executemany('INSERT INTO games VALUES(?, ?)', [(31, str(replay)), (41, str(external))])
+        tracker_backup.install_game_delete_guard(connection)
         connection.execute('INSERT INTO vault_hashes VALUES(?, ?)', (str(replay), 'content identity'))
         kv = [('recording_dir', json.dumps(str(recordings))),
               ('replay_root_override', json.dumps(str(replay.parent))),
+              ('replay_folders', json.dumps([str(replay.parent), str(external.parent)])),
+              ('replay_scan_empty', json.dumps([str(replay.parent)])),
               ('session', json.dumps({'token': 'private-token', 'text': str(replay)}))]
         connection.executemany('INSERT INTO kv VALUES(?, ?)', kv)
         connection.execute("INSERT INTO friends_messages VALUES('message-id', 'private history')")
@@ -362,6 +366,8 @@ class StorageRelocationTests(unittest.TestCase):
         connection.close()
         self.run_move()
         with closing(sqlite3.connect(self.stage / 'storage/nucleome.db')) as copied:
+            with self.assertRaisesRegex(sqlite3.OperationalError, tracker_backup.GAME_DELETE_AUTH):
+                copied.execute('DELETE FROM games WHERE id=31')
             self.assertEqual(copied.execute('SELECT * FROM games ORDER BY id').fetchall(),
                              [(31, str(self.target / 'storage/replays/game.slp')), (41, str(external))])
             self.assertEqual(copied.execute('SELECT * FROM vault_hashes').fetchone(),
@@ -369,7 +375,10 @@ class StorageRelocationTests(unittest.TestCase):
             result = dict(copied.execute('SELECT * FROM kv'))
             self.assertEqual(json.loads(result['recording_dir']), str(self.target / 'output/recordings'))
             self.assertEqual(json.loads(result['replay_root_override']), str(self.target / 'storage/replays'))
-            self.assertEqual(result['session'], kv[2][1])
+            self.assertEqual(json.loads(result['replay_folders']),
+                             [str(self.target / 'storage/replays'), str(external.parent)])
+            self.assertEqual(json.loads(result['replay_scan_empty']), [str(self.target / 'storage/replays')])
+            self.assertEqual(result['session'], dict(kv)['session'])
             self.assertEqual(copied.execute('SELECT * FROM friends_messages').fetchall(),
                              [('message-id', 'private history')])
         updated = json.loads((self.stage / 'storage/vanilla_iso.json').read_text(encoding='utf-8'))

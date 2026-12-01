@@ -111,8 +111,8 @@ def import_selected(job_id):
 
     Reuses the standard import pipeline: we wrap each DAT in a synthetic ZIP
     and run it through `detect_character_from_zip` + `import_character_costume`
-    so that CSP generation, slippi-fix, Ice Climbers pairing, and metadata
-    bookkeeping all match what `Import File` does.
+    for Slippi fixes, Ice Climbers pairing, and metadata bookkeeping.
+    The scan's portrait is already resolved when the user selects the skin.
     """
     job = jobs.get(job_id)
     if not job or job['kind'] != SCAN_KIND:
@@ -136,49 +136,30 @@ def import_selected(job_id):
 
     # Lazy import to avoid circular deps at module load
     from vault.importing.character_detector import detect_character_from_zip
+    from vault.importing.iso_costume_files import _ensure_dat_ext
     from vault.importing.unified.characters import import_character_costume, fix_ice_climbers_pairing
-
-    def _ensure_dat_ext(name: str) -> str:
-        """Normalize a costume archive filename to .dat for the importer.
-
-        MEX-built ISOs use extra-slot extensions (PlMrNr.lat, PlFxBu.rat, etc.)
-        as a slot marker, but the file format is identical to .dat. The
-        import path's costume-archive helper only recognises .dat / .usd
-        though, so we rename on the way into the temp zip — same bytes,
-        the importer just sees `PlMrNr.dat`.
-        """
-        if not name:
-            return 'costume.dat'
-        lower = name.lower()
-        if lower.endswith(('.dat', '.usd')):
-            return name
-        # Replace any other extension with .dat (don't append on top of it).
-        stem, _ = os.path.splitext(name)
-        return stem + '.dat'
 
     imported = 0
     errors = []
     for s in selected:
+        tmp_zip = None
         try:
             with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as tmp:
                 tmp_zip = tmp.name
             inner_name = _ensure_dat_ext(s.costume_code)
+            csp_inner_name = None
             with zipfile.ZipFile(tmp_zip, 'w') as zf:
                 with open(s.dat_path, 'rb') as f:
                     zf.writestr(inner_name, f.read())
                 # Pack the paired DAT (Ice Climbers) alongside so the importer
                 # can detect both halves in one pass and run the IC pairing
                 # post-process.
-                if s.paired_dat_path and os.path.exists(s.paired_dat_path):
+                if s.paired_dat_path:
                     paired_name = _ensure_dat_ext(s.paired_costume_code or 'pair.dat')
                     with open(s.paired_dat_path, 'rb') as f:
                         zf.writestr(paired_name, f.read())
-                # Reuse the preview CSP we already rendered in Phase 4 of the
-                # scan. detect_character_from_zip / import_character_costume
-                # will pick this up via the standard image-matching pass and
-                # skip the second generate_csp call — so the thumbnail the user
-                # selected is what ends up stored in the vault.
-                if s.csp_path and os.path.exists(s.csp_path):
+                # Persist the same portrait the user selected.
+                if s.csp_path:
                     csp_inner_name = f"{os.path.splitext(inner_name)[0]}_csp.png"
                     with open(s.csp_path, 'rb') as f:
                         zf.writestr(csp_inner_name, f.read())
@@ -191,48 +172,55 @@ def import_selected(job_id):
                     with open(s.stock_path, 'rb') as f:
                         zf.writestr(stock_inner_name, f.read())
 
-            try:
-                char_infos = detect_character_from_zip(tmp_zip)
-                if not char_infos:
-                    errors.append({'key': s.key, 'error': 'detection failed'})
-                    continue
-                # Multiple entries for Ice Climbers (Popo + Nana).
-                # Track the actual skin_id created for each costume_code so the
-                # post-process can backfill paired_nana_id / paired_popo_id —
-                # without this fixup, mod_export.py skips the Nana DAT during
-                # install and the game falls back to vanilla Nana, so only the
-                # modded Popo gets used. (Mirrors the post-process the regular
-                # import flow runs at import_unified.py:1080.)
-                imported_skin_ids: dict[str, str] = {}
-                for ci in char_infos:
-                    result = import_character_costume(
-                        tmp_zip, ci, inner_name,
-                        auto_fix=auto_fix, custom_name=None,
-                        # Skip the recolor stock generator for bulk scan
-                        # imports -- it is the slow per-skin step. Stocks the
-                        # scan already pulled from the ISO's IfAll table are
-                        # still packed (existing_stock wins); everything else
-                        # gets the vanilla icon instead of a generated one.
-                        allow_stock_gen=False,
-                    )
-                    if result.get('success'):
-                        imported += 1
-                        if result.get('skin_id'):
-                            imported_skin_ids[ci['costume_code']] = result['skin_id']
-                    else:
-                        errors.append({'key': s.key, 'error': result.get('error') or 'import failed'})
+            char_infos = detect_character_from_zip(tmp_zip)
+            if len(char_infos) != (2 if s.paired_dat_path else 1):
+                errors.append({'key': s.key, 'error': 'detection failed'})
+                continue
+            # Multiple entries for Ice Climbers (Popo + Nana).
+            # Track the actual skin_id created for each archive member so the
+            # post-process can backfill paired_nana_id / paired_popo_id —
+            # without this fixup, mod_export.py skips the Nana DAT during
+            # install and the game falls back to vanilla Nana, so only the
+            # modded Popo gets used. (Mirrors the post-process the regular
+            # import flow runs at import_unified.py:1080.)
+            imported_skin_ids: dict[str, str] = {}
+            saved = 0
+            for ci in char_infos:
+                # This ZIP has exactly one portrait for the selected skin,
+                # shared by both halves when it is an Ice Climbers pair.
+                ci['csp_file'] = csp_inner_name
+                result = import_character_costume(
+                    tmp_zip, ci, inner_name,
+                    auto_fix=auto_fix, custom_name=None,
+                    # Skip the recolor stock generator for bulk scan
+                    # imports -- it is the slow per-skin step. Stocks the
+                    # scan already pulled from the ISO's IfAll table are
+                    # still packed (existing_stock wins); everything else
+                    # gets the vanilla icon instead of a generated one.
+                    allow_stock_gen=False,
+                    allow_csp_gen=False,
+                )
+                if result.get('success'):
+                    saved += 1
+                    if result.get('skin_id'):
+                        imported_skin_ids[ci['dat_file']] = result['skin_id']
+                else:
+                    errors.append({'key': s.key, 'error': result.get('error') or 'import failed'})
 
-                # Run the IC pairing post-process when both halves landed.
-                if any(ci.get('is_popo') or ci.get('is_nana') for ci in char_infos):
-                    fix_ice_climbers_pairing(char_infos, imported_skin_ids)
-            finally:
+            # Run the IC pairing post-process when both halves landed.
+            if any(ci.get('is_popo') or ci.get('is_nana') for ci in char_infos):
+                fix_ice_climbers_pairing(char_infos, imported_skin_ids)
+            if saved == len(char_infos):
+                imported += 1
+        except Exception as e:
+            logger.exception(f"Import failed for {s.key}")
+            errors.append({'key': s.key, 'error': str(e)})
+        finally:
+            if tmp_zip:
                 try:
                     os.unlink(tmp_zip)
                 except OSError:
                     pass
-        except Exception as e:
-            logger.exception(f"Import failed for {s.key}")
-            errors.append({'key': s.key, 'error': str(e)})
 
     return jsonify({
         'success': True,

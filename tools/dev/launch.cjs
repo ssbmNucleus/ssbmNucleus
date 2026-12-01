@@ -14,7 +14,19 @@ function parseArgs(args) {
     rebuild: args.includes('--rebuild'), record: args.includes('--record') };
 }
 
-function childEnv(env, root, record) {
+// tools/dev/client-folder.txt (gitignored): one line naming a Nucleus Unlocked folder you built (the one
+// holding melee_source.exe). The dev backend then starts every Unlocked game from it
+// (app/backend/play/client.py dev_folder); a packaged app never reads it. Lines starting with # are notes.
+const CLIENT_FOLDER_FILE = path.join(__dirname, 'client-folder.txt');
+
+function devClientFolder(io = fs, file = CLIENT_FOLDER_FILE) {
+  let text;
+  try { text = io.readFileSync(file, 'utf8'); } catch { return null; }
+  const line = String(text).split(/\r?\n/).map(part => part.trim()).find(part => part && !part.startsWith('#'));
+  return line ? line.replace(/^"(.*)"$/, '$1') : null;
+}
+
+function childEnv(env, root, record, clientFolder = null) {
   const result = { ...env };
   for (const key of Object.keys(result)) {
     if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete result[key];
@@ -23,6 +35,7 @@ function childEnv(env, root, record) {
     result.VITE_RECORD_MODE = '1';
     result.NUCLEUS_STORAGE_DIR = path.join(root, 'storage-sample');
   }
+  if (clientFolder && !result.NUCLEUS_DEV_CLIENT_FOLDER) result.NUCLEUS_DEV_CLIENT_FOLDER = clientFolder;
   return result;
 }
 
@@ -75,7 +88,8 @@ function preflight(root, flags, log, deps = {}) {
   if (!io.existsSync(electron)) throw new Error(`Missing Electron executable: ${electron}`);
   resolve('ws', root);
   for (const name of ['vite', '@vitejs/plugin-react', 'react', 'react-dom']) resolve(name, path.join(root, 'frontend'));
-  const env = childEnv(process.env, root, flags.record);
+  const env = childEnv(process.env, root, flags.record, devClientFolder(io));
+  if (env.NUCLEUS_DEV_CLIENT_FOLDER) log(`[INFO] Unlocked games start from ${env.NUCLEUS_DEV_CLIENT_FOLDER} (tools/dev/client-folder.txt)`);
   runCommand(python, ['-I', '-B', path.join(__dirname, 'launcher-preflight.py')], { cwd: root, env }, log, run);
   ensureNative(root, python, env, flags, log, run);
   return { electron, env };
@@ -245,5 +259,5 @@ async function main(args = process.argv.slice(2)) {
   }
 }
 
-module.exports = { parseArgs, childEnv, ensureNative, runCommand, preflight, observe, waitForVite, stopVite, launch, main };
+module.exports = { parseArgs, childEnv, devClientFolder, ensureNative, runCommand, preflight, observe, waitForVite, stopVite, launch, main };
 if (require.main === module) main().then(code => { process.exitCode = code; });

@@ -15,7 +15,7 @@ import struct
 
 import pytest
 
-from tracker.store import indexer, scan_pool, slp_meta
+from tracker.store import identity, indexer, scan_pool, slp_meta
 
 GS_SIZE = 0x33C   # the GameStart payload a 3.20 replay carries
 END_SIZE = 0x08
@@ -224,6 +224,7 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setenv("NUCLEUS_SCAN_INPROC", "1")
     folder = tmp_path / "Slippi"
     folder.mkdir()
+    monkeypatch.setattr(identity, "_slippi_replay_folders", lambda: [str(folder)])
     calls = []
     real_run = scan_pool.run
 
@@ -238,7 +239,7 @@ def library(tmp_path, monkeypatch):
 
         def scan(self):
             calls.clear()
-            return indexer._scan(_Job(), str(folder))
+            return indexer._scan(_Job())
 
         def row(self, name):
             conn = indexer.connect()

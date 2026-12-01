@@ -3,7 +3,7 @@
  * custom stages (stage_workbench) come from. The installer does not carry them; the app MCP forwards both to a copy
  * of Nucleus's source the user sets up once (backend/randall/mcp/toolkit.py, tools/creation/SETUP.md). This card
  * only says so and opens the setup guide; the user's own AI does the connecting (connect_creation_toolkit).
- * Shown in builds with the assistant, in Settings > AI beside the MCP card.
+ * Shown in builds with the assistant, in Settings > Nucleus > AI beside the MCP card.
  */
 import { playHoverSound, playSound } from '../shared/audio/sounds'
 

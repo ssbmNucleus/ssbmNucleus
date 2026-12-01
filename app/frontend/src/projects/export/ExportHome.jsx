@@ -9,8 +9,8 @@ import { COVER_TYPES, coverProblem } from '../../shared/jobs/shelfAdd'
  *   Export Patch  : build the ISO, then make a small .xdelta patch (one click).
  *   Add Bundle    : texture-pack ISO + auto HD portraits + patch -> .ssbm vault.
  * and one that builds no ISO: Melee Unlocked (MeleeUnlockedCard.jsx), fighter
- * plugins for the project's custom fighters. With Play on (a `shelf` prop), a fifth:
- *   Add to Play   : build the ISO, then put it on Play's shelf (a shelf_add job).
+ * plugins for the project's custom fighters. With Play on, Add Unlocked Game
+ * installs supported project mods into a separate game on the shelf.
  *
  * Export ISO and Export Patch each carry their OWN Advanced tab (CSP compression
  * + Color Smash) scoped to that export. Bundles always ship full-res textures.
@@ -108,11 +108,8 @@ const ExportOption = ({ accent, title, desc, button, onClick, disabled, reason }
   </div>
 );
 
-// Add to Play: the ISO export, then the game onto Play's shelf with a name, a
-// description (plain text; the shelf trims and caps them) and, if one is chosen, a cover
-// picture (else the disc's banner is used). A picture is checked when it is chosen
-// (shared/jobs/shelfAdd.js coverProblem), not after the build.
-const ShelfOption = ({ shelf, onClick }) => {
+// Add Unlocked Game uses these fields for the game's shelf card.
+const ShelfOption = ({ shelf, onProject }) => {
   const coverRef = useRef(null);
   const [coverError, setCoverError] = useState(null);
   const chooseCover = (event) => {
@@ -127,10 +124,10 @@ const ShelfOption = ({ shelf, onClick }) => {
     <div className="export-option accent-violet has-advanced shelf-option">
       <div className="export-option-main">
         <div className="option-text">
-          <h3>Add to Unlocked</h3>
-          <p>Build the ISO and put it on your Unlocked shelf, ready to play in Melee Unlocked or Dolphin.</p>
+          <h3>Export as Nucleus Unlocked</h3>
+          <p>Play on your clean Melee disc with this project's supported mods already in the Mods menu.</p>
         </div>
-        <button className="btn-option" onClick={onClick}>Add</button>
+        <button className="btn-option" onClick={onProject}>Add Unlocked Game</button>
       </div>
       <div className="card-advanced">
         <button className="advanced-toggle" onClick={() => shelf.setOpen(!shelf.open)}>
@@ -153,13 +150,13 @@ const ShelfOption = ({ shelf, onClick }) => {
               <label>Cover picture</label>
               <input ref={coverRef} type="file" accept={COVER_TYPES} hidden onChange={chooseCover} />
               <p>
-                {shelf.cover ? shelf.cover.name : "None chosen: the disc's banner is used."}{' '}
+                {shelf.cover ? shelf.cover.name : 'Optional'}{' '}
                 <button className="btn-mu-source" onClick={() => coverRef.current?.click()}>Choose...</button>
                 {shelf.cover && (
                   <>
                     {' '}
                     <button className="btn-mu-source" onClick={() => { shelf.setCover(null); setCoverError(null); }}>
-                      Use the banner
+                      Clear cover
                     </button>
                   </>
                 )}
@@ -185,7 +182,7 @@ const ExportHome = ({
   onExportPatch,
   onAddBundle,
   shelf = null,
-  onAddToShelf,
+  onAddUnlockedProject,
 }) => {
   const hasVanilla = !!vanillaPath;
   const hasSlippi = !!slippiPath;
@@ -244,7 +241,7 @@ const ExportHome = ({
           adv={patch}
           recommendedCompression={recommendedCompression}
         />
-        {shelf && <ShelfOption shelf={shelf} onClick={onAddToShelf} />}
+        {shelf && <ShelfOption shelf={shelf} onProject={onAddUnlockedProject} />}
         <MeleeUnlockedCard />
       </div>
     </div>

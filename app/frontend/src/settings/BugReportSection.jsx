@@ -6,6 +6,8 @@
  */
 import { useState } from 'react'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
+import { PLAY_ENABLED } from '../shared/config/features'
+import { PLAY_REPORT_TITLE } from '../play/gameReportForm'
 import BugReportModal from './BugReportModal'
 
 export default function BugReportSection() {
@@ -14,6 +16,11 @@ export default function BugReportSection() {
   return (
     <section className="settings-section">
       <h3>Bug Report</h3>
+      {PLAY_ENABLED && (
+        <p className="section-description">
+          For problems with the SSBM Nucleus app. For a problem in a game, use <strong>{PLAY_REPORT_TITLE}</strong> in Unlocked.
+        </p>
+      )}
       <button
         className="credits-open-button bugreport-open-button"
         onMouseEnter={playHoverSound}

@@ -24,7 +24,8 @@ import file_retry
 from core.extra_types import PART_OWNER
 from core.extra_lookup import get_extra_type, get_unit_parts
 
-from vault.extras.helpers import find_dat_file, make_write_safety, restore_extra_color_bytes
+from vault.extras.helpers import (find_dat_file, make_write_safety, project_dat_lock,
+                                  restore_extra_color_bytes, temporary_dat)
 from vault.extras.offsets import get_dynamic_offsets
 from vault.extras.color_patch import apply_hex_patches
 from .texture_recolor import apply_texture_recolor, restore_texture_recolor
@@ -62,7 +63,8 @@ def apply_parts(character, modifications, files_dir):
             out['skipped'].append(f"{part_id}: {cfg['target_file']} not in project")
             continue
         try:
-            out['offset_skips'].extend(_apply_one_part(part_id, cfg, part_mods, dat_path))
+            with project_dat_lock(dat_path, files_dir), temporary_dat(dat_path, files_dir.parent) as patch_path:
+                out['offset_skips'].extend(_apply_one_part(part_id, cfg, part_mods, dat_path, patch_path))
             out['applied'].append(part_id)
             logger.info(f"[OK] Applied part {part_id} to {cfg['target_file']}")
         except Exception as e:
@@ -71,29 +73,24 @@ def apply_parts(character, modifications, files_dir):
     return out
 
 
-def _apply_one_part(part_id, cfg, part_mods, dat_path):
-    patch_path = dat_path.with_name(dat_path.name + '.patching')
+def _apply_one_part(part_id, cfg, part_mods, dat_path, patch_path):
     shutil.copy2(dat_path, patch_path)
-    try:
-        skips = []
-        if cfg.get('format') == 'texture_recolor':
-            prop_id = cfg['properties'][0]['id']
-            color = (part_mods.get(prop_id) or {}).get('color')
-            if not color:
-                raise ValueError(f'no {prop_id} color saved')
-            tex_cfg = dict(cfg['texture'])
-            tex_cfg['_target_file'] = cfg['target_file']
-            apply_texture_recolor(patch_path, tex_cfg, color,
-                                  vanilla_hue=cfg.get('vanilla_dominant_hue'))
-        else:
-            offsets = get_dynamic_offsets(patch_path, part_id, cfg.get('offsets', {}))
-            safety = make_write_safety(patch_path, part_id, cfg['target_file'], cfg.get('vanilla'))
-            skips = apply_hex_patches(patch_path, offsets, part_mods, safety=safety) or []
-        file_retry.replace(patch_path, dat_path)
-        return skips
-    finally:
-        if patch_path.exists():
-            patch_path.unlink()
+    skips = []
+    if cfg.get('format') == 'texture_recolor':
+        prop_id = cfg['properties'][0]['id']
+        color = (part_mods.get(prop_id) or {}).get('color')
+        if not color:
+            raise ValueError(f'no {prop_id} color saved')
+        tex_cfg = dict(cfg['texture'])
+        tex_cfg['_target_file'] = cfg['target_file']
+        apply_texture_recolor(patch_path, tex_cfg, color,
+                              vanilla_hue=cfg.get('vanilla_dominant_hue'))
+    else:
+        offsets = get_dynamic_offsets(patch_path, part_id, cfg.get('offsets', {}))
+        safety = make_write_safety(patch_path, part_id, cfg['target_file'], cfg.get('vanilla'))
+        skips = apply_hex_patches(patch_path, offsets, part_mods, safety=safety) or []
+    file_retry.replace(patch_path, dat_path)
+    return skips
 
 
 def restore_parts(character, extra_type, files_dir, report):
@@ -109,13 +106,14 @@ def restore_parts(character, extra_type, files_dir, report):
             report.setdefault('skipped_components', []).append(part_id)
             continue
         try:
-            if cfg.get('format') == 'texture_recolor':
-                tex_cfg = dict(cfg['texture'])
-                tex_cfg['_target_file'] = cfg['target_file']
-                restore_texture_recolor(dat_path, tex_cfg)
-            else:
-                skips = restore_extra_color_bytes(dat_path, cfg, report=report) or []
-                report['failed_spans'].extend(skips)
+            with project_dat_lock(dat_path, files_dir):
+                if cfg.get('format') == 'texture_recolor':
+                    tex_cfg = dict(cfg['texture'])
+                    tex_cfg['_target_file'] = cfg['target_file']
+                    restore_texture_recolor(dat_path, tex_cfg)
+                else:
+                    skips = restore_extra_color_bytes(dat_path, cfg, report=report) or []
+                    report['failed_spans'].extend(skips)
             report['restored_components'].append(part_id)
             logger.info(f'[OK] Restored vanilla part {part_id} for {character}')
         except Exception as e:

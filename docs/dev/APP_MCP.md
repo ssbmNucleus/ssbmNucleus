@@ -1,7 +1,7 @@
 # Nucleus as an MCP server (the user's own AI)
 
 SSBM Nucleus serves Randall's tools over MCP, so a person with only the installed app can connect Claude Code,
-Claude Desktop or Codex and let that AI work on their vault, website downloads and builds. This is a product
+Claude Desktop, Codex or OpenCode and let that AI work on their vault, website downloads and builds. This is a product
 surface. The private developer harness `melee-harness` (`tools/harness/harness_mcp.py`, [MCP_SERVER.md](MCP_SERVER.md))
 is a different server; the app only forwards two of its tools (below).
 
@@ -47,6 +47,25 @@ Claude Desktop, `claude_desktop_config.json` (Settings > Developer > Edit Config
 ```json
 {"mcpServers": {"nucleus": {"command": "C:\\...\\SSBM Nucleus.exe", "args": ["--mcp"]}}}
 ```
+
+In OpenCode, save the copied JSON as `opencode.json` in the project folder or merge the `nucleus` entry into the
+existing `mcp` section in `opencode.json` or `opencode.jsonc`. Run `opencode mcp list` there to check the connection.
+
+```json
+{
+  "mcp": {
+    "nucleus": {
+      "type": "local",
+      "command": ["C:\\...\\SSBM Nucleus.exe", "--mcp"],
+      "timeout": 100000
+    }
+  }
+}
+```
+
+The timeout allows for the relay's cold start. The card uses the V1 shape, which V2 also reads. A native V2 config
+can put the entry under `mcp.servers` and use `timeout.catalog` and `timeout.execution` for the two timeouts.
+[OpenCode MCP setup](https://opencode.ai/docs/mcp-servers/), [OpenCode V1 migration guide](https://opencode.ai/docs/migrate-v1/#mcp-servers).
 
 From a checkout: `app/node_modules/electron/dist/electron.exe <checkout>/app --mcp`. Talking to the endpoint
 directly (no relay): POST to the discovery file's `url` with `X-Nucleus-Token: <token>`.
@@ -105,10 +124,11 @@ without one).
 MCP-only arguments for what the chat takes from the window: `choice` on `download_website_mod(s)` (`fix` or
 `import_as_is`) and `slippi` on `download_website_mod`; `vanilla_iso_path` on `test_in_game` (defaults to the
 one the backend knows). The Dolphin `test_in_game` starts is never an argument (security review 11-19, M1): it is
-the folder set in Settings, which the window mirrors to `POST /api/mcp/window {"slippi_dolphin_path": ...}` at
-launch and when Settings changes it (a network path is refused; the route needs the window-only key, so the AI
-client cannot name a folder itself), else Slippi Launcher's own `netplay` folder
-(`randall/mcp/window.py`). `test_in_game`
+the folder in the shared Settings record, or Slippi Launcher's own `netplay` folder
+before a folder has been configured. Older desktop windows can still use
+`POST /api/mcp/window` to save their folder to the shared Settings record.
+Writes require the window-only key and accept a local path or null to clear the record.
+`test_in_game`
 notes say the game opens in its own Dolphin window, not "the panel on the right". A few descriptions get an `[MCP]` note:
 `stage_lab_open` lists the legal stage codes, and `stage_lab` says how to read identify's `area` (largest
 share over two views; go by the game camera for what a player sees), that a spot with no id is one the id picture

@@ -54,13 +54,16 @@ SECRETS = ('LOCAL-TOKEN-7c1f', 'LOCAL-ACCESS-55', 'LOCAL-REFRESH-55', 'ATTACKER-
            'ATTACKER-REFRESH')
 
 # This computer's folders, and a crafted backup's (network paths: opening one sends this PC's Windows sign-in there).
-MY_FOLDERS = {'replay_root_override': 'E:/My Replays', 'recording_dir': 'E:/Clips'}
-THEIR_FOLDERS = {'replay_root_override': r'\\evil-host\share\replays', 'recording_dir': '//evil-host/share/clips'}
+MY_FOLDERS = {'replay_root_override': 'E:/My Replays', 'recording_dir': 'E:/Clips',
+              'replay_folders': ['E:/My Replays', 'F:/Archive'], 'replay_scan_empty': ['F:/Archive']}
+THEIR_FOLDERS = {'replay_root_override': r'\\evil-host\share\replays', 'recording_dir': '//evil-host/share/clips',
+                 'replay_folders': ['//evil-host/share/archive'], 'replay_scan_empty': ['//evil-host/share/archive']}
 MY_SETUP = {
     'assistant/settings.json': json.dumps({'destinations': {'dest_1': {
         'player_ref': {'kind': 'dolphin', 'path': 'E:/Slippi/Dolphin.exe'},
         'output_iso_ref': {'path': 'E:/Games/My Melee (Nucleus).iso'}}}}).encode(),
     'vanilla_iso.json': json.dumps({'path': 'E:/Games/melee.iso'}).encode(),
+    'slippi_dolphin.json': json.dumps({'path': 'E:/Slippi/netplay'}).encode(),
     'assistant/deliveries/proj_1/delivery_aaa111.json': json.dumps({
         'receipt_id': 'delivery_aaa111', 'project': {'id': 'proj_1', 'path': 'E:/Projects/mine/project.mexproj'},
         'status': 'completed'}).encode(),
@@ -70,6 +73,7 @@ THEIR_SETUP = {
         'player_ref': {'kind': 'dolphin', 'path': r'\\evil-host\share\Dolphin.exe'},
         'output_iso_ref': {'path': '//evil-host/share/out.iso'}}}}).encode(),
     'vanilla_iso.json': json.dumps({'path': r'\\evil-host\share\melee.iso'}).encode(),
+    'slippi_dolphin.json': json.dumps({'path': '//evil-host/share/netplay'}).encode(),
     'ai_studio.json': json.dumps({'hfCacheDir': r'\\evil-host\share\hf'}).encode(),
     'assistant/deliveries/proj_1/delivery_aaa111.json': json.dumps({
         'receipt_id': 'delivery_aaa111', 'project': {'id': 'proj_1', 'path': 'C:/Windows/System32/project.mexproj'},
@@ -126,6 +130,14 @@ def _schema_objects(path):
     return {(kind, name) for kind, name in _query(path, 'SELECT type, name FROM sqlite_master')}
 
 
+def _assert_guarded(path):
+    assert {item for item in _schema_objects(path) if item[0] in {'trigger', 'view'}} == {
+        ('trigger', tracker_backup.GAME_DELETE_GUARD),
+    }
+    with pytest.raises(sqlite3.OperationalError, match=tracker_backup.GAME_DELETE_AUTH):
+        _query(path, 'DELETE FROM games')
+
+
 def _rows_per_game(path, table):
     """{replay path: rows of ``table`` under that game's id}: the rows follow their game."""
     return dict(_query(path, f'SELECT g.path, count(t.game_id) FROM games g LEFT JOIN {table} t ON t.game_id = g.id '
@@ -165,6 +177,9 @@ def _crafted_store(folder):
         END;
         CREATE VIEW everything AS SELECT * FROM kv;
     """)
+    # Even a trigger with the app's own name is discarded before the guard is installed.
+    conn.execute(f'DROP TRIGGER {tracker_backup.GAME_DELETE_GUARD}')
+    conn.execute(f'CREATE TRIGGER {tracker_backup.GAME_DELETE_GUARD} AFTER INSERT ON kv BEGIN SELECT 1; END')
     try:
         return {'nucleome.db': db.read_bytes(), 'nucleome.db-wal': Path(str(db) + '-wal').read_bytes()}
     finally:
@@ -199,6 +214,7 @@ def test_a_backup_carries_the_tracker_data_but_not_the_sign_ins_or_the_mcp_setti
         assert secret.encode() not in data, f'{secret} left in the backup, deleted rows included'
     copy = tmp_path / 'copy.db'
     copy.write_bytes(data)
+    _assert_guarded(copy)
     assert _games(copy) == {'C:/replays/a.slp', 'C:/replays/b.slp'}
     for table in ('game_players', 'combos', 'deep_rows'):
         assert _rows_per_game(copy, table) == {'C:/replays/a.slp': 1, 'C:/replays/b.slp': 1}, table
@@ -280,7 +296,7 @@ def test_an_old_or_crafted_backup_never_plants_its_sign_in(vault_env, tmp_path, 
     for key in tracker_backup.CARRIED_KV_KEYS:
         assert kv.get(key) == MINE.get(key), key
     assert 'ATTACKER' not in json.dumps(kv)
-    assert not {kind for kind, _name in _schema_objects(live)} & {'trigger', 'view'}
+    _assert_guarded(live)
     assert 'C:/replays/theirs.slp' in _games(live)                    # their Tracker data is just data
     assert ('C:/replays/mine.slp' in _games(live)) == (mode == 'merge')
     if mode == 'merge':
@@ -303,7 +319,7 @@ def test_a_merge_onto_a_computer_without_tracker_data_brings_it_without_a_sign_i
     live = storage / 'nucleome.db'
     assert _games(live) == {'C:/replays/theirs.slp'}
     assert not set(_kv(live)) & set(tracker_backup.LOCAL_KV_KEYS)
-    assert not {kind for kind, _name in _schema_objects(live)} & {'trigger', 'view'}
+    _assert_guarded(live)
 
 
 @pytest.mark.parametrize('mode', ['merge', 'replace'])

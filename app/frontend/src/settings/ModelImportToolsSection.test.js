@@ -104,12 +104,3 @@ test('the card reads the hook: the live job and a refused request', () => {
   hookState = { ...hookState, job: null, requestError: 'Another download is running.' }
   assert.match(renderToStaticMarkup(React.createElement(Section)), /Another download is running\./)
 })
-
-test('Settings shows the card in the AI category beside the MCP card, under the same build gate and no other', () => {
-  const settings = readFileSync(new URL('./Settings.jsx', import.meta.url), 'utf8')
-  assert.match(settings, /const aiTab = ASSISTANT_ENABLED && !RECORD_MODE\r?\n/)
-  assert.match(settings, /\.\.\.\(aiTab \? \[\{ id: 'ai', label: 'AI', cards: <>\r?\n\s*<McpSection \/>\r?\n.*\r?\n\s*<ModelImportToolsSection \/>\r?\n\s*<CreationToolkitSection \/>/)
-  assert.equal(settings.match(/<ModelImportToolsSection \/>/g).length, 1, 'only in the AI category')
-  const source = readFileSync(new URL('./ModelImportToolsSection.jsx', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /patreon|entitle|isPremium/i, 'open to everyone')
-})

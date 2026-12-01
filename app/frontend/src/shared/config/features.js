@@ -37,8 +37,8 @@ export const COMBO_VIDEO_ENABLED = import.meta.env.DEV && !SHIP_GATES
 export const RANDALL_ENABLED = import.meta.env.DEV && !SHIP_GATES
   && Object.keys(import.meta.glob('../../randall/coach/CoachPage.jsx')).length > 0
 
-// Unlocked ships in Windows stable packages and local Play test packages.
-// build.bat sets VITE_PLAY_PREVIEW=1 when `ship_guard.py gate play` passes.
+// Unlocked ships in Windows and Linux stable packages and local Play test packages.
+// build.bat and build-linux.sh set VITE_PLAY_PREVIEW=1 when `ship_guard.py gate play` passes.
 // The flag controls the mode cycle, the PlayApp chunk and "Add to shelf".
 // Electron opens the matching backend gate from the packaged manifest.
 const PLAY_PREVIEW = import.meta.env.VITE_PLAY_PREVIEW === '1'

@@ -39,12 +39,12 @@ RELEASES_BASE = "https://releases.ssbmnucleus.net"
 # Hard cap on the uploaded zip. Keep under the zone's request-body limit
 # (100 MB on Free/Pro). The backend budgets its zip to stay well under this.
 MAX_ZIP_BYTES = "67108864"
-# How long a report is kept. Enforced by R2 lifecycle rules (see README), the
-# value here only feeds the signed-link expiry and the meta.json "expires".
-RETENTION_DAYS = "90"
+# Reports are never deleted (owner, 2026-11-28). This only sets how long the signed
+# download links in the Discord message work, and the meta.json "expires": ~100 years.
+RETENTION_DAYS = "36500"
 
 # Create once: CLOUDFLARE_ACCOUNT_ID=... npx wrangler r2 bucket create nucleus-bug-reports
-# Then the lifecycle rules (README): r/ expires after 90 days, s/ after 1 day.
+# Then the one lifecycle rule (README): unsent slots s/ expire after 1 day.
 [[r2_buckets]]
 binding = "REPORTS"
 bucket_name = "nucleus-bug-reports"

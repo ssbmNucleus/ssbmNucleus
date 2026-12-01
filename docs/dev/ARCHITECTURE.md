@@ -99,14 +99,14 @@ subpackages. Line counts are approximate (2026-10-03).
 | `file_retry/` | 0.1k | Retried file writes/swaps behind every vault and build write; must not import `core` |
 | `core/temporary_download.py` | 0.1k | Shared one-shot ZIP response ownership for vault backups and mod exports. Closes streams before unlinking, counts overlapping readers, protects replacement files, and finalizes abandoned Windows response iterables |
 | `core/` | 11.6k | Flat package of app-wide infrastructure. Config/paths (`config.py`), global singletons (`state.py`), `run_retention.py` (keeps only the newest N test-run dirs), `build_smoke.py` (the frozen exe's `--build-smoke-test` self-check), the vault index (`metadata.py` dispatching to the JSON file or to `vault/__init__.py`, the SQLite store, 335 lines; this `core/vault/` is not the top-level `vault/` package), gecko parsing, critical-op registry, build transaction/authorization/access, the safe archive/extract helpers, `stages.py` — the single registry of all 29 versus stages (codes, names, vault folders, dual-language roots, DAS vs replace mode) that every stage table derives from — `extra_types.py` — the 3.2k-line declarative catalog of every "extra" per character (mirrored by `frontend/src/shared/data/extraTypes.js`; data only) — and `extra_lookup.py` (the lookups over it: a character's extras including shared ones, one extra by id, the storage owner of a shared extra, unit parts) |
-| `play/` | 1k | Play, the launcher for Melee Unlocked (gate `play`, §7; unreleased): `shelf.py` (the shelf store in `<data>/play/`: built-in Nucleus Unlocked and Vanilla (Vanilla's picture is the disc's own banner, `adding.disc_banner`), added games with their own disc, plugins and cover, atomic `shelf.json`), `client.py` (the Melee Unlocked folder the user picks, verified before anything in it runs; always `melee_source.exe` or `melee_port.exe` inside it; its facts from `--print-info`, run as an argument list with a scrubbed environment and a 10 s limit, cached per program stamp in `client-info.json`; clients older than 1.0.6 refused; with no folder picked, the managed client), `client_feed.py` + `ed25519.py` + `managed.py` (the Nucleus game client Play installs and updates itself from the signed client feed into `<data>/nucleus-client/`, the `play_client_install` job; docs/dev/PLAY_CLIENT_FEED.md; the built-in games always run on the Source Port), `launch.py` (the command line from Melee Unlocked's launch contract, started detached and never owned: each game's own `--fighters-dir` or `none`, `--no-remember-iso`, `--no-dialogs`; `watch_replay`: a Tracker replay in the game's replay viewer, `--replay` with `SysPlayback`, only an indexed local `.slp` that passes slp_meta's shape checks, its recording kept in `data/_replay`; the `play_launch` watcher: exit codes said in words with the useful line from the game's console output, log or crash file, the game restarting itself; `running.json`, so a game still running after Nucleus restarts is watched again), `adding.py` (the `shelf_add` job: a finished export's ISO hard-linked or copied into a new entry, or a Vault patch or bundle decoded onto the user's disc into one (`xdelta.decode_patch`; a bundle's textures kept for the Dolphin target), hashed, a chosen picture, the Vault picture or the disc's banner as the cover; an added game of the same name is replaced only when asked, into a folder of its own swapped in by one `shelf.json` write, keeping the entry's id, saves, place and cover; no link back to the Vault; never builds fighter code), `routing.py` (which fighters an added game's MxDt.dat adds and whether each brings code, Melee Unlocked's own clone test; the engine a launch uses: the Source Port when every fighter with code has a plugin in the game's own fighters folder built for the client's plugin ABI (or is linked into the client), else the compatibility engine with the reason on the card; builds nothing), `routes/play.py` (`play_bp`) |
+| `play/` | 1k | Play, the launcher for Melee Unlocked (gate `play`, §7; unreleased): `shelf.py` (the shelf store in `<data>/play/`: built-in Nucleus Unlocked and Vanilla (Vanilla's picture is the disc's own banner, `adding.disc_banner`), added games with their own disc, plugins and cover, atomic `shelf.json`), `client.py` (the installed Nucleus Unlocked client, verified before anything in it runs; always `melee_source.exe` or `melee_port.exe` inside it; its facts from `--print-info`, run as an argument list with a scrubbed environment and a 10 s limit, cached per program stamp in `client-info.json`; clients older than 1.0.6 refused), `client_feed.py` + `ed25519.py` + `managed.py` (the Nucleus game client Play installs and updates itself from the signed client feed into `<data>/nucleus-client/`, the `play_client_install` job; docs/dev/PLAY_CLIENT_FEED.md; the built-in games always run on the Source Port), `launch.py` (the command line from Melee Unlocked's launch contract, started detached and never owned: each game's own `--fighters-dir` or `none`, `--no-remember-iso`, `--no-dialogs`; `watch_replay`: a Tracker replay in the game's replay viewer, `--replay` with `SysPlayback`, only an indexed local `.slp` that passes slp_meta's shape checks, its recording kept in `data/_replay`; the `play_launch` watcher: exit codes said in words with the useful line from the game's console output, log or crash file, the game restarting itself; `running.json`, so a game still running after Nucleus restarts is watched again), `adding.py` (the `shelf_add` job: a Vault patch or bundle decoded onto the user's disc into a new entry (`xdelta.decode_patch`; a bundle's textures kept for the Dolphin target), hashed, a chosen picture, the Vault picture or the disc's banner as the cover; an added game of the same name is replaced only when asked, into a folder of its own swapped in by one `shelf.json` write, keeping the entry's id, saves, place and cover; no link back to the Vault; never builds fighter code), `routing.py` (which fighters an added game's MxDt.dat adds and whether each brings code, Melee Unlocked's own clone test; the engine a launch uses: the Source Port when every fighter with code has a plugin in the game's own fighters folder built for the client's plugin ABI (or is linked into the client), else the compatibility engine with the reason on the card; builds nothing), `routes/play.py` (`play_bp`) |
 | `nucleus_api/` | 4.7k | The in-process scripting facade the assistant's scripts call (`API.md` is its contract; modules `vault.py`, `game.py`, `builds.py`, `codes.py`, `menus.py`, `modfile.py`, `render.py`, `website.py`, `_workspace.py`, `gendocs.py`); `app.py` never imports it, the spec names its modules |
 | `assets/`, `data/` | data | `assets/` is tracked: `hud_vanilla/` (the two IfAll slot manifests only; the HUD, pause, series and stage-select pictures are derived from the user's own game by `menu_refs`, none ships), `texture_regions/`, `builtin/`, `vanilla_parts.json`. `data/` holds the seed files the spec ships (`any_climbers.ini`, `clone_engine.dat`, `texture_filename_table_seed.json`, `vanilla_geom_hashes.json`, `menus/compatibility_manifest.json`); those five are tracked so clean release checkouts can build, and anything else written there is git-ignored. Both resolve through `core.config.BACKEND_ASSETS_DIR` / `BACKEND_DATA_DIR` (`_MEIPASS/backend/...` when frozen) |
 | `devtools/` | 11k | **Not part of the app** (two lazy imports of `frameshot` aside, §3.6). CLI tools that drive the engines: `frameshot.py`, `effect_probe.py`, `extras_audit.py`, `extras_doctor.py`, `fps_batch.py`, `stress_build.py`, `texture_coverage.py`, `netrig.py`, `osdscan.py`, `slpdiff.py` (`tools/harness/harness_mcp.py` shells out to them); `compare_memory_input.py` compares the native input-backend parity captures `tools/ingame/verify_memory_input.py` makes; `research/fsm_crash_probe.py` is the solo-flow template |
 | `probes/` | data | `effect_probe.example.json`, the worked spec for `devtools/effect_probe.py` (new specs follow it) |
 | `scripts/build/` | 0.1k | `engine_digest.py`: writes `shared/ingame/engine_digest.json` for a packaged build (the frozen verifier's engine identity) |
 | `requirements-ingame-qa.txt` | — | Extra pip requirements for the in-game QA tools |
-| `vault/`, `projects/`, `upload/`, `tracker/`, `randall/`, `shared/` | 41k / 13.6k / 0.6k / 17k / 80k / 77k | The product areas and the shared engines; one table each below |
+| `vault/`, `projects/`, `upload/`, `tracker/`, `randall/`, `shared/` | 41k / 13.6k / 1.1k / 17k / 80k / 77k | The product areas and the shared engines; one table each below |
 | *(tests)* | — | Not here: every test lives under the repo-root `tests/` (`tests/backend/` is the pytest suite; `conftest.py` builds its own Flask app). Root `pytest.ini` pins `testpaths = tests/backend`; slow tests are marked `-m slow` |
 
 **Vault** (`vault/`, 41k: the mod library)
@@ -116,6 +116,7 @@ subpackages. Line counts are approximate (2026-10-03).
 | `vault/routes/` | 13.3k | The Vault's HTTP (§3.2): `storage_costumes/`, `storage_stages.py`, `custom_characters/`, `custom_stages.py`, `das.py`, `menus/`, `extras/`, `character_sounds.py`, `codes.py`, `bundles.py`, `xdelta.py`, `gaw.py`, `vault_backup.py`, `poses.py`, `import_unified/`, `iso_scan.py`, `climbers.py`, `echo.py`, `stage_editor.py`. Route modules import engines, never another route module |
 | `vault/importing/` | 12.5k | Mods **into the vault** (was `mod_vault_import/`): `unified/` (the engine behind `vault/routes/import_unified/`: `normalize.py`, `protocol.py`, `detection.py`, `effect_detect.py`, `archive.py` (dispatch one archive, recurse into containers), the per-kind importers `characters.py` / `stages.py` / `effects.py` / `detected_effects.py` / `menu_import.py`, `dialogs.py`, `helpers.py`), `character_detector.py` / `stage_detector.py`, the ISO scan (`iso_scanner.py` = the job and pipeline; beside it `iso_costume_files.py`, `iso_known_hashes.py`, `iso_slot_art.py`, `iso_ice_climbers.py`), `das_scan.py` (DAS variant detection), `custom_character_scan.py` / `custom_stage_scan.py` (what a custom character / stage carries out of a scanned m-ex build), `custom_character_zip.py` / `custom_character_package.py` / `custom_stage_package.py` (a package ZIP into the vault), `sound_banks.py`, `stage_previews.py`, the Stadium transformation repair (`stadium_transform_fix.py` entry, `stadium_dat.py`, `stadium_baked_split.py`, `stadium_freeze.py`), legacy converters (`fighter_yml_converter.py`, `stage_yml_converter.py`, `vanilla_stage_import.py` + `_specs`) |
 | `vault/catalog/` | 0.8k | The vault's side catalogs, shared by the Vault routes and the Projects routes that install or build from them (so neither imports the other): `codes.py` (Gecko code catalog, seeded from the bundled library), `bundles.py` (`.ssbm` bundle storage, index and import), `custom_stages.py` (index read and write) and `custom_characters.py` (index reads; also slugs, the series table, fighter.zip rewriting and the skin CSP lookup), `custom_character_skins.py` (a costume stored as a custom character's skin, special-fighter costumes), `costume_folders.py` (folder rows in a character's skin list) |
+| `vault/costume_export.py` | 0.2k | Catalog lookup for the skin chooser and streaming writers for skin ZIPs and selected collections, including portraits and Ice Climbers pairs |
 | `vault/menus/` | 3.3k | The menu mods engine: `store.py`, the per-kind importers and catalogs (`icons.py`, `backgrounds.py`, `doors.py`, `pause.py`, `percent.py`), the pause and HUD install engines (`pause_install.py`, `percent_install.py`), `installed.py` (the "Currently in MEX" record), the file checks (`menu_checks.py`, `hud_verify.py`, `files.py`), `menu_exports.py`, `menu_pixels.py`, `hsd.py`. Used by the Vault menu routes and the Projects install routes alike |
 | `vault/extras/` | 5.8k | The extras engine: the configuration `init_extras_api` sets, offset detection (`offsets.py`), colour reading and patching (`color_read.py`, `color_patch.py`), derive, the texture engines (`textures.py`, `texture_recolor.py`, `texture_region.py`), image effect models (`effect_model.py`, `models.py`), validated static Falco afterimage graph import/restore and active-material color editing (`sideb_model.py`), `unit_parts.py`, `relocate.py`, export-time `apply.py` |
 | `vault/climbers/` | 2.2k | Ice Climbers pairs: `roster.py`, `pairs.py`, `colors.py` (colour plan), `portraits.py`, `engine_code.py` and `engine/` (the engine's generated code and its disassembler) |
@@ -130,18 +131,19 @@ subpackages. Line counts are approximate (2026-10-03).
 | `projects/lload/` | 0.5k | L-load alternate fighters (tap L on the CSS to scroll a fighter's group): `groups.py` (the project's `nucleus_lload.json`, by fighter name), `layout.py` (tucked icons: each alternate's icon hidden behind its base, re-applied on every layout save), `code.py` + `code_words.py` (the per-project Gecko code; `gen_code.py` regenerates the words from `lload.s`), `export.py` (the export step, and the icon repair after `remove-fighter`). Design and evidence: `docs/dev/L_LOAD.md` |
 | `projects/nowplaying/` | 0.2k | Now Playing (the song name in the top-left corner at match start): `now_playing.s` (the clean-room Gecko code), `gen_code.py` (regenerates `code_words.py`), `code.py` (its name and hex). New projects get it through `projects/install/required_codes.py`. See `docs/dev/NOW_PLAYING.md` |
 
-**Upload** (`upload/`, 0.6k)
+**Upload** (`upload/`, 1.1k)
 
 | Path | Lines | Role |
 |---|---:|---|
-| `upload/routes/` | 0.6k | `publish.py`: push a package to ssbmnucleus.net. No engine package: the packaging comes from `vault/` and `projects/` |
+| `upload/routes/` | 0.6k | `publish.py`: push a package to ssbmnucleus.net. The vault packaging comes from `vault/` and `projects/` |
+| `upload/card_rows.py` | 0.5k | Reads files added from disk the way the website's upload page does (a port of its `clientUpload.js`/`datDetect.js`): opens local zips and the zips in them, detects costume and stage DATs, pairs portraits and stock icons, and makes the website file rows |
 
 **Tracker** (`tracker/`, 17k; internal id `nucleome`, publicly released; was `nucleome_replays/`). One subpackage per Tracker page, mirroring `frontend/src/tracker/`; every `__init__.py` is inert
 
 | Path | Lines | Role |
 |---|---:|---|
 | `tracker/routes/` | 2.6k | Its two blueprints (§3.2): `nucleome.py` with the feature modules `replays`, `stats`, `combos`, `lite`, `watch`, `icons`, `ranks`, `cloud`, `share`; `combo_video.py`. The request helpers several feature modules share live in `nucleome.py`, including the cloud-token helpers (`_stored_token`, `_token_or_error`: the stored Patreon app token) that `cloud.py` and `share.py` both use |
-| `tracker/store/` | 2.1k | What every page reads: `indexer.py` (the replay index, `storage/nucleome.db`: schema, kv, scans, queries; a file is re-parsed when its mtime/size changes, or once when an older parser wrote its row and `PARSE_BASIS` selects it), `identity.py` (the player's Slippi codes and replay folder), the `.slp` readers `slp_meta.py` (header and final state, no dependencies; names and codes from the metadata footer, else from GameStart) and `game_trace.py` (cached frame trace), `slp_guard.py` (the only way to peppi_py: a byte check, and a first parse in the worker for any file this process parses), `scan_pool.py` (the one worker process the library passes use; a call that crashes or hangs it is killed and its file quarantined, and nothing ever runs inline), `slippi_rank.py` (rank cache), `games.py` (an indexed game's row and the id -> vanilla/Vault folder tables), `backup.py` (the store in a Vault backup: sanitized snapshot, restore and merge, sign-ins never carried) |
+| `tracker/store/` | 2.1k | What every page reads: `indexer.py` (the replay index, `storage/nucleome.db`: schema, kv, scans, queries; a file is re-parsed when its mtime/size changes, or once when an older parser wrote its row and `PARSE_BASIS` selects it), `identity.py` (the player's Slippi codes and replay folder), `unlocked_replay_folder.py` (the replay folder chosen in Nucleus Unlocked's own settings, read with rules that follow the game's), the `.slp` readers `slp_meta.py` (header and final state, no dependencies; names and codes from the metadata footer, else from GameStart) and `game_trace.py` (cached frame trace), `slp_guard.py` (the only way to peppi_py: a byte check, and a first parse in the worker for any file this process parses), `scan_pool.py` (the one worker process the library passes use; a call that crashes or hangs it is killed and its file quarantined, and nothing ever runs inline), `slippi_rank.py` (rank cache), `games.py` (an indexed game's row and the id -> vanilla/Vault folder tables), `backup.py` (the store in a Vault backup: sanitized snapshot, restore and merge, sign-ins never carried) |
 | `tracker/replays/` | 1.6k | Watch with mods: `watch_mods.py` (the `replay_watch` job: a stateless cosmetic ISO built by a headless worker backend, then played or recorded; its cleanup puts back what it changed), `dolphin_config.py` (the Launcher's playback Dolphin: paths, User dir, INI and Gecko overrides), `playback.py` (the running playback Dolphin: embed, pop-out, Stop, launch, per-game recording loop), `recording.py` (frame/audio dumps to mp4, the Discord-sized encode, the recordings folder) and `watch_options.py` (which Vault skins/stage variants fit a replay, playlist checks) |
 | `tracker/video/` | 3.5k | Replays without Dolphin. Lite: `viz_export.py` (the viz bundle), `stage_items.py`, `interactions.py` (conversions; the coach's single-game detectors too), `clip_render.py` + `anim_fetch.py` (renderer data and geometry), `clip_refs.py` (tool-issued clip refs), `sprites.py` (ISO-derived UI sprites). Combo Video: `combo_video/` (gated: `analyzer.py`, `sync.py` the scheduler, `assemble.py` the Dolphin final render, a `combo_video_render` job, `jobs.py` the song analysis, `store.py`) |
 | `tracker/stats/` | 1.5k | `aggregate.py` (metadata stats; was `stats.py`), `deep_stats.py` (frame-mining the player's own replays), `baseline_ranks.py` (per-stat rank mapping), and the vendored `analyzer.py` + `pack_math.py` (kept equal to `tools/rank-baselines` by `tests/backend/test_vendored_sync.py`) |
@@ -178,12 +180,13 @@ turn loop (`engine.py`) (reorganised 2026-10-03; tool names, schemas, prompts, U
 
 | Path | Lines | Role |
 |---|---:|---|
-| `shared/rendering/` | 8.5k | Was `skinlab/`. Costume asset machinery: CSP/stock rendering (`costume_assets.py` = canonical entry, `csp_pool.py` persistent workers, `hd_csp_cache.py`), Ice Climbers editor partner resolution (`paint_pair.py`), DAT/particle decoders, HSDRaw `--stream` client (`session.py`); also the Stage Creator engine (`stage_editor.py`), palette and GX texel helpers, `costume_preview.py`, `csp_frame.py` (the SD/HD portrait frame and deriving both from one picture), and `datprobe.py` (kept byte-identical to its copy in `utility/tools/processor/`) |
+| `shared/rendering/` | 8.5k | Was `skinlab/`. Costume asset machinery: CSP/stock rendering (`costume_assets.py` = canonical entry, `csp_pool.py` persistent workers, `hd_csp_cache.py`), Ice Climbers editor partner resolution (`paint_pair.py`), DAT/particle decoders, HSDRaw `--stream` client (`session.py`); also the Stage Creator engine (`stage_editor.py`), palette and GX texel helpers, `costume_preview.py`, `csp_frame.py` (the SD/HD portrait frame and deriving both from one picture), `fobj.py` (DAT animation track decoding for disc portraits and Tracker sprites), and `datprobe.py` (kept byte-identical to its copy in `utility/tools/processor/`) |
 | `shared/modellab/` | <0.1k | The fighter table the model import reads (`fighter_catalog.py`: the app's fighter names and Pl codes). The v4 model-import engine that filled it was deleted 2026-11-03 (tag `archive/v4-importer`); the old dev lab is archived in `ssbmNucleus-archive/scripts-modellab.zip` |
+| `shared/collada.py` | <0.1k | Reads external image references in a DAE for model Extras and Randall's model import |
 | `shared/ingame/` | 11.9k | Dolphin harness: boot an isolated throwaway Slippi, drive it by RAM reads + controller pipe (default) or opt-in `memory_input.py` pad injection for parallel Windows workers, frame-step, screenshot, embed window in app. The metered costume verification is `verify_costume.py` (engine identity and the coordinator that owns the machine) with `verify_profile.py`, `verify_cache.py`, `verify_appearance.py`, `verify_evidence.py` and `verify_outcome.py` beside it. See [input backends](INGAME_TESTING.md#memory-input-for-parallel-windows-workers). |
 | `shared/aiengine/` | 1.4k | Provider plumbing for Randall: `image_api` (OpenRouter swatches), `fast_lane` (Gemini delegation), `decisions` (routing), `model_upload` |
 | `shared/vanilla_extract/` | 2.9k | Reference data extracted from the **user's own ISO** (never shipped — [VANILLA_ASSET_POLICY.md](VANILLA_ASSET_POLICY.md)): `vanilla_refs.py` reference DATs, `bone_refs.py` validator bone tables, `menu_refs.py` HUD/pause/series art and stage-select icons/banners (first run; while a set is missing, also on project open and at app start from the known ISO), `menu_backdrops.py` the CSS/SSS layout editors' backdrops (`HSDRawViewer --menu-render` on the vanilla `MnSlChr`/`MnSlMap`, on demand and at app start), and `first_run_setup.py` (the first-run flow that extracts them + stages builtins) |
-| `shared/diagnostics/` | 0.2k | `bug_report.py`: the logs zip behind Settings' "Download logs" and the in-app bug report (both routes in `shared/routes/setup.py`), and the bug-report worker's settings (URL, report zip budget, platform channel, the Discord bearer header). Randall's feature requests and "Report this chat" send through the same worker with it (`randall/reports/report_transport.py`) |
+| `shared/diagnostics/` | 0.2k | `bug_report.py`: the logs zip behind Settings' "Download logs" and reports from Settings and Unlocked (both routes in `shared/routes/setup.py`), and the bug-report worker's settings (URL, report zip budget, platform channel, the Discord bearer header). Randall's feature requests and "Report this chat" send through the same worker with it (`randall/reports/report_transport.py`) |
 | `shared/account/` | 0.4k | The Discord sign-in the backend holds: `discord.py` (PKCE sign-in with the local callback, sign-out, the account summary, and listeners that follow identity changes; none registers since Friends went) and `session.py` (the stored Supabase session and its refresh). Publishing and bug reports use its token |
 | `shared/routes/` | 2.5k | First-run setup, static assets, legal notices, the HSDRawViewer viewer, Slippi/Dolphin settings, the Discord account (`account.py`) (§3.2) |
 | `shared/request_guard.py` | 0.1k | Who may read what (§3.2): the loopback-only Host check around the whole WSGI app (Socket.IO included) and the media/token/deny rule for the file routes outside `/api` |
@@ -230,7 +233,7 @@ accessors). The counts below are each half's.
 
 | Blueprint | File | Routes | URL root | Covers |
 |---|---|---:|---|---|
-| `storage_costumes_bp` | `storage_costumes/` | 23 | `/api/mex/storage/...` | Vault costumes, one module per purpose on the one blueprint: `library.py` (metadata, list, delete, rename), `csp.py` (portraits: upload, alternates, re-render, batch retake), `stock.py`, `slippi.py` (retest, override), `order.py` (ordering and folders), `animelee.py` |
+| `storage_costumes_bp` | `storage_costumes/` | 24 | `/api/mex/storage/...` | Vault costumes, one module per purpose on the one blueprint: `library.py` (metadata, list, reveal, delete, rename), `csp.py` (portraits: upload, alternates, re-render, batch retake), `stock.py`, `slippi.py` (retest, override), `order.py` (ordering and folders), `animelee.py` |
 | `storage_stages_bp` | `storage_stages.py` | 14 | `/api/mex/storage/stage...` | Vault stage entries |
 | `custom_characters_bp` | `custom_characters/` | 42 | `/api/mex/custom-characters/...` | Wholly new m-ex fighters in the vault (largest blueprint): `__init__.py` (14: list, reorder, the m-ex content ISO scan `/api/mex/scan-iso/mex-content`, staged built-ins, detail, rename, delete, export), `skins.py` (11: added skins, bundled costumes, default CSP pose, special-fighter costumes), `audio.py` (7: victory theme, announcer, sound bank), `assets.py` (10: franchise/series, fighter.zip icon and banners, wall jump, team colors) |
 | `custom_stages_bp` | `custom_stages.py` | 18 | `/api/mex/custom-stages` | Wholly new m-ex stages in the vault: list, icon/banner, playlist, assets, rename, export, folders |
@@ -242,9 +245,9 @@ accessors). The counts below are each half's.
 | `bundles_bp` | `bundles.py` | 7 | `/api/mex/bundle` | `.ssbm` mod bundles in the vault: list, import, preview, edit, download, delete |
 | `xdelta_bp` | `xdelta.py` | 6 | `/api/mex/xdelta` | Patches in the vault: list, import, edit, image, delete, download |
 | `gaw_bp` | `gaw.py` | 2 | `/api/mex/gaw` | Game & Watch engine-side colors |
-| `vault_backup_bp` | `vault_backup.py` | 6 | `/api/mex/storage/...` | Vault backup/restore/clear |
+| `vault_backup_bp` | `vault_backup.py` | 7 | `/api/mex/storage/...` | Vault backup/restore/clear and selected skin export |
 | `poses_bp` | `poses.py` | 9 | `/api/mex/storage/poses*` | CSP poses, batch pose CSPs |
-| `import_bp` | `import_unified/` | 1 | `/api/mex/import/file` | The one import endpoint (`routes.py`); the engine is `vault/importing/unified/` (`detection.py` classifies, `archive.py` dispatches, the per-kind importers ingest) |
+| `import_bp` | `import_unified/` | 2 | `/api/mex/import/file`, `/api/mex/import/website-archive` | The import endpoint and the checked ZIP transfer for desktop website handoffs. `vault/importing/unified/website_safety.py` shares the transfer limits and preflight with Randall. `detection.py` classifies and `archive.py` dispatches to the per-kind importers |
 | `iso_scan_bp` | `iso_scan.py` | 8 | `/api/mex/iso-scan` | Background rip from ISOs (engine: `iso_scanner.py`) |
 | `climbers_bp` | `climbers.py` | 4 | `/api/mex/climbers` | Ice Climbers pairs: candidates, preview, create (engine: `vault/climbers/`) |
 | `stage_editor_bp` | `stage_editor.py` | 2 | `/api/mex/stage-editor` | Stage Creator copy sources and saves |
@@ -285,7 +288,7 @@ which `app.py` imports before registering `nucleome_bp`.
 | Blueprint | File | Routes | URL root | Covers |
 |---|---|---:|---|---|
 | `nucleome_bp` | `nucleome.py` | 0 | `/api/nucleome` (url_prefix) | The blueprint, its gates, shared request helpers; imports the modules below |
-| | `replays.py` | 10 | `/identity*`, `/replays*` | Identity (connect codes), scan, the replay list and month buckets, final stocks, open/reveal a replay |
+| | `replays.py` | 11 | `/identity*`, `/replays*` | Identity (connect codes), replay folders (including keep or forget on removal), scan, the replay list and month buckets, final stocks, open/reveal a replay |
 | | `stats.py` | 5 | `/stats`, `/deep/*` | Stats page: metadata stats, deep-stats mining and packs, baseline rank mapping |
 | | `combos.py` | 3 | `/combos*` | Combo scan, status and browser |
 | | `lite.py` | 3 | `/lite/*` | Lite clips (by frames, by clip ref) and charmaps; starts the anim-zip fetch at import |
@@ -309,17 +312,26 @@ which `app.py` imports before registering `nucleome_bp`.
 
 | Blueprint | File | Routes | URL root | Covers |
 |---|---|---:|---|---|
-| `play_bp` | `play.py` | 16 | `/api/play/*` | The shelf, adding a finished export or a Vault patch or bundle to it (a `shelf_add` job, with a chosen cover, or replacing the added game of the same name), a Tracker replay in Melee Unlocked's viewer, the Melee Unlocked folder, the Slippi account line, launching (a `play_launch` job), the game's settings window, data folder, rename/remove/cover. Everything that starts a program or changes the shelf needs the window's key (`core/ui_channel.py`) |
+| `play_bp` | `play.py` | 27 | `/api/play/*` | The shelf, adding the current project or a Vault patch or bundle to it (a `shelf_add` job, with a chosen cover; a Vault add can replace the added game of the same name, a project's card is refreshed by its project identity), a Tracker replay in Melee Unlocked's viewer, managed client installation and updates, the Slippi account line, launching (a `play_launch` job), audio preferences, the game's settings window, data folder, rename/remove/cover, crash reports and last-game report previews. Writes need the window's key (`core/ui_channel.py`) |
+
+Unlocked's `play/report.py` selects the card's latest recorded session and uses `play/crash_report.py`
+to gather and scrub its files. `play/launch.py` validates session facts read from the card's working
+folder. It records the process identity for reattachment and for withheld reports while the game is
+running. Exit text uses the recorded outcome and confined files. The Games page and card menus open
+`play/PlayReportDialog.jsx`. It uses the same builder and upload path as Settings' direct report.
+At preview the backend saves the ZIP and manifest in scratch under a window-owned id,
+with the upload metadata in memory. Submit consumes that snapshot. Close and the 15-minute
+expiry discard it. Backend startup sweeps leftover preview files.
 
 **Shared** (`shared/routes/`)
 
 | Blueprint | File | Routes | URL root | Covers |
 |---|---|---:|---|---|
-| `setup_bp` | `setup.py` | 7 | `/api/mex/setup*` | First-run flow + health |
+| `setup_bp` | `setup.py` | 10 | `/api/mex/setup*`, `/api/mex/verify-iso`, `/api/mex/logs/download`, `/api/mex/bugreport*` | First-run flow and health, shared ISO setting, diagnostics download, Unlocked report preview, and report upload from Settings and Unlocked |
 | `assets_bp` | `assets.py` | 5 | `/vanilla`, `/storage`, `/utility`, `/assets` | Static serving of `/vanilla`, `/storage`, `/utility`, `/assets` |
 | `legal_bp` | `legal.py` | 1 | `/api/legal/notices` | Third-party notices for Settings > Credits & Licenses |
 | `viewer_bp` | `viewer.py` | 5 | `/api/viewer*` | The files the frontend-launched HSDRawViewer opens (`/viewer/paths*`) and the vanilla costume list |
-| `slippi_bp` | `slippi.py` | 6 | `/api/...` | Slippi/Dolphin paths, texture packs |
+| `slippi_bp` | `slippi.py` | 7 | `/api/...` | Slippi/Dolphin paths, texture packs |
 | `account_bp` | `account.py` | 3 | `/api/account/discord*` | The Discord sign-in the backend holds (engine: `shared/account/`) |
 | `mcp_bp` | `mcp.py` | 9 | `/api/mcp`, `/api/mcp/account`, `/api/mcp/window`, `/api/mcp/window/confirmations`, `/api/mcp/window/problem-reports` | The MCP server for the user's own AI, and the window's Patreon token for its AI calls (memory only), its Slippi Dolphin folder, the MCP's questions for the person and the problem reports the AI wrote (sent by the person through the chat report submit), all window only (`core/ui_channel.py`); the tools are `randall/mcp/` behind the `assistant` gate ([APP_MCP.md](APP_MCP.md)) |
 
@@ -385,6 +397,17 @@ Combos, the Stats panel, the coach's card and the Cloud card read them from the
 job store (`useLatestJob` / `useJobEnd`, the pure part in
 `shared/jobs/passView.js`); a screen reloads its list when a pass that changed
 something ends.
+
+Manual and automatic replay scans use the same list from `tracker/store/identity.py`: the Slippi Launcher
+and Nucleus Unlocked sources, the replay folder a player chose in the game's own settings
+(`tracker/store/unlocked_replay_folder.py`: Play's shared and project-profile `port-settings.ini`, and a
+standalone start's under `%LOCALAPPDATA%\Nucleus Client` or its Linux and macOS equivalents, read with rules
+that follow the game's, rare differences in the module docstring; listed while it exists and when no other
+source or chosen folder is it or contains it), plus the folders added in Tracker
+Settings. The local `kv` list falls back to the
+legacy single-folder override until the list is edited. The scanner keys games by path and prunes a listed
+folder only after a complete scan finds replays in it. Settings shows a missing or unexpectedly empty folder
+as Missing. Backups leave this machine's folder settings out.
 
 The cloud's two pieces of background work are jobs as well, also `keep=5`
 (`tracker/cloud/vault_jobs.py`). `cloud_sync` is one push (`params.mode`
@@ -478,9 +501,12 @@ Dolphin) also registers `on_cancel(job)`: `cancel` calls it after setting the
 stop, and it closes what the work waits on (`replay_watch` its playback Dolphin,
 `ingame` an automated test's Dolphin or an interactive session's stop event).
 Because the hook breaks the work on purpose, a job of such a kind that fails
-after its Cancel ends `cancelled`. In-game jobs also hand `job.stop_event` to the
-Dolphin boot (`shared/ingame`), so a test queued behind the Dolphin lock, or
-still booting, stops without waiting out a timeout.
+after its Cancel ends `cancelled`. Project and Vault skin exports call
+`job.begin_completion()` once their result is staged and ready for the atomic
+replace. It honors a pending stop and declines later requests to cancel.
+In-game jobs hand `job.stop_event` to the Dolphin boot (`shared/ingame`), so a
+test queued behind the Dolphin lock or still booting stops without waiting out
+a timeout.
 Whatever a job still owns when it ends is cleaned up then, before its final
 status goes out, so a `single` kind stays busy until that is done. Whatever it owned
 when the process died is cleaned up at the next start by
@@ -511,15 +537,23 @@ Kinds so far: `texture_matching` (owns Dolphin dump settings and partial copies)
 `stage_render` (owns extraction and previews; Stop keeps completed previews);
 `csp_retake` (owns extraction and previews; records carry PNG links);
 `builtin_character` (critical; owns temporary recolors); `iso_scan` (owns extraction and preview files until success; completed
-candidates stay for import until dismissal); `vault_restore`; `iso_export` (critical), `texture_pack`;
+candidates stay for import until dismissal); `vault_restore`, `vault_skin_export` (skin count,
+cancel between skins, and interrupted staging ZIP cleanup); `iso_export` (critical), `texture_pack`;
 `xdelta_build`, `xdelta_create`, `patch_play`; `bundle_export`,
 `bundle_install`, `bundle_play`; `replay_watch`; `combo_video_render` (gated:
 owns the recorder settings it changes in the playback Dolphin, the Dolphin it
 runs and its throwaway cosmetic ISO and project); `first_run_setup`; `ingame`;
-`shelf_add` (gated: Play putting a finished export on its shelf; owns the entry folder it
-reserved until the entry is stored, and on a replace the old folder until it is removed);
+`shelf_add` (gated: Play adding a project, Vault patch or Vault bundle to its shelf; owns the entry folder it
+reserved until the entry is stored, and on a replace the old folder until it is removed;
+a project export also owns its import folder, `<data>/play/i…`, which a killed client may
+still hold for a moment, so one still held after 3 s is removed at the next start);
 and, kept in memory (`keep=5`), `replay_scan`, `combo_scan`, `deep_stats`,
-`cloud_sync`, `cloud_autorun`, and (`keep=10`, gated) `play_launch`, which watches a game Play started: `extra.phase` 'launching' then 'running' with `extra.pid`, the result how it closed. Kept in memory only, so `<data>/play/running.json` names the game it watches (pid, start time, program); at startup `play/launch.py reattach` watches that game again in a new job when all three still match a live process. The helper processes a job runs (xdelta3, the
+`cloud_sync`, `cloud_autorun`, and (`keep=10`, gated) `play_launch`, which watches a game Play started.
+The job moves from `extra.phase` 'launching' to 'running' with `extra.pid` and records how the game closed.
+`<data>/play/running.json` records the game's process identity for reattachment. On Linux,
+`shared/play_watch.py` runs the game in its own session and reaps its descendants. The marker also records
+this watcher's identity so the next backend can find the replacement during a game restart.
+The helper processes a job runs (xdelta3, the
 MexCLI export and setup's ISO extraction, the headless build worker) are tied
 to the backend by `core/child_procs.py`, so a crash cannot leave one writing files the
 next start has already recovered. Every helper also starts without Nucleus's settings and
@@ -607,12 +641,32 @@ names (`vault/`, `projects/`, `tracker/`) are not ids.
 | nucleus | **Vault** | `vault/StorageViewer.jsx` → `vault/ModeToolbar` → Characters / Stages / Menus / Patches grids + detail views + ~35 editor modals |
 | nucleus | Vault ISO import | `vault/import/VaultImportSurface` → `IsoScanModal`; `IsoScanProgress` / `isoScanProgressModel` for the square shine loader, `isoScanMonitor` for socket/poll recovery, `IsoScanResults` for candidates and saved vault previews |
 | nucleus | **Install** (Projects) | `projects/MexPanel.jsx` → `projects/ProjectSelector`, `projects/CharacterMode` + `projects/characters/*`, `projects/StageMode` + `projects/stages/*`, `projects/MenuMode` + `projects/menus/*` |
-| nucleus | Settings | `settings/Settings.jsx` → ~19 `settings/*Section.jsx` cards |
+| all available modes | **Settings** | One header entry and one `settings/Settings.jsx` instance. Shared sections and Nucleus, Tracker and Unlocked tabs use `settings/settingsNavigation.js`. |
 | nucleome | Analyst (gated) | `randall/coach/CoachPage.jsx` |
 | nucleome | Tournaments / Stats / Replays / Combos | `tracker/{tournaments,stats,replays,combos}/*Page.jsx` |
 | nucleome | Latest-request cancellation; first-page data before secondary metadata; deferred playback dialogs | `tracker/lib/latestRequest.js`, `tracker/combos/comboPageRequest.js`, `tracker/combos/CombosPage.jsx` |
 | nucleome | Combo Video (gated) | `tracker/video/*` |
-| nucleome | Settings | same `settings/Settings.jsx`, plus the Cloud category from `tracker/cloud/` (`VaultSection.jsx`, `CloudActivitySection.jsx`, `MobileSetupGuide.jsx`) |
+
+The shell opens Settings on the current mode's tab. The `nucleus:open-settings`
+event can pass a `detail.section` to open a specific section without changing the
+app mode. The Tracker tab owns replay folders, start.gg and Cloud. Unlocked shares
+the launcher, shelf and client job state with Games through the gated Play chunk.
+`play/PlaySettings.jsx` shows the selected version and launches the same native settings window as
+the Games shortcut through `POST /api/play/settings-window`. The Nucleus Unlocked card handles
+client installs and updates, including progress, cancellation and staged updates.
+Unlocked's `play/PlayHeaderAudio.jsx` uses `usePlayHeaderAudio` to read Volume and Music on entry and
+window focus. Focus refresh waits for a slider drag and pending writes to finish. The
+`/api/play/audio` route saves to the project copy during launch, play and exit, then to the shared
+game settings. Each attempt takes the game's lock on the resolved file. The shelf lock serializes
+both saves and the audio baseline update with project exit writeback. Exit can recover a partial
+bar save or carry forward a later game save when the shared value still matches the baseline.
+Settings, Unlocked, project creation and first-run setup use `shared/config/gamePaths.js`.
+The window-only settings endpoints reconcile older browser values through
+`shared/game_path_record.py`. When the current location is missing, an existing
+legacy location takes precedence. An alternate path stays in the same machine-local
+record for Find. The renderer publishes accepted writes and refreshes both records
+on window focus. The launcher and vanilla reference extraction read the shared ISO
+record. MCP uses the Slippi Dolphin record in `shared/ingame/slippi_settings.py`.
 
 `src/` holds the shell (`App.jsx`, `App.css`, `main.jsx`, `index.css`) and one folder per
 product area; there are no `components/`, `hooks/`, `services/`, `utils/` or `config/` folders
@@ -627,10 +681,6 @@ startup and acknowledgements); the dev premium override is `settings/DebugTierTo
 
 ### 4.2 Directory map
 
-Cloud vault Settings includes `tracker/cloud/MobileSetupGuide.jsx`, a local disclosure
-available before account configuration. Opening it only displays setup and upload
-guidance; it does not create pairing credentials or start synchronization.
-
 Combos keeps the header mounted through library loading and scan-state changes.
 `ComboLoading.jsx` reserves the same controls before the lazy page module loads;
 `ComboLibraryStatus.jsx` displays loading, analysis, empty and retry states in one
@@ -640,14 +690,12 @@ The share endpoint validates combo membership and the existing four-move
 publishing rule before invoking any upload.
 
 Stats uses `tracker/lib/latestRequest.js` to abort and fence obsolete filter requests.
-Settings groups the existing mounted cards behind a vertical category tablist;
-changing categories preserves card state. General includes help and updates;
-Files & setup includes Account and setup; the Patreon deep link targets
-`setup`. AI (`ai`, builds with the assistant) holds McpSection, ModelImportToolsSection and
-CreationToolkitSection. Nucleus includes Storage & backups
-(including HD portraits); Tracker has separate Cloud and Storage categories.
-Cards use responsive column flow at their natural heights rather than shared
-grid rows, retaining their DOM/focus order without resize-driven remounts.
+Settings keeps visited cards mounted so switching sections preserves drafts.
+Cloud subscriptions and texture-pack polling run while those cards are visible.
+The window-wide job store keeps following jobs. Account and Cloud read the same
+Patreon snapshot through `shared/account/useEntitlement.js`, and the shell
+refreshes it on return from Patreon. Nucleus's AI section is available with the
+assistant gate. The Settings layout preserves DOM and focus order when it resizes.
 
 Per-mod Test in Game uses `useInGameTest` and `inGameSession` for UUID-scoped
 progress, Stop, and status recovery. The blueprint serializes jobs and retains
@@ -705,7 +753,7 @@ the file itself, or a lazy chunk can be pulled into another.
 | Dir | Files | Role |
 |---|---:|---|
 | `vault/` | 22 | The Vault (tab id `storage`). `StorageViewer.jsx` with the 350-line `StorageViewer.css` shell, `ModeToolbar`, `EditModal`, folder cards, `CspManagerModal`, `PlayOverlay`, sort control. `StorageViewer.jsx` imports the feature stylesheets in a fixed order (`VaultGrids.css`, `CustomDetailViews.css`, `stages/StageCards.css`, `characters/CharacterSkinCards.css`, `patches/PatchesGrid.css`, `extras/ExtrasPage.css`, `extras/ExtraEditorModal.css`, `FolderCards.css`, `menus/VaultMenusView.css`, …) |
-| `vault/characters/` | 11 (+`custom/` 7, `poses/` 15) | Character grids and detail views, custom characters (`CustomCharacterDetailView` and its `custom/` parts: top bar, header, costumes and skins sections, team colours, base-skin and series pickers), G&W colours, Animelee detection, bulk CSP capture; `poses/` is the Pose Manager (`poseModalKeys.js`: its and Generate CSPs' Escape, innermost layer first; `poseSkinCards.js`: the Generate CSPs card's picture version) |
+| `vault/characters/` | 14 (+`custom/` 7, `poses/` 15) | Character grids and detail views, custom characters (`CustomCharacterDetailView` and its `custom/` parts: top bar, header, costumes and skins sections, team colours, base-skin and series pickers), G&W colours, Animelee detection, and `VaultSkinChooser` for bulk CSP retake and ZIP export. The grid and Settings both open `SkinExportDialog`, which uses the export catalog to supply eligible skins. `poses/` is the Pose Manager (`poseModalKeys.js`: its and Generate CSPs' Escape, innermost layer first; `poseSkinCards.js`: the Generate CSPs card's picture version) |
 | `vault/stages/` | 8 | Stages home (`StagesGrid`, a 2×4 grid: six DAS stages, Custom Stages, More Stages → `MoreStagesGrid`, the 23 slot stages → their vault skins → `CustomStageDetailView`), stage detail, bulk capture |
 | `vault/menus/` | 10 | The Vault's Menus page: `VaultMenusView`, the `menuKinds.js` registry, icon grids, pause and percent-font editors |
 | `vault/patches/` | 9 | Patches grid: xdelta browse, import and edit, `.ssbm` bundles, `patchDownload.js`; `PatchModals` renders the import/edit/create dialogs from `useVaultPatches`; `PatchEditModal.css` is the edit modals' screenshot preview |
@@ -724,12 +772,12 @@ the file itself, or a lazy chunk can be pulled into another.
 | `projects/menus/` | 9 | The CSS/SSS layout editors opened from `MenuMode` (`CssLayoutEditor`, `SssLayoutEditor`, canvas, icon properties, `cssGridLayout.js`) |
 | `projects/codes/` | 6 | Gecko codes manager and its paste modal |
 | `projects/export/` | 8 | Export: `IsoBuilder`, `ExportHome` (with `ExportHome.css`; most of what `IsoBuilder.css` still holds styles screens the builder no longer renders), export reconciliation, the xdelta Build/Create modals |
-| `play/` | — | Play mode (id `play`, shown to the player as "Unlocked": the wordmark reads "SSBM Nucleus Unlocked", `shared/ui/modeCycle.js` `MODE_NAMES`; a first run with no remembered mode opens on it, `startingMode`; gated, `PLAY_ENABLED`; reached only through `import.meta.glob` in `App.jsx`): `PlayApp`, `PlayTabs`, `PlayButton`, the shelf grid and cards (`playCards.js` is the pure entry-to-card-state map), the Melee Unlocked folder setting, `play.css` |
+| `play/` | — | Play mode (id `play`, shown to the player as "Unlocked": the wordmark reads "SSBM Nucleus Unlocked", `shared/ui/modeCycle.js` `MODE_NAMES`; a first run with no remembered mode opens on it, `startingMode`; gated, `PLAY_ENABLED`; reached only through `import.meta.glob` in `App.jsx`): `PlayApp`, `PlayTabs`, `PlayButton`, the shelf grid and cards with client installation and updates (`playCards.js` is the pure entry-to-card-state map), `PlaySettings.jsx` with the native window button, selected client version and development notes, `play.css` |
 | `upload/` | 6 | Upload tab: `UploadPage`, post preview, upload catalog, `publish.js` |
 | `tracker/` | 3 | Tracker mode shell: `NucleomeApp.jsx` (lazy pages; the `import.meta.env.DEV` fold for Combo Video and the coach), `NucleomeTabs.jsx`, `nucleome.css` |
 | `tracker/replays/` | 14 (+`data/` 1) | Replays page (`ReplayRow`, `MonthPager`) and playback: Watch Lite (`WatchLiteModal`, `WatchLiteClip`, renderer `litePaint.js` with the stage inference in `liteStageInference.js`, `meleeRender.js`, `meleeStages.js` with the baked `data/meleeMovers.json`, `meleeReadout.js`), the Watch/playlist mods modals (`WatchModsModal`, `PlaylistModsModal`, the shared `WatchPlayback` with `useWatchJob`; `watchJob.js` is the pure view of the `replay_watch` job) |
 | `tracker/combos/`, `stats/`, `tournaments/` | 7, 12, 15 | One folder per page; `stats/` splits its widgets into tooltip, blocks, tables, charts and `RankChart`; `tournaments/` holds the run, set-detail and list sections plus `startgg.js` and `tournamentReplays.js` |
-| `tracker/share/`, `video/`, `cloud/` | 3, 11, 4 | Share link and the first-share consent dialog (`ShareNoticeModal`); Combo Video (gated); the Tracker's Cloud settings category (`VaultSection`, `CloudActivitySection`, `MobileSetupGuide`) |
+| `tracker/share/`, `video/`, `cloud/` | 3, 11, 4 | Share link and the first-share consent dialog (`ShareNoticeModal`); Combo Video (gated); the Tracker's Cloud settings category (`CloudHero`, `VaultSection`, `CloudActivitySection`) |
 | `tracker/lib/`, `assets/ranks/` | 5, 20 | Helpers shared by Tracker pages (`latestRequest.js`, `LiteGate.jsx`, two modal sheets); rank icons (also copied by `services/mobile/build.py`) |
 | `randall/` | 90 | Randall's UI: `assistant/` (the floating chat panel, cards, workbench; the empty chat's starting points: `TaskPicker` tiles, `StartPicker` + `startPick.js` for the costume/fighter pick and its message context), `coach/` (the Tracker AI tab: `CoachPage`, `coachAnswer`, `CoachIndicators`, `ProfileCard`; coach-only styles in `CoachPage.css` and `CoachIndicators.css`), `chat/` (chat UI and "report this chat" shared by both; `ChatUI.css` is the styling both surfaces share; `ChatSidebar` is the history in the Claude desktop layout, its search, date groups and paging in `chatList.js`) |
 | `settings/` | 29 | One card per settings concern; `useUpdateStatus`. `AccountSection.css` (split from `Settings.css`) loads after it |
@@ -805,7 +853,7 @@ the file itself, or a lazy chunk can be pulled into another.
 | `shell/login-item.js` | Removes the login item 0.8.15's "open Friends when you open Slippi" switch registered (Windows, once) |
 | `shell/external-links.js` | Which URLs may open in the system browser (HTTPS; loopback HTTP in development) |
 | `ipc/trust.js` | `handleTrustedIpc`: only the app's own renderer origin (or packaged `index.html`) gets an answer |
-| `ipc/*.js` | One registration function per feature, each given its dependencies: `files` (dialogs, `open-external`), `window` (`app:relaunch`), `system` (`backend-diagnostics`, `diag:get`, image clipboard), `storage`, `updates`, `viewer` (`viewer:*` and `dolphin-capture:*`), `protocol` |
+| `ipc/*.js` | One registration function per feature, each given its dependencies: `files` (dialogs, `open-external`, `open-project-folder`, which opens project directories or selects a Vault skin ZIP resolved by the authenticated backend), `window` (`app:relaunch`), `system` (`backend-diagnostics`, `diag:get`, image clipboard), `storage`, `updates`, `viewer` (`viewer:*` and `dolphin-capture:*`), `protocol` |
 
 Shared mutable state (`mainWindow`, `backendPort`, `trustedRendererUrl`,
 `isQuitting`, plus the read-only `backendToken`) lives on one `ctx` object
@@ -929,7 +977,7 @@ See [STORAGE_LOCATION.md](STORAGE_LOCATION.md) for boundaries and recovery.
 |---|---|---|---|
 | Combo Video | `NUCLEUS_COMBO_VIDEO=0` | `COMBO_VIDEO_ENABLED` (DEV only) | tab removed, chunk elided via `import.meta.env.DEV` fold |
 | Randall / Analyst | `NUCLEUS_RANDALL=0` | `RANDALL_ENABLED` (DEV only) | same |
-| Unlocked (gate `play`) | `NUCLEUS_PLAY=1` in Windows stable packages since 0.10.0 (`releaseFeatures=play`) and in Play test packages (`previewFeatures=play`). `NUCLEUS_PLAY=0` otherwise | `PLAY_ENABLED` in dev or with `VITE_PLAY_PREVIEW=1`. `build.bat` sets it when `ship_guard.py gate play` passes | When closed, the wordmark skips Unlocked, exports omit "Add to shelf", the bundle omits `PlayApp` and `/api/play/*` returns 404 |
+| Unlocked (gate `play`) | `NUCLEUS_PLAY=1` in Windows stable packages since 0.10.0 and Linux stable packages since 0.10.1 (`releaseFeatures=play`; `gates.PLAY_PLATFORMS`), and in Play test packages (`previewFeatures=play`). `NUCLEUS_PLAY=0` otherwise, macOS included | `PLAY_ENABLED` in dev or with `VITE_PLAY_PREVIEW=1`. `build.bat` and `build-linux.sh` set it when `ship_guard.py gate play` passes | When closed, the wordmark skips Unlocked, exports omit "Add Unlocked Game", the bundle omits `PlayApp` and `/api/play/*` returns 404 |
 | Nucleus assistant (Randall's chat + the app MCP) | `NUCLEUS_ASSISTANT` (shipped 0.9.0 — no longer forced off; the variable stays as the kill switch) | `ASSISTANT_ENABLED` (DEV, or `VITE_ASSISTANT_PREVIEW=1`, which every build script sets when `ship_guard.py gate assistant` passes) | On in every package. To hold it back for a build, set `packaged_off=True` in `core/gates.py` and put it back in `main.js`'s list: the spec, the stage (Blender, rigswap), the frontend flag and the frozen smoke all follow, and a `previewFeatures: ["assistant"]` package opens it again |
 | Build commit (assistant) | `NUCLEUS_BUILD_COMMIT=0` | — | A prepared menu + code change can still be inspected and authorized; `nucleus_api.builds.commit_change` and `/api/mex/builds/changes/<id>/approve` refuse outright (`outcome=build_commit_disabled`) rather than half-applying. **Stays off in a preview package too** |
 | Delivery to the game (assistant) | `NUCLEUS_DELIVERY=0` | — | `randall/delivery/deliver.py` refuses with a sentence; delivery rebuilds and overwrites the file someone boots, so it is closed until the path is exercised on real builds. **Stays off in a preview package too** |
@@ -952,7 +1000,8 @@ the build-change approval route (`projects/routes/menus/build_changes.py`);
 the Tracker coach (gate `randall`) is `randall.coach` and `randall.routes.coach`,
 inside the assistant's package; Combo Video is `tracker.video.combo_video` and
 `tracker.routes.combo_video`; Unlocked is `play`. Stable builds carry the assistant and
-leave out the coach and Combo Video. Since 0.10.0 they also carry Unlocked on Windows.
+leave out the coach and Combo Video. They also carry Unlocked on Windows since 0.10.0 and on
+Linux since 0.10.1 (macOS has no game client and leaves it out).
 `PLAY_IN_STABLE` enables this through `releaseFeatures=play` in the packaged manifest.
 [PLAY_CLIENT_FEED.md](PLAY_CLIENT_FEED.md#play-in-stable-builds) describes the wiring.
 `tools/build/mex_backend.spec` includes gated packages when `ship_guard.gate_ships` says

@@ -1,26 +1,28 @@
+import { useGamePath } from '../../shared/config/gamePaths'
 import { useState, useEffect, useRef } from 'react';
 import { playSound } from '../../shared/audio/sounds';
 import { API_URL, backendMediaUrl } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
-import { useJob } from '../../shared/jobs/useJobs'
+import { cancelJob, useJob } from '../../shared/jobs/useJobs'
 import { jobPercent } from '../../shared/jobs/jobOutcome'
-import { askBeforeShelfAdd, startShelfAdd } from '../../shared/jobs/shelfAdd'
+import { startShelfAdd } from '../../shared/jobs/shelfAdd'
+import { KIT_PATH_KEY, GCC_BIN_KEY } from './meleeUnlocked'
+import LeftOutMods from '../../play/LeftOutMods'
 import { appConfirm } from '../../shared/ui/appDialogs'
 import { downloadPatchFile } from '../../vault/patches/patchDownload'
 import { getProgressMessage } from '../../shared/ui/progressText';
 import ProgressPanel from '../../shared/ui/ProgressPanel';
 import ExportHome from './ExportHome';
 import LargeRosterWarning from '../LargeRosterWarning';
-import { acceptStepStart, advance, stepMeta } from './exportPipeline';
+import { acceptStepStart, advance, projectShelfFields, stepMeta } from './exportPipeline';
 import '../../shared/ui/ExportModal.css';
 import './IsoBuilder.css';
 
-// Minimalist export flow. Three one-shot pipelines run start-to-finish with no
-// post-export menus (exportPipeline.js):
+// The export pipelines run start-to-finish (exportPipeline.js):
 //   iso    : build ISO -> done
 //   patch  : build ISO -> xdelta patch -> done
 //   bundle : build texture-pack ISO -> auto-apply HD textures -> .ssbm in vault
-//   shelf  : build ISO -> onto Play's shelf (only offered when Play is on)
+//   project: install supported mods into an Unlocked game (when Play is on)
 // Each step is a backend job; the panel follows that job's record in the job
 // store (core/jobs.py, shared/jobs) and starts the next step when it is done.
 //
@@ -30,7 +32,7 @@ const STEP_TEXT = {
   patch: { title: 'Creating patch…', message: 'Comparing ISOs…' },
   textures: { title: 'Applying HD texture pack…', message: 'Computing portrait names…' },
   package: { title: 'Packaging bundle…', message: 'Building patch + bundle…' },
-  shelf: { title: 'Adding to your Unlocked shelf…', message: 'Adding the disc…' },
+  project: { title: 'Adding your Nucleus Unlocked game…', message: 'Preparing project mods…' },
 };
 
 // Ask the app to switch to Play (App.jsx listens while Play is on).
@@ -47,6 +49,7 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   };
 
   const [phase, setPhase] = useState('home');
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState(null);
 
   // The name box edits a base name (no extension); ".iso" is appended on save.
@@ -60,8 +63,7 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const [patchCompression, setPatchCompression] = useState(1.0);
   const [patchColorSmash, setPatchColorSmash] = useState(false);
   const [patchAdvancedOpen, setPatchAdvancedOpen] = useState(false);
-  // Add to Play: the game's name, description and cover picture (a File, or null for the
-  // disc's banner) on the shelf.
+  // Name, description and optional cover for the Unlocked game on the shelf.
   const [shelfName, setShelfName] = useState(projectName === 'game' ? '' : projectName);
   const [shelfDescription, setShelfDescription] = useState('');
   const [shelfCover, setShelfCover] = useState(null);
@@ -73,8 +75,8 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const [saveError, setSaveError] = useState(null);
 
   // settings paths (read once)
-  const [slippiDolphinPath] = useState(() => localStorage.getItem('slippi_dolphin_path') || '');
-  const [vanillaIsoPath] = useState(() => localStorage.getItem('vanilla_iso_path') || '');
+  const slippiDolphinPath = useGamePath('slippi');
+  const vanillaIsoPath = useGamePath('iso');
 
   // The run: { action, step, jobId, filename, useTexturePack, exported,
   // textures, patch, bundle }. `filename` is the name this build was started
@@ -95,8 +97,8 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const exportWarnings = Array.isArray(exported?.warnings) ? exported.warnings : [];
   const bundleName = () => (run?.filename || filename).replace(/\.iso$/i, '');
 
-  const fail = (msg) => {
-    if (runRef.current) setCurrentRun({ ...runRef.current, jobId: null });
+  const fail = (msg, leftOut) => {
+    if (runRef.current) setCurrentRun({ ...runRef.current, jobId: null, leftOut });
     playSound('error');
     setError(msg);
     setPhase('error');
@@ -112,7 +114,7 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
     } catch (err) {
       if (runRef.current !== current) return;
       // err.data => the backend reported the failure itself
-      fail(err.data ? (err.message || failText) : `${failText}: ${err.message}`);
+      fail(err.data ? (err.message || failText) : `${failText}: ${err.message}`, err.data?.leftOut);
     }
   };
 
@@ -138,16 +140,6 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
       formData.append('exportedIsoPath', next.exported.path);
       if (next.textures?.texturePackPath) formData.append('texturePackPath', next.textures.texturePackPath);
       startStep(next, () => api.post('/bundle/export', formData), 'Failed to create bundle');
-    } else if (playEnabled && next.step === 'shelf') {
-      // An added game of the same name was offered for replacing before the build
-      // (onAddToShelf); startShelfAdd asks again only if one turned up since.
-      startStep(next, () => startShelfAdd({
-        artifactId: next.exported.artifactId,
-        name: next.shelfInfo?.name || next.filename.replace(/\.iso$/i, ''),
-        description: next.shelfInfo?.description || '',
-        replace: next.shelfInfo?.replace || null,
-      }, { cover: next.shelfInfo?.cover || null, post: api.post, confirm: appConfirm }),
-      'Failed to add the game to your Unlocked shelf');
     }
   };
 
@@ -181,13 +173,13 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   }, []);
 
   // ---- kick off a pipeline ----
-  const runExport = ({ act, useTexturePack, compression = 1.0, colorSmash = false, shelfInfo = null }) => {
+  const runExport = ({ act, useTexturePack, compression = 1.0, colorSmash = false }) => {
     playSound('start');
     setError(null);
     setSaveState('idle');
     setSavedPath(null);
     setSaveError(null);
-    const next = { action: act, step: 'export', jobId: null, filename, useTexturePack, shelfInfo };
+    const next = { action: act, step: 'export', jobId: null, filename, useTexturePack };
     setCurrentRun(next);
     setPhase('working');
     startStep(next, () => api.post('/export/start', {
@@ -202,15 +194,21 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const onExportIso = () => runExport({ act: 'iso', useTexturePack: false, compression: isoCompression, colorSmash: isoColorSmash });
   const onExportPatch = () => runExport({ act: 'patch', useTexturePack: false, compression: patchCompression, colorSmash: patchColorSmash });
   const onAddBundle = () => runExport({ act: 'bundle', useTexturePack: true });
-  // Ask about a game of the same name before the build, not after it.
-  const onAddToShelf = async () => {
-    const name = shelfName.trim() || filename.replace(/\.iso$/i, '');
-    const plan = await askBeforeShelfAdd(name, { cover: shelfCover, get: api.get, confirm: appConfirm });
-    if (!plan.go) return;
-    runExport({
-      act: 'shelf', useTexturePack: false, compression: isoCompression, colorSmash: isoColorSmash,
-      shelfInfo: { name, description: shelfDescription.trim(), cover: shelfCover, replace: plan.replace },
+  const onAddUnlockedProject = () => {
+    playSound('start');
+    setError(null);
+    setStopping(false);
+    const next = { action: 'project', step: 'project', jobId: null, filename };
+    setCurrentRun(next);
+    setPhase('working');
+    const fields = projectShelfFields({
+      name: shelfName.trim() || filename.replace(/\.iso$/i, ''),
+      description: shelfDescription.trim(),
+      kitPath: localStorage.getItem(KIT_PATH_KEY),
+      gccBin: localStorage.getItem(GCC_BIN_KEY),
     });
+    startStep(next, () => startShelfAdd(fields, { cover: shelfCover, post: api.post, confirm: appConfirm }),
+      'Failed to add the project to your Unlocked shelf');
   };
 
   const openPlay = () => {
@@ -228,6 +226,16 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const handleClose = () => {
     playSound('back');
     onClose();
+  };
+
+  const handleCancelProject = async () => {
+    if (!run?.jobId) return;
+    setStopping(true);
+    try {
+      await cancelJob(run.jobId);
+    } catch {
+      setStopping(false);
+    }
   };
 
   const handleDownload = async () => {
@@ -298,19 +306,16 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
     const patchResult = run?.patch;
     const bundleResult = run?.bundle;
     const shelfResult = run?.shelf;
-    if (playEnabled && action === 'shelf' && shelfResult) {
+    if (action === 'project' && shelfResult) {
+      const { name, empty, replaced, imported, leftOut, changed } = shelfResult;
       return (
-        <div className="export-complete">
-          <div className="success-icon">✓</div>
-          <h3>On Your Unlocked Shelf</h3>
-          {renderExportWarnings()}
-          <p className="subtle-line">
-            “{shelfResult.name}”
-            {shelfResult.replaced ? ' · replaced the old version' : ''}
-            {shelfResult.how === 'linked' ? ' · no extra disk space used' : ' · its own copy of the disc'}
-          </p>
+        <div className={empty ? 'export-error' : 'export-complete'}>
+          <h3>{empty ? 'No Project Mods Were Installed' : replaced ? 'Unlocked Game Updated' : 'Unlocked Game Added'}</h3>
+          {!empty && <p>{name} · {imported} {imported === 1 ? 'mod' : 'mods'} installed</p>}
+          <LeftOutMods items={leftOut} />
+          <LeftOutMods items={changed} heading="Changed" />
           <div className="complete-actions">
-            <button className="btn-download" onClick={openPlay}>Open in Unlocked</button>
+            {!empty && <button className="btn-download" onClick={openPlay}>Open in Unlocked</button>}
             <button className="btn-secondary" onClick={handleClose}>Done</button>
           </div>
         </div>
@@ -430,19 +435,28 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
                 cover: shelfCover, setCover: setShelfCover,
                 open: shelfOpen, setOpen: setShelfOpen,
               } : null}
-              onAddToShelf={onAddToShelf}
+              onAddUnlockedProject={onAddUnlockedProject}
             />
             </>
           )}
 
           {phase === 'working' && (
-            <ProgressPanel
-              title={progressTitle}
-              label="Export progress"
-              progressValue={progress > 0 ? progress : null}
-              metaText={run ? stepMeta(run.action, run.step) : null}
-              messageText={getProgressMessage(message, 'Preparing…')}
-            />
+            <>
+              <ProgressPanel
+                title={progressTitle}
+                label="Export progress"
+                progressValue={progress > 0 ? progress : null}
+                metaText={run ? stepMeta(run.action, run.step) : null}
+                messageText={getProgressMessage(message, 'Preparing…')}
+              />
+              {action === 'project' && (
+                <div className="complete-actions">
+                  <button className="btn-secondary" onClick={handleCancelProject} disabled={!run.jobId || stopping}>
+                    {stopping ? 'Stopping…' : 'Cancel'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
 
           {phase === 'done' && renderDone()}
@@ -452,6 +466,7 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
               <div className="error-icon">✕</div>
               <h3>Export Failed</h3>
               <p className="error-message">{error}</p>
+              <LeftOutMods items={run?.leftOut} />
               <div className="complete-actions">
                 {exported?.path && (
                   <button className="btn-download" onClick={handleDownload}>Download ISO Anyway</button>

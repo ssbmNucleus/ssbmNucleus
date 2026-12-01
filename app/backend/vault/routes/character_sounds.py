@@ -45,7 +45,7 @@ import mexcli.commands
 from core.state import get_current_project_path
 # The bank tables, name resolution and first-run seeding are the vault sound
 # engine (vault/importing/sound_banks.py); first-run setup uses it too.
-from vault.importing.sound_banks import resolve_character, capture_bank_names
+from vault.importing.sound_banks import INSTALL_RECORD, resolve_character, capture_bank_names
 
 logger = logging.getLogger(__name__)
 
@@ -186,9 +186,6 @@ def _make_pack_id(canonical, name):
 
 
 # ============= Per-project install record =============
-
-INSTALL_RECORD = 'nucleus_sounds.json'
-
 
 def _install_record(pdir):
     p = pdir / INSTALL_RECORD

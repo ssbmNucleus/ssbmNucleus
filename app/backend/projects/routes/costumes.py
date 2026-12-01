@@ -18,7 +18,8 @@ from core.config import PROJECT_ROOT, VANILLA_ASSETS_DIR, STORAGE_PATH
 from core.constants import CHAR_PREFIXES, VANILLA_CSS_COLOR_ORDER, vanilla_costume_specs
 from core.state import get_mex_manager, reload_mex_manager, mexcli_lock, get_current_project_path
 from core.metadata import load_metadata
-from core.active_portrait import prepare_install_zip
+from core.active_portrait import (keep_rendered_portraits, needs_portrait, prepare_install_zip,
+                                  prepare_install_zips, zip_csp)
 
 # Import MexManagerError for proper exception handling
 from mexcli.project import MexManagerError
@@ -85,10 +86,66 @@ def _replacement_context(fighter, index):
     return project, flat['fileName'], target, digest
 
 
+def _still_current(project, fighter, index, version):
+    """Whether the open project and the slot are still the ones a Replace was chosen for."""
+    try:
+        return get_current_project_path() == project and _replacement_context(fighter, index)[3] == version
+    except ValueError:  # the project closed or the slot is gone
+        return False
+
+
+def _vault_archive(source):
+    """The vault costume zip a request names (storage/<Character>/<id>.zip), kept inside the vault."""
+    if not isinstance(source, str):
+        raise ValueError('Choose a costume from the vault')
+    archive_path = (PROJECT_ROOT / source).resolve()
+    if not archive_path.is_relative_to(STORAGE_PATH.resolve()) or not archive_path.is_file():
+        raise ValueError('The selected vault costume is unavailable')
+    return archive_path
+
+
+@costumes_bp.route('/api/mex/install-portrait', methods=['GET'])
+def install_portrait_check():
+    """Whether installing a vault costume renders a portrait first (`?costumePath=`).
+
+    -> {success, renders}. It renders when the costume has no portrait in its zip, as
+    a standalone file or as an active alternate: the install's own check
+    (core.active_portrait.needs_portrait), asked so Replace's bar can say it is
+    making a portrait only when it is."""
+    try:
+        archive_path = _vault_archive(request.args.get('costumePath'))
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    return jsonify({'success': True, 'renders': needs_portrait(archive_path, load_metadata())})
+
+
+def _replacement_costume(character, source):
+    """(vault zip, DAT name) of a costume chosen to replace one of `character`'s slots.
+
+    Checked before anything renders: the path stays inside the vault, the package
+    holds one costume DAT, and that DAT is this fighter's."""
+    archive_path = _vault_archive(source)
+    with zipfile.ZipFile(archive_path) as src:
+        dats = [item for item in src.infolist() if Path(item.filename).suffix.lower() in ('.dat', '.usd')]
+        if len(dats) != 1:
+            raise ValueError('Choose a vault package containing one costume')
+        dat = dats[0]
+        # Match the fighter only, and ignore casing -- a mod ships its
+        # DAT as PlKpWh.dat or plkpwh.dat with equal enthusiasm.
+        if not Path(dat.filename).stem.lower().startswith(f'Pl{CHAR_PREFIXES[character]}'.lower()):
+            raise ValueError(f'The selected costume does not match {character}')
+        return archive_path, dat.filename, src.read(dat)
+
+
 @costumes_bp.route('/api/mex/replace-vanilla/<fighter>/<int:index>', methods=['GET', 'POST'])
 def replace_vanilla_costume(fighter, index):
-    """Replace one existing slot (and optionally its paired Nana) in one save."""
+    """Replace one existing slot (and optionally its paired Nana) in one save.
+
+    A costume with no portrait gets one first (core.active_portrait), and that
+    render runs before `mexcli_lock` is taken; the slot is then checked again
+    under the lock, so a project changed meanwhile is a 409, not a wrong slot."""
     temporary = []
+    kept = []
     try:
         with mexcli_lock:
             project, expected, target, version = _replacement_context(fighter, index)
@@ -101,55 +158,52 @@ def replace_vanilla_costume(fighter, index):
             if fighter == 'Ice Climbers' and data.get('pairedCostumePath'):
                 _, nana_file, nana_target, _ = _replacement_context('Nana', index)
                 entries.append(('Nana', data['pairedCostumePath'], nana_file, nana_target))
-            with tempfile.TemporaryDirectory(prefix='nucleus_slot_replace_') as td:
-                manifest = []
-                for character, source, old_file, destination in entries:
-                    if not isinstance(source, str):
-                        raise ValueError('Choose a costume from the vault')
-                    archive_path = (PROJECT_ROOT / source).resolve()
-                    if not archive_path.is_relative_to(STORAGE_PATH.resolve()) or not archive_path.is_file():
-                        raise ValueError('The selected vault costume is unavailable')
-                    portrait = prepare_install_zip(archive_path, load_metadata())
-                    if portrait is not None:
-                        temporary.append(portrait)
-                    prepared = Path(td) / f'{len(manifest)}.zip'
-                    with zipfile.ZipFile(portrait or archive_path) as src:
-                        dats = [item for item in src.infolist() if Path(item.filename).suffix.lower() in ('.dat', '.usd')]
-                        if len(dats) != 1:
-                            raise ValueError('Choose a vault package containing one costume')
-                        dat = dats[0]
-                        stem = Path(dat.filename).stem
-                        prefix = CHAR_PREFIXES[character]
-                        colors = VANILLA_CSS_COLOR_ORDER[character]
-                        # Match the fighter only, and ignore casing -- a mod ships its
-                        # DAT as PlKpWh.dat or plkpwh.dat with equal enthusiasm.
-                        if not stem.lower().startswith(f'Pl{prefix}'.lower()):
-                            raise ValueError(f'The selected costume does not match {character}')
-                        # A costume keeps the visibility lookup of the colour it was
-                        # authored for, so a model built for one vanilla slot still shows
-                        # the right parts in another. A colour this fighter never shipped
-                        # (PlKpWh / PlKpYe -- Bowser has only Nr/Re/Bu/Bk) has no lookup
-                        # to inherit, so it takes the one for the slot it lands in.
-                        code = stem[4:6].capitalize()
-                        visibility = colors.index(code) if code in colors else destination['visibilityIndex']
-                        dat_bytes = src.read(dat)
-                        if character == FALCON_FIGHTER:
-                            from falcon_neutralize import convert_falcon_to_color
-                            dat_bytes = convert_falcon_to_color(dat_bytes, destination['color'])
-                            visibility = destination['visibilityIndex']
-                        with zipfile.ZipFile(prepared, 'w', zipfile.ZIP_DEFLATED) as out:
-                            for item in src.infolist():
-                                out.writestr(item, dat_bytes if item == dat else src.read(item))
-                    manifest.append({'fighter': character, 'index': index,
-                                     'expectedFile': old_file, 'vanillaFile': destination['file'],
-                                     'path': str(prepared), 'visibilityIndex': visibility})
-                if get_current_project_path() != project:
-                    return jsonify(success=False, error='Project changed. Select Replace again.'), 409
-                path = Path(td) / 'manifest.json'
-                path.write_text(json.dumps(manifest), encoding='utf-8')
+        chosen = [_replacement_costume(character, source) for character, source, _, _ in entries]
+        with tempfile.TemporaryDirectory(prefix='nucleus_slot_replace_') as td:
+            manifest = []
+            popo_csp = None
+            metadata = load_metadata()
+            for (character, _, old_file, destination), (archive_path, dat_name, dat_bytes) in zip(entries, chosen):
+                # A slot never goes in without a portrait: a costume with none gets a
+                # render of itself, else the slot's vanilla one (core.active_portrait).
+                paired = chosen[1][2] if character == 'Ice Climbers' and len(chosen) > 1 else None
+                portrait = prepare_install_zip(
+                    archive_path, metadata, character=character, color=destination['color'],
+                    popo_csp=popo_csp, paired_dat=paired, keep=kept)
+                if portrait is not None:
+                    temporary.append(portrait)
+                if character == 'Ice Climbers':
+                    popo_csp = zip_csp(portrait or archive_path)
+                colors = VANILLA_CSS_COLOR_ORDER[character]
+                # A costume keeps the visibility lookup of the colour it was
+                # authored for, so a model built for one vanilla slot still shows
+                # the right parts in another. A colour this fighter never shipped
+                # (PlKpWh / PlKpYe -- Bowser has only Nr/Re/Bu/Bk) has no lookup
+                # to inherit, so it takes the one for the slot it lands in.
+                code = Path(dat_name).stem[4:6].capitalize()
+                visibility = colors.index(code) if code in colors else destination['visibilityIndex']
+                if character == FALCON_FIGHTER:
+                    from falcon_neutralize import convert_falcon_to_color
+                    dat_bytes = convert_falcon_to_color(dat_bytes, destination['color'])
+                    visibility = destination['visibilityIndex']
+                prepared = Path(td) / f'{len(manifest)}.zip'
+                with zipfile.ZipFile(portrait or archive_path) as src, \
+                        zipfile.ZipFile(prepared, 'w', zipfile.ZIP_DEFLATED) as out:
+                    for item in src.infolist():
+                        out.writestr(item, dat_bytes if item.filename == dat_name else src.read(item))
+                manifest.append({'fighter': character, 'index': index,
+                                 'expectedFile': old_file, 'vanillaFile': destination['file'],
+                                 'path': str(prepared), 'visibilityIndex': visibility})
+            path = Path(td) / 'manifest.json'
+            path.write_text(json.dumps(manifest), encoding='utf-8')
+            with mexcli_lock:
+                # The render ran without the lock: the slot must still be the one chosen.
+                if not _still_current(project, fighter, index, version):
+                    return jsonify(success=False, error='The project or costume changed. Select Replace again.'), 409
                 result = get_mex_manager()._run_command('replace-costume', str(project), str(path))
                 reload_mex_manager()
-                return jsonify(success=True, result=result)
+        keep_rendered_portraits(kept)
+        return jsonify(success=True, result=result)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as exc:
         return jsonify(success=False, error=str(exc)), 400
     except Exception as exc:
@@ -387,14 +441,18 @@ def import_costume():
         logger.info(f"Calling MexCLI to import costume...")
         temp_zip = None
         portrait_zip = None
+        kept = []
         try:
             if fighter_name == FALCON_FIGHTER:
                 temp_zip = convert_falcon_zip(full_costume_path)
             install_path = temp_zip or full_costume_path
             # The zip's csp.png is only ever the ORIGINAL portrait; ship the
             # one the user made active in Portraits (temp copy, vault untouched).
+            # A costume with no portrait gets a render of itself first, before
+            # the workspace lock (core.active_portrait.install_portrait).
             portrait_zip = prepare_install_zip(
-                full_costume_path, load_metadata(), source_zip=install_path)
+                full_costume_path, load_metadata(), source_zip=install_path,
+                character=fighter_name, keep=kept)
             if portrait_zip is not None:
                 install_path = portrait_zip
             with _workspace_write('mexcli import-costume'):
@@ -409,6 +467,7 @@ def import_costume():
                 # Force reload to pick up file changes for subsequent requests
                 reload_mex_manager()
                 logger.info(f"Reloaded MEX manager to pick up changes")
+            keep_rendered_portraits(kept)
         finally:
             for t in (temp_zip, portrait_zip):
                 if t is not None:
@@ -461,6 +520,7 @@ def import_costumes_batch():
 
         manifest = {}
         metadata = load_metadata()
+        jobs = []
         for it in items:
             fighter_name = it.get('fighter')
             costume_path = it.get('costumePath')
@@ -477,9 +537,12 @@ def import_costumes_batch():
                 if converted:
                     temp_zips.append(converted)
                     install_path = converted
-            # Ship the portrait the user made active in Portraits (see /import).
-            portrait_zip = prepare_install_zip(
-                full_costume_path, metadata, source_zip=install_path)
+            jobs.append((full_costume_path, install_path, fighter_name))
+        # Ship the portrait the user made active in Portraits (see /import); the
+        # costumes with none are rendered together on the CSP render pool.
+        kept = []
+        for (_, install_path, fighter_name), portrait_zip in zip(
+                jobs, prepare_install_zips(jobs, metadata, keep=kept)):
             if portrait_zip is not None:
                 temp_zips.append(portrait_zip)
                 install_path = portrait_zip
@@ -492,6 +555,7 @@ def import_costumes_batch():
             result = mex.import_costumes(manifest)
             time.sleep(0.15)
             reload_mex_manager()
+        keep_rendered_portraits(kept)
         return jsonify({'success': True, 'result': result})
     except MexManagerError as e:
         logger.error(f"Batch import MexManagerError: {e}", exc_info=True)

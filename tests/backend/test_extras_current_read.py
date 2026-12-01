@@ -8,6 +8,7 @@ vanilla project. These tests pin the fixed behavior on real vanilla files
 (storage/test-base/files; copies only, never modified in place).
 """
 from tests.paths import APP
+import json
 import struct
 from pathlib import Path
 
@@ -16,19 +17,24 @@ import pytest
 from vault.routes.extras import colors
 from vault.extras import helpers
 from vault.extras import color_patch, color_read
+from vault.extras.offsets import FIGHTER_EFFECT_NAMES
 from core.extra_types import EXTRA_TYPES
 from core.extra_lookup import get_extra_type
 from shared.rendering import ptcl_parse
 from shared.vanilla_extract import vanilla_refs
 
 VANILLA_DIR = APP / 'storage' / 'test-base' / 'files'
+_ensure_reference = vanilla_refs.ensure_vanilla_ref
 
 
 def _vanilla(name):
     path = VANILLA_DIR / name
-    if not path.exists():
+    if path.exists():
+        return path
+    reference = _ensure_reference(name)
+    if reference is None:
         pytest.skip(f'Vanilla {name} unavailable')
-    return path
+    return Path(reference)
 
 
 @pytest.fixture
@@ -40,8 +46,22 @@ def project(vault, monkeypatch):
     files.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(helpers, 'STORAGE_PATH', vault.storage)
     monkeypatch.setattr(helpers, 'get_project_files_dir', lambda: files)
+    project_path = vault.touch('project', 'fixture.mexproj', data=b'{}')
+    monkeypatch.setattr('core.state.get_current_project_path', lambda: project_path)
+    sword_roots = {'Link': 'ftDataLink', 'Young Link': 'ftDataClink',
+                   'Marth': 'ftDataMars', 'Roy': 'ftDataEmblem'}
+    for index, (character, configs) in enumerate(EXTRA_TYPES.items()):
+        for cfg in configs:
+            if cfg.get('type') == 'model' or cfg['id'] == 'sword':
+                root = (cfg['model_path'].split('/')[0] if cfg.get('type') == 'model'
+                        else sword_roots[character])
+                specs = {'name': character, 'files': {'fighterDataPath': cfg['target_file'],
+                         'fighterDataSymbol': root}}
+                vault.touch('project', 'data', 'fighters', f'{index:03d}.json',
+                            data=json.dumps(specs).encode())
+                break
     monkeypatch.setattr(vanilla_refs, 'ensure_vanilla_ref',
-                        lambda name, **kwargs: (VANILLA_DIR / name) if (VANILLA_DIR / name).exists() else None)
+                        lambda name, **kwargs: _vanilla(name))
     client = vault.client(colors, 'extras_bp')
 
     class Project:
@@ -71,7 +91,8 @@ def _color_extras():
     seen, cases = set(), []
     for character, types in EXTRA_TYPES.items():
         for cfg in types:
-            if not cfg.get('offsets') or cfg.get('type') in ('model', 'texture'):
+            if (not cfg.get('offsets') and cfg['id'] not in FIGHTER_EFFECT_NAMES
+                    or cfg.get('type') in ('model', 'texture')):
                 continue
             if cfg.get('format') in ('texture_recolor', 'texture_region'):
                 continue
@@ -139,7 +160,7 @@ def test_every_color_extra_reads_vanilla_on_a_vanilla_project(project, character
 def test_installed_recolor_reads_custom_with_its_colors(project, character, extra):
     cfg = get_extra_type(character, extra)
     target = project.put(cfg['target_file'])
-    offsets = helpers.get_dynamic_offsets(target, extra, cfg['offsets'])
+    offsets = helpers.get_dynamic_offsets(target, extra, cfg.get('offsets', {}))
     layer = next(k for k in cfg['vanilla'] if k in offsets)
     color = _fill(offsets[layer])
     safety = helpers.make_write_safety(target, extra, cfg['target_file'], cfg['vanilla'])
@@ -177,7 +198,7 @@ def test_recoloring_sibling_extras_does_not_make_an_extra_unknown(project, targe
     extras = {}
     for character, types in EXTRA_TYPES.items():
         for cfg in types:
-            if (cfg['target_file'] == target_file and cfg.get('offsets')
+            if (cfg['target_file'] == target_file and (cfg.get('offsets') or cfg['id'] in FIGHTER_EFFECT_NAMES)
                     and cfg.get('format') not in ('shine_gradient', 'texture_recolor')):
                 extras.setdefault(cfg['id'], (character, cfg))
     if len(extras) < 2:
@@ -186,7 +207,7 @@ def test_recoloring_sibling_extras_does_not_make_an_extra_unknown(project, targe
         target = project.put(target_file)
         own = set()
         for other, (other_char, other_cfg) in extras.items():
-            offsets = helpers.get_dynamic_offsets(target, other, other_cfg['offsets'])
+            offsets = helpers.get_dynamic_offsets(target, other, other_cfg.get('offsets', {}))
             if other == extra:
                 own = {span for span in helpers.compute_mask_spans(offsets)}
                 continue
@@ -265,8 +286,7 @@ def test_shifted_raw_layers_are_unknown_not_garbage(project):
     body = project.get('Marth', 'sword')
     assert body['status'] == 'unknown'
     assert body['isVanilla'] is False
-    compared = [k for k in cfg['vanilla'] if k in cfg['offsets']]
-    assert set(compared) <= set(body['unknownLayers'])
+    assert set(cfg['vanilla']) <= set(body['unknownLayers'])
     assert not set(body['colors']) & set(body['unknownLayers'])
 
 

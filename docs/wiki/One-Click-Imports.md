@@ -29,7 +29,8 @@ So the one-click part is just the handoff. It does not bypass the normal scan or
 Links received while Nucleus starts wait until the interface can accept them.
 Repeated copies of the same link arriving together are treated as one handoff.
 
-If a download or import fails, choose **Retry**, **Skip & Continue** to move to
+If a download or import fails, the dialog shows the reason. Choose **Retry**,
+**Skip & Continue** to move to
 the next queued item, or **Cancel Remaining** to stop the queue. With no items
 waiting, you can retry or close the error. Successful imports already completed
 are kept.

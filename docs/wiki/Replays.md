@@ -1,10 +1,34 @@
 # Replays
 
 Open **Replays** in Tracker to browse every game Nucleus has indexed from your
-Slippi replay folder. Games are grouped by month, newest first. Use the
+replay folders. Games are grouped by month, newest first. Use the
 character, opponent, stage, result, and singles/doubles filters to narrow the
 list. When an online replay's metadata has no names, Tracker reads player names and
 connect codes from the start of the game.
+
+## Replay folders
+
+Open **Settings → Tracker → Replays** to see the automatic Slippi Launcher folder and any folders you
+previously chose. Nucleus Unlocked saves its replays to that Slippi folder too; its own folder is listed only
+when there is no Slippi folder, or once it holds replays. If you pick a replay folder in Nucleus Unlocked's own
+settings (**Game → Replays**), Tracker lists it as **Nucleus Unlocked (chosen folder)** and scans it, month
+folders included. A project game's own settings can choose one too, and so can Nucleus Unlocked when you start
+it yourself, outside Nucleus. A chosen folder inside another listed folder, or inside another chosen folder, is
+not listed again: it is scanned as part of that folder. While a chosen folder is missing, for example on a
+drive that is unplugged, it is left out of the list without a warning and comes back with the drive. To stop
+scanning it, change the folder in the game's settings.
+Select **Add folder…** to include another directory and its subfolders.
+Separate copies of a replay count as separate games.
+
+If a listed folder with indexed games disappears or a scan finds no replays in it, Tracker shows **Missing**
+and keeps its indexed games. A chosen folder is not shown as Missing: it leaves the list instead, and its games
+stay. One that sits inside another listed folder is part of that folder, so if you move it away, its games
+leave Tracker on the next scan, as any moved subfolder's do, and come back when it returns. When you remove a folder you added, choose **Keep games** or **Forget games**.
+**Forget games** removes the folder's games, combos, and related history from Tracker. Your replay files
+stay on disk. If another listed folder includes those files, Tracker can add them again on a future scan.
+A scan that has trouble reading a folder or replay file shows a warning here and in Settings.
+
+## Playback
 
 Each row has:
 

@@ -1,14 +1,14 @@
 /**
  * EntryActions - what sits beside a card's Play button: where to play it (TargetChooser) and
- * the entry menu (open data folder; for an added game also rename, describe, change cover,
- * choose its engine, remove). Every change goes through the Play routes, which need the
- * window's key.
+ * the entry menu (for an added game: rename, describe, change cover, choose its engine, remove).
+ * Open data folder and Report are once at the top of the page (PlayApp), not on each card.
+ * Every change goes through the Play routes, which need the window's key.
  */
 import { useRef, useState } from 'react'
 import { api } from '../shared/transport/api'
 import { playHoverSound, playSound } from '../shared/audio/sounds'
 import { useClickOutside } from '../shared/hooks/useClickOutside'
-import { appConfirm, appPrompt } from '../shared/ui/appDialogs'
+import { appAlert, appConfirm, appPrompt } from '../shared/ui/appDialogs'
 import { COVER_TYPES } from '../shared/jobs/shelfAdd'
 import { isBuiltin, targetChoices } from './playCards'
 
@@ -44,7 +44,8 @@ export function TargetChooser({ entry, target, setTarget, disabled }) {
   )
 }
 
-export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }) {
+export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, onCheckAndPlay,
+  onCheckForUpdates, checkingForUpdates, clientDetails }) {
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState(false)
   const menuRef = useRef(null)
@@ -52,10 +53,10 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }
   useClickOutside(menuRef, open, () => setOpen(false))
   const path = `/api/play/shelf/${encodeURIComponent(entry.id)}`
 
-  const act = async (work) => {
+  const act = async (work, { clearError = true } = {}) => {
     setOpen(false)
     setWorking(true)
-    onError(entry.id, null)
+    if (clearError) onError(entry.id, null)
     try {
       await work()
     } catch (err) {
@@ -65,8 +66,6 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }
       setWorking(false)
     }
   }
-
-  const reveal = () => act(() => api.post(`/api/play/reveal/${encodeURIComponent(entry.id)}`, {}))
 
   const rename = () => act(async () => {
     const name = await appPrompt('The name this game has on the shelf.', {
@@ -123,7 +122,16 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }
     await onChanged()
   })
 
-  const items = [{ label: 'Open data folder', run: reveal }]
+  const items = []
+  // The offer may be stale if the connection went away. This still goes through the launch check.
+  if (onCheckAndPlay) items.unshift({ label: 'Check and play', run: () => act(onCheckAndPlay) })
+  if (onCheckForUpdates) {
+    items.push({ label: 'Check for updates', run: () => act(onCheckForUpdates), disabled: checkingForUpdates })
+  }
+  if (clientDetails) {
+    items.push({ label: 'Client details',
+      run: () => act(() => appAlert(clientDetails, { title: 'Client details' }), { clearError: false }) })
+  }
   if (!entry.builtin) {
     items.push(
       { label: 'Rename', run: rename },
@@ -131,7 +139,7 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }
       { label: 'Change cover', run: chooseCover },
     )
     const current = entry.engineChoice || 'auto'
-    for (const choice of ENGINE_CHOICES) {
+    for (const choice of entry.origin?.kind === 'project' ? [] : ENGINE_CHOICES) {
       items.push({
         label: `${current === choice.id ? '✓ ' : ''}Engine: ${choice.label}`,
         title: choice.title,
@@ -143,34 +151,38 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError }
   }
 
   return (
-    <div className="play-menu" ref={menuRef}>
-      <button
-        type="button"
-        className="play-quiet play-menu-button"
-        aria-label={`More for ${entry.name}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={working}
-        onMouseEnter={playHoverSound}
-        onClick={() => setOpen(!open)}
-      >
-        ⋯
-      </button>
-      {open && (
-        <ul className="play-menu-list" role="menu">
-          {items.map((item) => (
-            <li key={item.label} role="none">
-              <button type="button" role="menuitem" disabled={item.disabled} title={item.title}
-                className={`play-menu-item ${item.danger ? 'play-menu-item--danger' : ''}`} onClick={item.run}>
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ul>
+    <>
+      {items.length > 0 && (
+        <div className="play-menu" ref={menuRef}>
+          <button
+            type="button"
+            className="play-quiet play-menu-button"
+            aria-label={`More for ${entry.name}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            disabled={working}
+            onMouseEnter={playHoverSound}
+            onClick={() => setOpen(!open)}
+          >
+            ⋯
+          </button>
+          {open && (
+            <ul className="play-menu-list" role="menu">
+              {items.map((item) => (
+                <li key={item.label} role="none">
+                  <button type="button" role="menuitem" disabled={item.disabled} title={item.title}
+                    className={`play-menu-item ${item.danger ? 'play-menu-item--danger' : ''}`} onClick={item.run}>
+                    {item.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {!entry.builtin && (
         <input ref={fileRef} type="file" accept={COVER_TYPES} hidden onChange={uploadCover} />
       )}
-    </div>
+    </>
   )
 }

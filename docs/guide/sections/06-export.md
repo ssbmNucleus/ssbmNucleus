@@ -1,4 +1,4 @@
-# 6. Exporting an ISO
+# 6. Exporting a project
 
 Click **Export** at the top of the Install tab.
 
@@ -9,8 +9,39 @@ Click **Export** at the top of the Install tab.
 - **Export ISO**: a playable game. Open it in Slippi Dolphin.
 - **Export Patch**: an `.xdelta` that turns a vanilla ISO into your build.
 - **Save Bundle**: an `.ssbm` with the patch and HD portraits together, saved to your Patches library. Whoever you send it to imports it and clicks **Play** under **Vault → Patches → Bundles**, and Nucleus builds it against their own clean ISO.
+- **Add Unlocked Game** adds a separate Nucleus Unlocked game under **Unlocked → Games**. It starts from your
+  clean Melee 1.02 disc and installs supported mods from the project's own files in the game's **Mods** menu.
 
 Send the patch or the bundle. Never share the ISO itself.
+
+## Export as Nucleus Unlocked
+
+Set up **Unlocked** with your clean Melee disc, then close any running game. Open your project
+and go to **Install → Export**. Expand **Name, description and cover** to set up the card, then click
+**Add Unlocked Game**.
+
+Character skins can bring their portraits, stock icons and voices. Paired Ice Climbers skins,
+Pokémon Stadium skins with their four transformations, other stage skins, compatible effects and
+complete pause screens can also carry over. Custom fighters need confirmed C source in the Vault
+and a matching fighter kit and compiler in **Settings**. A supported custom fighter sound pack
+comes with the fighter. Use the game's **Mods** menu to switch installed mods. Open
+**Mods → Manage → Stages** to see a stage skin's Nucleus screenshot on the pedestal when one is
+available. A Stadium set shows its base skin's screenshot.
+
+The export result and the Games card show **Left out** for project changes the game couldn't add,
+such as edited playlists, changed team colors, stage buttons, installed menu and HUD mods, code
+patches, and unsupported changes to stage, fighter and menu records. Nucleus uses the project's
+menu install records to detect edits to menu graphics that m-ex rebuilds when you save. The first
+export may take a few minutes while Nucleus prepares a clean project for comparison. **Changed** shows
+costumes that move to a different color slot and older fighter installs built from the Vault's
+current source.
+
+Export the project again to refresh the same card, even after moving or renaming it. Nucleus swaps
+in the new Mods catalog after a completed export. You can cancel until the final shelf save starts.
+A canceled export, an interruption before the save, or a failed save preserves the current card and
+catalog. The card keeps its saves and replays. Each launch uses the latest shared game settings, and
+preferences the game saves during play are merged back when it closes. Choices in the game's **Mods**
+folder stay with that card.
 
 ## Portraits and memory
 

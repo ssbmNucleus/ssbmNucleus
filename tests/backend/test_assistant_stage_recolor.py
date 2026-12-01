@@ -47,8 +47,8 @@ def test_status_serves_five_starting_points_with_their_picker_and_availability(c
     ]
     assert [t['group'] for t in body['tasks']] == ['Characters'] * 3 + ['Stages'] * 2
     for stub in (body['tasks'][2], body['tasks'][4]):
-        assert stub['hint'].startswith('Use MCP (Settings > AI): ') and stub['placeholder'] is None
-    assert body['tasks'][2]['hint'] == 'Use MCP (Settings > AI): build a whole new fighter, starting from a model.'
+        assert stub['hint'].startswith('Use MCP (Settings > Nucleus > AI): ') and stub['placeholder'] is None
+    assert body['tasks'][2]['hint'] == 'Use MCP (Settings > Nucleus > AI): build a whole new fighter, starting from a model.'
     # The stage picker offers exactly what the Stage Lab opens.
     assert body['recolor_stages'] == stage_lab.supported_stages()
 

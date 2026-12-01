@@ -13,9 +13,7 @@ their previous colors" notice when installing over a previous extra.
 This module closes the gap without shipping game files:
 
   * record_vanilla_iso(path) -- remember the user's validated vanilla ISO.
-    Called from /setup/health (every app boot posts the viewer's saved ISO
-    path) and on setup start, and persisted to STORAGE_PATH/vanilla_iso.json,
-    so existing installs self-heal on their first boot after updating.
+    The shared ISO setting persists it to STORAGE_PATH/vanilla_iso.json.
   * ensure_vanilla_ref(target_file) -- return the reference DAT's path,
     extracting the single file straight out of the recorded vanilla ISO into
     test-base/files/ the first time it is needed.
@@ -26,14 +24,16 @@ length) followed by a string table -- so extracting one file is two seeks and
 one bounded read, cheap enough to do lazily at extras-install time.
 """
 
-import json
 import logging
+import os
 import struct
 import threading
 from pathlib import Path
 
 import file_retry
 from core.config import STORAGE_PATH
+from core.path_safety import local_path
+from shared.game_path_record import migrate_record, read_record, snapshot, write_record
 
 logger = logging.getLogger(__name__)
 
@@ -47,51 +47,73 @@ _MELEE_GAME_ID = b"GALE01"
 _FST_SIZE_LIMIT = 16 * 1024 * 1024
 
 _extract_lock = threading.Lock()
+_iso_record_lock = threading.Lock()
 
 
 def _refs_dir(storage_path=None) -> Path:
     return Path(storage_path or STORAGE_PATH) / "test-base" / "files"
 
 
-def record_vanilla_iso(iso_path) -> None:
+def _write_iso_record(path):
+    write_record(ISO_RECORD_PATH, {**read_record(ISO_RECORD_PATH), 'path': path})
+
+
+def vanilla_iso_snapshot():
+    return snapshot(read_record(ISO_RECORD_PATH))
+
+
+def migrate_vanilla_iso(path):
+    path = str(Path(local_path(path)))
+    with _iso_record_lock:
+        return snapshot(migrate_record(ISO_RECORD_PATH, path, os.path.isfile))
+
+
+def record_vanilla_iso(iso_path) -> bool:
     """Persist `iso_path` as the known vanilla ISO if it looks like a GC Melee
     disc (6-byte game-id check only -- callers have already done the real
-    validation). Never raises: this is opportunistic bookkeeping on hot paths
-    like the boot health check."""
+    validation). Returns whether the path was saved, including when it was
+    already there."""
     try:
         iso_file = Path(iso_path)
         with open(iso_file, "rb") as f:
             if f.read(6) != _MELEE_GAME_ID:
-                return
-        known = known_vanilla_iso()
-        if known is not None and str(known) == str(iso_file):
-            return
-        ISO_RECORD_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ISO_RECORD_PATH.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"path": str(iso_file)}), encoding="utf-8")
-        file_retry.replace(tmp, ISO_RECORD_PATH)
+                return False
+        with _iso_record_lock:
+            if recorded_vanilla_iso() == iso_file:
+                return True
+            _write_iso_record(str(iso_file))
         logger.info(f"[vanilla_refs] recorded vanilla ISO: {iso_file}")
+        return True
     except Exception as e:
         logger.debug(f"[vanilla_refs] could not record vanilla ISO {iso_path}: {e}")
+        return False
+
+
+def forget_vanilla_iso() -> None:
+    """Clear the configured path. Leave the disc and extracted assets on disk."""
+    with _iso_record_lock:
+        _write_iso_record(None)
+
+
+def vanilla_iso_setting():
+    """Return (path, configured). A null record marks an explicit clear."""
+    record = read_record(ISO_RECORD_PATH)
+    path = record.get('path')
+    return Path(path) if path else None, 'path' in record
 
 
 def recorded_vanilla_iso() -> Path | None:
     """The recorded vanilla ISO path even when the file is no longer there (moved, renamed, a
     drive not connected), or None if none was ever recorded. known_vanilla_iso for one to use."""
-    try:
-        data = json.loads(ISO_RECORD_PATH.read_text(encoding="utf-8"))
-        return Path(data["path"])
-    except Exception:
-        return None
+    return vanilla_iso_setting()[0]
 
 
 def known_vanilla_iso() -> Path | None:
     """The recorded vanilla ISO path, or None if never recorded / since moved."""
     try:
-        data = json.loads(ISO_RECORD_PATH.read_text(encoding="utf-8"))
-        iso_file = Path(data["path"])
-        return iso_file if iso_file.is_file() else None
-    except Exception:
+        iso_file = recorded_vanilla_iso()
+        return iso_file if iso_file and iso_file.is_file() else None
+    except (OSError, ValueError):
         return None
 
 
@@ -137,10 +159,11 @@ def extract_file_from_iso(iso_path, filename, dest_path) -> bool:
     return False
 
 
-def list_files_in_iso(iso_path, contains=None):
+def list_files_in_iso(iso_path, contains=None, *, relative_paths=False):
     """Enumerate the FST's file entries (no directories) as
     [{"name", "offset", "size"}], optionally filtered to names containing
-    `contains` (case-insensitive). Raises on I/O errors and malformed discs."""
+    `contains` (case-insensitive). With `relative_paths`, names include their
+    disc directories. Raises on I/O errors and malformed discs."""
     contains_l = str(contains).lower() if contains else None
     out = []
     with open(iso_path, "rb") as f:
@@ -154,15 +177,26 @@ def list_files_in_iso(iso_path, contains=None):
         if num_entries * 12 > len(fst):
             raise ValueError("FST entry count exceeds FST size")
         str_table = fst[num_entries * 12:]
+        directories = [(num_entries, '')]
         for i in range(1, num_entries):
+            while i >= directories[-1][0]:
+                directories.pop()
             entry = fst[i * 12:(i + 1) * 12]
-            if entry[0] != 0:  # directory
+            if entry[0] != 0 and not relative_paths:
                 continue
             name_off = int.from_bytes(entry[1:4], "big")
             end = str_table.find(b"\0", name_off)
             if end < 0:
                 continue
             name = str_table[name_off:end].decode("ascii", "replace")
+            if relative_paths and directories[-1][1]:
+                name = directories[-1][1] + '/' + name
+            if entry[0] != 0:
+                bound = int.from_bytes(entry[8:12], 'big')
+                if not i < bound <= directories[-1][0]:
+                    raise ValueError('Invalid FST directory extent')
+                directories.append((bound, name))
+                continue
             if contains_l and contains_l not in name.lower():
                 continue
             file_off, length = struct.unpack(">II", entry[4:12])
@@ -187,6 +221,22 @@ def _dol_size(f, dol_off) -> int:
     return end
 
 
+def iso_system_files(stream):
+    """Map each disc system file to its byte range outside the FST."""
+    stream.seek(0x420)
+    dol_off, fst_off, fst_size = struct.unpack('>3I', stream.read(12))
+    files = {
+        'boot.bin': (0, 0x440),
+        'bi2.bin': (0x440, 0x2000),
+        'fst.bin': (fst_off, fst_size),
+    }
+    if dol_off > 0x2440:
+        files['apploader.img'] = (0x2440, dol_off - 0x2440)
+    if dol_off:
+        files['main.dol'] = (dol_off, _dol_size(stream, dol_off))
+    return files
+
+
 def _extract_sys_block(iso_path, sys_dir) -> int:
     """Write the disc's system files (boot.bin, bi2.bin, apploader.img,
     main.dol, fst.bin) -- the parts of a GC disc that are NOT in the FST and
@@ -195,14 +245,9 @@ def _extract_sys_block(iso_path, sys_dir) -> int:
     sys_dir.mkdir(parents=True, exist_ok=True)
     written = 0
     with open(iso_path, "rb") as f:
-        f.seek(0x420)
-        dol_off = struct.unpack(">I", f.read(4))[0]
-        fst_off, fst_size = struct.unpack(">II", f.read(8))
-
-        def dump(name, off, size):
-            nonlocal written
+        for name, (off, size) in iso_system_files(f).items():
             if not size:
-                return
+                continue
             f.seek(off)
             data = f.read(size)
             if len(data) != size:
@@ -210,13 +255,6 @@ def _extract_sys_block(iso_path, sys_dir) -> int:
             (sys_dir / name).write_bytes(data)
             written += 1
 
-        dump("boot.bin", 0, 0x440)
-        dump("bi2.bin", 0x440, 0x2000)
-        # The apploader runs from 0x2440 up to the DOL.
-        if dol_off > 0x2440:
-            dump("apploader.img", 0x2440, dol_off - 0x2440)
-        dump("main.dol", dol_off, _dol_size(f, dol_off))
-        dump("fst.bin", fst_off, fst_size)
     return written
 
 

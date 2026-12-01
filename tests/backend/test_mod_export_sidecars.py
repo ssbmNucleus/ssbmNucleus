@@ -1,6 +1,3 @@
-from tests.paths import REPO
-import shutil
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -11,21 +8,13 @@ from projects.routes import mod_export
 
 
 @pytest.fixture
-def export_dirs():
-    parent = REPO / 'app' / 'scratch' / 'mod-export-tests'
-    parent.mkdir(parents=True, exist_ok=True)
-    child = parent / str(uuid.uuid4())
-    child.mkdir()
-    try:
-        storage = child / 'storage'
-        output = child / 'output'
-        storage.mkdir()
-        output.mkdir()
-        yield storage, output
-    finally:
-        resolved = child.resolve()
-        if resolved.parent == parent.resolve() and resolved.name:
-            shutil.rmtree(resolved, ignore_errors=True)
+def export_dirs(tmp_path):
+    # The test's own folder, not the checkout's app/scratch (issue 70).
+    storage = tmp_path / 'storage'
+    output = tmp_path / 'output'
+    storage.mkdir()
+    output.mkdir()
+    return storage, output
 
 
 def _client(monkeypatch, storage, output):

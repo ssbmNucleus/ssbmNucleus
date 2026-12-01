@@ -8,7 +8,7 @@ Four pages, switched with the buttons under the tabs: **Characters**, **Stages**
 
 ![The Characters grid](../img/04-characters-grid.png)
 
-Click a character to see their skins.
+Click a character to see their skins. The character name, **Back to Characters**, and the toolbar stay at the top as you scroll through the skins.
 
 ![A character's skins](../img/04-character-detail.png)
 
@@ -26,6 +26,7 @@ Click a card to open the editor. Click the name to rename it. Every change appli
 - **Slippi safety**: retest or override. See [Slippi safety](07-slippi.md).
 - **View 3D Model**, including in motion with the character's real animations.
 - **Test in Game**: play the skin on Battlefield in a temporary ISO. See [Test in game](05-install-tab.md).
+- **Show in Folder** selects the skin's ZIP in your system file manager. This also works from the skin editor for a custom character.
 - **Delete**.
 
 ### Portraits
@@ -50,6 +51,12 @@ Click a saved pose to render every skin of that character with it, so the whole 
 
 ![Batch portrait generation](../img/04-bulk-csp.png)
 
+### Exporting skins
+
+Choose **Export skins** beside **Bulk Retake CSPs** above the Characters grid, or in **Settings → Nucleus → Tools & Vault**. The chooser groups skins for regular fighters by character. Pick individual portrait cards, use **All** beside a fighter, or choose **Select all**. Choose **Export** and pick a local folder for the ZIP. You can cancel until **Saving ZIP…** appears. The result names any skins it skipped, including a missing Nana when it could save Popo.
+
+Drop the ZIP into the Vault to import the skins. If the Vault already has an identical Nana costume file, Popo is paired with that copy. For skins that belong to a custom fighter, use that fighter’s **Export ZIP**.
+
 ### Skin Creator
 
 **Create New Mod** on a character's page. Start from any skin or a vanilla costume.
@@ -68,13 +75,25 @@ Mr. Game & Watch has no textures, so his page has **Create New Color** instead: 
 
 ### Effects
 
-**Extras** on a character's page recolours their effects: Fox's laser and shine, Falcon's fire, Mario's fireballs, sword trails, and so on.
+Use **Extras** on a character's page to recolour effects such as Fox's laser and shine, or to replace models such as Peach's Toad.
 
 Pick an effect and **Create New Mod**. Click a part of the diagram and set its colour; the in-game picture highlights the part you're on. **Recolor whole effect** shifts everything at once.
 
 ![The effect editor](../img/04-extras-editor.png)
 
-Saved effects install into a build like anything else. A few are shared between characters (Fox and Falco share their laser); the editor says so.
+Saved effects install into a build like anything else. The editor identifies shared effects. Fox and Falco have separate laser colors.
+
+For a model extra, open its card and select **New Model**. Import a COLLADA model or the fighter file listed in the editor. You can then install the saved model from that fighter's Extras in your project. One replacement applies to all of the fighter's costume colours.
+
+Peach's **Toad** replaces the model she holds up during her neutral special. Young Link's **Taunt** replaces the milk bottle he drinks from. On the website, choose **Add to Nucleus** on an effect card tagged **Toad** or **Taunt** to save it to the matching Extra. Imports from a fighter DAT keep the model's in-game materials, including the milk bottle's glass. If you previously imported one of these mods, re-import it from the original fighter DAT to keep its materials.
+
+Install Young Link's **Taunt** and **Sword Trail** in either order. **Restore Vanilla** on **Taunt** restores the bottle and keeps the trail colors.
+
+When Nucleus asks which Extras to import from an untagged fighter file, choose an individual Extra or a group of detected changes of the same kind. For example, **Laser Color and Side-B Color** saves both recolors on Fox or Falco. **Gun Model** is its own choice.
+
+Save a **Gun Model** in the Vault before choosing a project to install it into. Nucleus checks joint compatibility for **Toad** and **Taunt** against a vanilla reference or a compatible fighter in an open project. If the import reports a mismatch, use a model made for that fighter and game revision. If a website export offers several possible fighter files, import the intended DAT by itself.
+
+For textured COLLADA models, select or drop the `.dae` and its PNG or BMP files together. You can also use a ZIP containing one `.dae` and its textures. If the editor lists missing files, choose **Add Texture Files** and try again, or choose **Import Without Missing Textures** to continue. The Vault saves the textures with the model and includes them in Vault backups.
 
 ## Stages
 
@@ -83,6 +102,8 @@ The six tournament stages each hold a set of alternate looks, called variants. E
 ![The Stages grid](../img/04-stages-grid.png)
 
 Click a stage, then a variant to edit it: screenshot, name, and a Slippi status you set yourself. A mod that came without a screenshot gets one from **Bulk Render Screenshots** above the grid, which draws every variant you tick offline in about a second each. **Capture Screenshot** on a single variant does the same through a real game boot.
+
+The stage name, **Back to Stages**, and the toolbar stay at the top as you scroll through variants.
 
 ![A stage's variants](../img/04-stage-detail.png)
 

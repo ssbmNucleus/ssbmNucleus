@@ -17,6 +17,9 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { jobStore, startJobStore } from './jobs'
 import { endedAfter } from './passView'
 
+const unsubscribe = () => {}
+const skipSubscription = () => unsubscribe
+
 export { cancelJob, markJobSeen, refreshJob } from './jobs'
 
 /** The record of job `id`, read from the store; one the store lacks is asked for once. With `ask: false` it is only
@@ -30,9 +33,9 @@ export function useJob(id, { ask = true } = {}) {
   return useSyncExternalStore(jobStore.subscribe, () => (id ? jobStore.get(id) : null))
 }
 
-export function useActiveJob(kind) {
-  useEffect(() => { startJobStore() }, [])
-  return useSyncExternalStore(jobStore.subscribe, () => jobStore.active(kind))
+export function useActiveJob(kind, active = true) {
+  useEffect(() => { if (active) startJobStore() }, [active])
+  return useSyncExternalStore(active ? jobStore.subscribe : skipSubscription, () => jobStore.active(kind))
 }
 
 export function useLatestJob(kind) {
@@ -49,23 +52,23 @@ export function useJobEndedAt(kind) {
 /** Call `onEnd(record)` once for each job of `kind` that ends while this is
  * mounted (the newest, if several end at once): a screen reloading what the
  * job changed. Jobs that ended before the screen mounted are not reported. */
-export function useJobEnd(kind, onEnd) {
-  const last = useSyncExternalStore(jobStore.subscribe, () => jobStore.lastEnded(kind))
+export function useJobEnd(kind, onEnd, active = true) {
+  const last = useSyncExternalStore(active ? jobStore.subscribe : skipSubscription, () => jobStore.lastEnded(kind))
   const since = useRef(Date.now() / 1000)
   const handled = useRef(null)
   const callback = useRef(onEnd)
   callback.current = onEnd
-  useEffect(() => { startJobStore() }, [])
+  useEffect(() => { if (active) startJobStore() }, [active])
   useEffect(() => {
-    if (!endedAfter(last, since.current, handled.current)) return
+    if (!active || !endedAfter(last, since.current, handled.current)) return
     handled.current = last.id
     callback.current(last)
-  }, [last])
+  }, [active, last])
 }
 
-export function useJobList() {
-  useEffect(() => { startJobStore() }, [])
-  return useSyncExternalStore(jobStore.subscribe, jobStore.list)
+export function useJobList(active = true) {
+  useEffect(() => { if (active) startJobStore() }, [active])
+  return useSyncExternalStore(active ? jobStore.subscribe : skipSubscription, jobStore.list)
 }
 
 /** The ids of the finished (done) jobs of `kind`, as one string that changes

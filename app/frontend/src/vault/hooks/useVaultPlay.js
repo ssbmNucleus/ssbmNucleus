@@ -1,3 +1,4 @@
+import { readIsoPath, readSlippiPath } from '../../shared/config/gamePaths'
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../../shared/transport/api'
 import { useJob } from '../../shared/jobs/useJobs'
@@ -25,8 +26,8 @@ export function useVaultPlay() {
   // "Play": build the ISO if missing, (bundles) load the texture pack, then launch
   // the user's real Slippi Dolphin.
   const startPlay = async (kind, id) => {
-    const slippiPath = localStorage.getItem('slippi_dolphin_path')
-    const vanillaIsoPath = localStorage.getItem('vanilla_iso_path')
+    const slippiPath = readSlippiPath()
+    const vanillaIsoPath = readIsoPath()
     if (!slippiPath) {
       alert('Slippi Dolphin path not set. Please configure it in Settings.')
       return

@@ -146,7 +146,7 @@ test('an import that needs the tools: the reply\'s own size until the live statu
   assert.equal(before.state, 'not_installed')
   assert.equal(before.canStart, true)
   assert.equal(before.startLabel, 'Download the tools (about 791 MB)')
-  assert.match(before.note, /Settings, under AI/)
+  assert.match(before.note, /Settings → Nucleus → AI/)
   const update = chatToolsView(importToolsNeed({ ...reply, tools: { state: 'update_needed', needed_bytes: 380e6 } }))
   assert.equal(update.startLabel, 'Update the tools (about 380 MB)')
   const running = chatToolsView(need, status(), { id: 'j', status: 'running', progress: 0.5, detail: 'Unpacking Blender' })

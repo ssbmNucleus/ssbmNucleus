@@ -27,10 +27,15 @@ from flask import request, jsonify
 from core.config import CUSTOM_CHARACTERS_PATH, MEXCLI_PATH, PROJECT_ROOT, get_subprocess_args
 import mexcli.commands
 from core.state import get_current_project_path, reload_mex_manager, get_socketio, mexcli_lock
+from projects.install.mod_sources import record_fighters
 from vault.catalog.custom_characters import (
     SERIES_NAMES, _active_csp_path_for_skin, _find_entry, _read_metadata, _rewrite_zip_fighter_json,
 )
+from vault.catalog.custom_character_skins import (
+    _main_csp_filename, keep_skin_portrait, skin_install_portrait,
+)
 from vault.routes.custom_characters import custom_characters_bp
+from core.active_portrait import _zip_has_csp
 
 logger = logging.getLogger(__name__)
 
@@ -329,6 +334,7 @@ def install_custom_character():
         fighter_internal_id = cli_output.get('internalId')
         if not isinstance(fighter_internal_id, int):
             fighter_internal_id = None
+        record_fighters(project_path, CUSTOM_CHARACTERS_PATH, [(fighter_internal_id, slug)])
 
         # Custom skins are intentionally NOT force-installed here. They appear
         # in the costume "Available to Import" list (via /storage/costumes) so
@@ -600,6 +606,9 @@ def install_custom_characters_batch():
         # Record the batch's new ports, then point same-clip fighters at them.
         from core import narrator
         results = cli.get('fighters', [])
+        record_fighters(project_path, CUSTOM_CHARACTERS_PATH, [
+            (row.get('internalId'), item['slug']) for item, row in zip(prepared, results) if row.get('success')
+        ])
         project_dir = Path(project_path).parent
         for h, i in port_owner.items():
             call = results[i].get('announcerCall') if i < len(results) else None
@@ -693,9 +702,18 @@ def install_custom_character_skin():
 
         install_zip = skin_zip
         active_path = _active_csp_path_for_skin(f'custom_characters/{slug}/skins', skin)
-        if active_path:
+        csp, rendered = (active_path.read_bytes() if active_path else None), False
+        if csp is None and not _zip_has_csp(skin_zip):
+            # No portrait at all: the main portrait file, else the install rule
+            # (a render, else the character's default skin portrait).
+            main = skin_zip.parent / _main_csp_filename(skin)
+            if main.is_file():
+                csp = main.read_bytes()
+            else:
+                csp, rendered = skin_install_portrait(slug, entry, skin, skin_zip)
+        if csp is not None:
             temp_zip = Path(tempfile.mktemp(suffix='.zip', prefix='nucleus_skin_'))
-            temp_zip.write_bytes(_zip_bytes_with_csp(skin_zip, active_path.read_bytes()))
+            temp_zip.write_bytes(_zip_bytes_with_csp(skin_zip, csp))
             install_zip = temp_zip
 
         cmd = [mexcli_path, 'import-costume', str(project_path), fighter_name, str(install_zip)]
@@ -710,6 +728,8 @@ def install_custom_character_skin():
             return jsonify({'success': False, 'error': f'Failed to import skin: {err}'}), 500
 
         reload_mex_manager()
+        if rendered:
+            keep_skin_portrait(slug, skin_id, csp)
         return jsonify({
             'success': True,
             'message': f"Imported skin into {fighter_name}",

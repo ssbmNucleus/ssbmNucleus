@@ -11,7 +11,7 @@
  * endpoint (one call per kept costume, writes SD + HD), so nothing is
  * overwritten until Apply.
  *
- * Items are `{ character, skinId }`; `selected` and `keep` hold `keyOf(item)`.
+ * Items are `{ character, skinId }`; `keep` holds `skinKey(item)`.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useJob } from '../../shared/jobs/useJobs'
@@ -19,12 +19,11 @@ import { discardPreviews } from '../../shared/jobs/discardPreviews'
 import { backendMediaUrl } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
 import { playSound } from '../../shared/audio/sounds'
-
-export const keyOf = (item) => `${item.character}:${item.skinId}`
+import { skinKey, useSkinChooserSelection } from '../characters/skinChooserSelection'
 
 export function useBulkCharacterCsp({ onApplied } = {}) {
   const [phase, setPhase] = useState('select')        // select | retaking | review
-  const [selected, setSelected] = useState(() => new Set())  // keys chosen to retake
+  const selection = useSkinChooserSelection()
   const [progress, setProgress] = useState(null)      // { done, total, message }
   const [results, setResults] = useState([])          // [{ character, skinId, ok, dataUri, poseName, error }]
   const [keep, setKeep] = useState(() => new Set())   // keys to apply (review)
@@ -42,7 +41,7 @@ export function useBulkCharacterCsp({ onApplied } = {}) {
     setResults(items)
     setProgress({ done: job.extra?.done || 0, total: job.params.total, message: job.detail })
     if (job.status === 'done') {
-      setKeep(new Set(items.filter(r => r.ok).map(keyOf)))
+      setKeep(new Set(items.filter(r => r.ok).map(skinKey)))
       setPhase('review')
       playSound(items.some(r => r.ok) ? 'achievement' : 'error')
     } else if (['failed', 'cancelled', 'interrupted'].includes(job.status)) {
@@ -57,22 +56,8 @@ export function useBulkCharacterCsp({ onApplied } = {}) {
     if (jobId) discardPreviews(jobId, `/storage/costumes/batch-retake-csp/${jobId}`)
     setJobId(null)
     setPhase('select'); setProgress(null); setResults([]); setKeep(new Set())
-    setSelected(new Set()); setApplying(false); setError(null)
+    selection.clear(); setApplying(false); setError(null)
   }
-
-  const toggle = (item) => setSelected((prev) => {
-    const next = new Set(prev)
-    const k = keyOf(item)
-    next.has(k) ? next.delete(k) : next.add(k)
-    return next
-  })
-  // Bulk select/deselect a list of items (presets + per-character toggle).
-  const setMany = (items, on) => setSelected((prev) => {
-    const next = new Set(prev)
-    for (const it of items) on ? next.add(keyOf(it)) : next.delete(keyOf(it))
-    return next
-  })
-  const clearSelection = () => setSelected(new Set())
 
   const startRetake = async (items) => {
     if (!items.length) return
@@ -99,13 +84,13 @@ export function useBulkCharacterCsp({ onApplied } = {}) {
 
   const toggleKeep = (item) => setKeep((prev) => {
     const next = new Set(prev)
-    const k = keyOf(item)
+    const k = skinKey(item)
     next.has(k) ? next.delete(k) : next.add(k)
     return next
   })
 
   const applyKept = async () => {
-    const toApply = results.filter((r) => r.ok && r.dataUri && keep.has(keyOf(r)))
+    const toApply = results.filter((r) => r.ok && r.dataUri && keep.has(skinKey(r)))
     if (!toApply.length) return 0
     setApplying(true); setError(null)
     let applied = 0
@@ -133,7 +118,7 @@ export function useBulkCharacterCsp({ onApplied } = {}) {
   }
 
   return {
-    phase, selected, toggle, setMany, clearSelection, keyOf,
+    phase, selection,
     progress, results, keep, toggleKeep, applying, error,
     startRetake, applyKept, reset, setError,
   }

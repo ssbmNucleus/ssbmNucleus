@@ -9,6 +9,14 @@ workflow for auditing each one and fixing what doesn't match.** The goal per
 extra: offsets hit the right bytes, the patch changes the intended effect, the
 layer names/preview tell the user the truth, and both config mirrors agree.
 
+Sword Trail reads the special attributes of Link, Young Link, Marth and Roy.
+Fox and Falco's laser colors follow the beam article's GX display lists. Fox's
+Illusion follows its article material, and Falco's Phantasm uses its validated
+model reader. These locations can move when HSDRawViewer installs a model.
+An unrecognized layout fails before the project DAT is changed. The audit uses
+these same readers when it checks vanilla fields, assigns test colors and
+patches the build copy.
+
 ## Community #110: Spooky Phantasm (2026-10-14, local review candidate)
 
 **Reproduced and repaired in `bb32166a`, not released.** The

@@ -2,6 +2,113 @@
 
 All notable changes to SSBM Nucleus are documented here.
 
+## 0.10.1 — 2026-11-30
+
+- Removed **Your own client folder** from **Settings > Unlocked**. Games launched with Nucleus Unlocked always use the installed client.
+- **Settings** opens from the header in every mode. Shared controls sit alongside dedicated Nucleus, Tracker, and Unlocked tabs.
+- **Run Setup Again** is in **Settings → Files & setup**, and the start.gg **Tournament profile** is in **Settings → Account**.
+- The Melee ISO and Slippi Dolphin paths stay in sync across Settings, setup, projects, and Unlocked. **Find ISO** is available when a saved disc moves. Account and Cloud update together after Patreon changes.
+- A problem report from Unlocked with no recorded game session sends only the newest part of Nucleus's own log, not every app log.
+- **Settings → Account** has one sign-in for Upload: your ssbmnucleus.net account or Discord, with an **or** between them. Once you are signed in, only the account you used is shown. **Link Patreon** is an outlined button on the right of its card, beside **View tiers**.
+- **Settings → General → Bug Report** says it is for the app, and points game problems to **Report a problem or idea** in Unlocked.
+- Upgrading keeps saved Melee ISO and Slippi Dolphin paths, including missing locations you can repair with **Find** or **Browse**. Vault backups leave both settings on this computer.
+- Installing a Vault costume that has no portrait no longer leaves its slot without one, which showed Mario's portrait on the character select screen. This covers **Replace**, **Add** (one or many), Randall's installs and custom-character skins. The slot gets a render of the costume, or its own vanilla portrait if the render fails or takes longer than a minute (Mr. Game & Watch in the colour the slot plays in). The render is saved to the Vault costume, so its card shows a portrait and the next install doesn't render again; a costume that already has a portrait is never changed. While the portrait is made, Replace says so. The Sheik or Zelda slot added beside a lone Zelda or Sheik now carries its vanilla portrait too, and an export warns about any slot still left without one.
+- The Install page no longer shows the previous fighter's costumes when a Replace finishes after you have moved to another fighter.
+- **Upload**: a zip or DAT added from your computer now gets the same costume and stage cards the website's upload page makes (zips inside it are opened too), so the game's **Mods > Characters** list and search find it. Its download still holds the zip exactly as added.
+- Linux and macOS: playing or building an xdelta patch no longer fails with **Permission denied**. 0.10.0 packed its bundled xdelta3 so it could not run. The error card's close mark also shows correctly.
+
+### Tracker
+
+- **Settings → Tracker → Replays** lets you add folders for Tracker to scan. Missing folders keep their indexed games.
+- When removing a replay folder, choose whether to keep its games in Tracker or forget their local history.
+- Nucleus Unlocked saves replays to the Slippi Launcher folder. Its own folder is only listed when there is no Slippi folder or it already holds replays, so it no longer shows as **Missing**.
+- A replay folder chosen in Nucleus Unlocked's own settings (**Game → Replays**) is listed and scanned as **Nucleus Unlocked (chosen folder)**, month folders included, also when the game was started outside Nucleus. A chosen folder on an unplugged drive is left out quietly until the drive is back.
+- **Settings → Tracker → Cloud** shows the phone setup steps once, beside **Pair your phone**. The second copy behind **Mobile setup guide** in the Cloud library card is gone.
+
+### Vault
+
+- ISO scans match disc portraits to their costumes and keep skins without a portrait selectable. Each Ice Climbers pair counts as one skin. A modded English Red Falcon is found too.
+- **Export skins** is available above the Vault’s **Characters** grid and in **Settings → Nucleus → Tools & Vault**. It uses the bulk portrait retake chooser to save selected skins for regular fighters to one ZIP, with a progress count and cancellation until the final save starts.
+- The Back button, name, and toolbar stay visible while scrolling through a character's skins or a stage's variants.
+- **Show in Folder** in the skin editor selects that skin’s ZIP in your system file manager.
+- Replace Peach's neutral-special Toad and Young Link's taunt milk bottle from their **Extras**.
+  Each replacement applies to every costume color for that fighter. On the website, use
+  **Add to Nucleus** on an effect tagged **Toad** or **Taunt** to save it to the matching Extra.
+- Toad and Taunt replacements imported from a fighter DAT keep their in-game materials,
+  including the milk bottle's glass.
+- Model Extras can import a COLLADA model together with its textures, as loose files or a ZIP.
+  The import dialog lists missing textures, and the Vault keeps supplied textures with the model.
+- Young Link's **Taunt** and **Sword Trail** can be installed in either order. **Toad** and **Taunt**
+  check joint compatibility. Fox and Falco gun models can be saved before opening a project.
+- **Add to Nucleus** shows why a website download was refused. An untagged Fox or Falco fighter
+  file can import both its laser and Side-B colors together. The gun model is a separate choice.
+
+### Unlocked
+
+- The account line under **Your games** is a menu of your Slippi accounts: Nucleus remembers each one it has seen, and you choose which one games sign in with. **Add an account…** says how to add another. Switching is off while a game runs, and forgetting an account never touches the Slippi Launcher's files.
+- The header shows Nucleus, Tracker and Unlocked as a small switch under the name; click a mode to go straight to it. Clicking the name still goes to the next mode.
+- A crashed game's card has a **Send crash report** button. It shows what will be sent and sends nothing until you press **Send**.
+- When a game can't start because of a setup step, its button does that step (**Install**, **Choose ISO**, **Set up Dolphin** or **Open settings**) instead of showing a disabled **Play**.
+- Unlocked finds your Melee ISO by itself where first-time setup would look, or lets you choose it, without running first-time setup.
+- Removed the shortcut in **Install → Export** that built an ISO and put it on the Unlocked shelf. Previously added discs remain playable under **Unlocked → Games**.
+- **Game settings** opens the game's own window from **Settings → Unlocked** and from **Games**. Both shortcuts show the reason if the window fails to start.
+- **Settings → Unlocked** shows the selected client's version and when an update will be used. Install, update, or check for an update from the **Nucleus Unlocked** card in **Games**.
+- Top-bar audio edits preserve concurrent game saves and newer changes to shared audio. The top bar warns if closing a project game may restore an earlier value.
+- Sheik's character-select portraits refresh on every game launch, including before first-time setup.
+- On Linux, Unlocked checks the computer and glibc before downloading the client and keeps the game's exit status when it restarts itself.
+- Games shows the Linux client requirement while keeping Dolphin playable. On an incompatible computer, automatic disc discovery runs only if a game on the shelf can play in Dolphin.
+- If **Open data folder** fails, Games shows the path so you can open it yourself.
+- **Report a problem or idea** shows how the last game ended. The report ZIP records the same outcome and message when the crash file is missing.
+- When a game crashes, its card and crash report show the error or exit code, with common Windows codes named in words.
+- Adjust game **Volume** and toggle **Music** in the Unlocked top bar. Changes apply to the current
+  game and carry over to the next one. Closing a project game can recover an audio change if the
+  bar could only save it to that game. Later audio changes saved in the game also carry over.
+- **Install → Export → Add Unlocked Game** puts a project on its own Games card with supported
+  project mods preinstalled from the files you installed. The result and card show omissions and
+  costume color changes. Export again to update the same card, even after renaming the project.
+  A failed or canceled re-export keeps the old game.
+- You can cancel an Unlocked project export until the final shelf save starts.
+- Canceling an Unlocked project export, or one that runs out of time, now says so instead of
+  reporting that the project's files could not be read.
+- Project exports keep Pokémon Stadium skins with their transformations and can carry custom fighter
+  sounds. The export reports unsupported project changes, and project games merge their saved
+  preferences into the shelf's shared settings.
+- Exported stage skins show their Nucleus screenshots in **Mods → Manage**, including the base
+  skin's screenshot for a Pokémon Stadium set.
+- **Left out** includes unsupported changes to project records. A client startup failure during
+  export preserves the existing card, and each card keeps its own Mods choices.
+- Project exports recognize default team colors and menu graphics generated by m-ex. Installed
+  menu edits still appear in **Left out**, and Captain Falcon's red costume is found in either language.
+- Open **Report a problem or idea** or **Open data folder** from the top of **Games**. The data folder
+  holds one folder per game. The Unlocked form
+  lists the files and sizes, then sends the preview you reviewed. Problems include the latest
+  game session when available. Ideas let you choose whether to include it.
+- On Windows and Linux, **Play** checks for a newer game client. If an update is available, the card
+  shows **Update** so everyone online can use the same version. Offline play still works.
+- The Games card shows when it is checking. After a failed or canceled update it shows the reason
+  and lets you try **Play** again. **Check for updates** brings back **Update** when the version is
+  still available, and the reason stays visible until you retry.
+- **Client details** keeps launch errors visible on the game card. On narrow windows, the Unlocked
+  header wraps to leave space for the window buttons.
+- Slow update connections close when their deadline expires or you cancel. The Games card shows the
+  latest failure, and Tracker's **▶ MU** replay button shows **Checking for updates…** while it waits.
+
+### Unlocked on Linux
+
+- **SSBM Nucleus Unlocked** now installs, updates, and starts on Linux the same way it does on
+  Windows. Open its card to install the game client. You need your own Melee 1.02 disc image, a
+  processor with AVX2, a graphics driver with OpenGL 4.5, and Ubuntu 24.04 or another distribution of
+  the same age or newer. The first Linux client is 0.1.2 and requires SSBM Nucleus 0.10.1 or later.
+- Unlocked is the first mode you see on a new Linux install, as on Windows. Your Slippi account and
+  replay folder are picked up from Slippi Launcher when it is set up on the same computer.
+- Added games whose fighters bring their own code cannot start in Unlocked on Linux yet. They still
+  play in Dolphin.
+- Unlocked is not available on macOS.
+
+### AI
+
+- Settings > Nucleus > AI now includes copyable OpenCode setup for connecting it to Randall's tools.
+
 ## 0.10.0 — 2026-11-25
 
 ### Unlocked on Windows

@@ -26,6 +26,8 @@ Pick a character on the left. The middle column is what's in the build; the righ
 
 ![Selecting skins to install](../img/05-install-selected.png)
 
+A skin with no portrait gets one as it installs: Nucleus renders it, which takes about 20 seconds, and keeps that picture on the skin's Vault card too. If the render fails, the slot shows that colour's vanilla portrait instead.
+
 In the build column:
 
 - **Drag** to reorder. This is the order you cycle through in game.

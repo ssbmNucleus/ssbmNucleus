@@ -43,9 +43,8 @@ ON_LAUNCH = ContextVar("dolphin_on_launch", default=None)
 
 
 # --------------------------------------------------------------------------- #
-# Locate the user's Slippi Dolphin exe + template User dir from the path the    #
-# frontend already stores (localStorage 'slippi_dolphin_path', verified by      #
-# /api/mex/settings/slippi-path/verify to contain User/Config/Dolphin.ini).     #
+# Locate the user's Slippi Dolphin exe and template User dir from the shared  #
+# Slippi Dolphin setting (verified by /api/mex/settings/slippi-path).          #
 # --------------------------------------------------------------------------- #
 if os.name == "nt":
     DOLPHIN_EXE_NAMES = ["Slippi Dolphin.exe", "Dolphin.exe", "DolphinWx.exe"]

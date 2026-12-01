@@ -63,16 +63,17 @@ function QrCode({ value, size = 176 }) {
   )
 }
 
-function DeviceRow({ device, onRevoke }) {
-  const [confirming, setConfirming] = useState(false)
+function DeviceRow({ active, device, onRevoke }) {
+  const [confirmUntil, setConfirmUntil] = useState(0)
+  const confirming = confirmUntil > Date.now()
 
   // A primed "Really revoke?" that survives indefinitely is a mis-click waiting
   // to happen, so the confirm state expires on its own.
   useEffect(() => {
-    if (!confirming) return undefined
-    const id = setTimeout(() => setConfirming(false), 5000)
+    if (!active || !confirming) return
+    const id = setTimeout(() => setConfirmUntil(0), confirmUntil - Date.now())
     return () => clearTimeout(id)
-  }, [confirming])
+  }, [active, confirming, confirmUntil])
 
   return (
     <li className="vault-device">
@@ -92,7 +93,8 @@ function DeviceRow({ device, onRevoke }) {
           onMouseEnter={playHoverSound}
           onClick={() => {
             playSound('boop')
-            if (confirming) { setConfirming(false); onRevoke(device.id) } else setConfirming(true)
+            if (confirmUntil > Date.now()) { setConfirmUntil(0); onRevoke(device.id) }
+            else setConfirmUntil(Date.now() + 5000)
           }}
         >
           {confirming ? 'Really revoke?' : 'Revoke'}
@@ -102,7 +104,7 @@ function DeviceRow({ device, onRevoke }) {
   )
 }
 
-export default function PhonePairing({ devices, canPair, onPaired, onRevoke }) {
+export default function PhonePairing({ active = true, devices, canPair, onPaired, onRevoke }) {
   const [pairing, setPairing] = useState(null)
   const [pairLabel, setPairLabel] = useState('')
   const [showLink, setShowLink] = useState(false)
@@ -120,20 +122,18 @@ export default function PhonePairing({ devices, canPair, onPaired, onRevoke }) {
     setCopied(false)
   }, [])
 
-  // The token only ever lives in this state — leaving Settings unmounts the
-  // section and takes the QR with it; this timer covers the case where the
-  // user just walks away from an open Settings tab.
+  // Keep the deadline when switching tabs. Show no expired code on return.
   useEffect(() => {
-    if (!pairing) return undefined
-    const expiresAt = Date.now() + QR_TTL_MS
-    setSecondsLeft(Math.round(QR_TTL_MS / 1000))
-    const id = setInterval(() => {
-      const left = Math.round((expiresAt - Date.now()) / 1000)
+    if (!active || !pairing) return
+    const tick = () => {
+      const left = Math.ceil((pairing.expiresAt - Date.now()) / 1000)
       if (left <= 0) hidePairing()
       else setSecondsLeft(left)
-    }, 1000)
+    }
+    tick()
+    const id = setInterval(tick, 1000)
     return () => clearInterval(id)
-  }, [pairing, hidePairing])
+  }, [active, pairing, hidePairing])
 
   // A lapsed pledge takes the QR away with it.
   useEffect(() => { if (!canPair) hidePairing() }, [canPair, hidePairing])
@@ -156,7 +156,7 @@ export default function PhonePairing({ devices, canPair, onPaired, onRevoke }) {
         body: { label: pairLabel.trim() || 'Phone' },
       })
       pairedSeen.current = false
-      setPairing(data)
+      setPairing({ ...data, expiresAt: Date.now() + QR_TTL_MS })
       setShowLink(false)
       setCopied(false)
       setPairLabel('')
@@ -180,7 +180,7 @@ export default function PhonePairing({ devices, canPair, onPaired, onRevoke }) {
       {devices.length > 0 && (
         <ul className="vault-devices">
           {devices.map((device) => (
-            <DeviceRow key={device.id} device={device} onRevoke={onRevoke} />
+            <DeviceRow key={device.id} active={active} device={device} onRevoke={onRevoke} />
           ))}
         </ul>
       )}
@@ -207,7 +207,7 @@ export default function PhonePairing({ devices, canPair, onPaired, onRevoke }) {
         </div>
       )}
 
-      {pairing && (
+      {active && pairing && pairing.expiresAt > Date.now() && (
         <div className="vault-qr-panel">
           <div className="vault-qr-warning">
             Anyone who scans this can see your cloud library.

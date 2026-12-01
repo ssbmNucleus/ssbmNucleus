@@ -106,7 +106,6 @@ def _consent_text(manifest):
             f"{m['name']} ({m['bytes']} bytes)" for m in members) + '.')
     parts.append('Your Discord identity is included.'
                  if manifest.get('include_discord_identity') else 'Sent anonymously.')
-    parts.append('Files stay behind a private link for 90 days.')
     return ' '.join(parts)
 
 

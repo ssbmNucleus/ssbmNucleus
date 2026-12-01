@@ -89,11 +89,15 @@
 
 .settings-category-panel[hidden] { display: none; }
 
-.settings-category-heading {
-  margin: 0 0 var(--space-4);
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  color: var(--color-text-primary);
+.settings-subnavigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+}
+
+.settings-subnavigation .settings-category-button[aria-selected="true"] {
+  box-shadow: inset 0 -3px var(--color-cyan);
 }
 
 .settings-category-cards {
@@ -172,6 +176,56 @@
   margin: 0 0 var(--space-5) 0;
 }
 
+.replay-folder-list {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+
+.replay-folder-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.replay-folder-details {
+  flex: 1 1 16rem;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.replay-folder-name {
+  font-weight: var(--font-semibold);
+}
+
+.replay-folder-path,
+.replay-folder-automatic,
+.replay-folder-status {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.replay-folder-path { overflow-wrap: anywhere; }
+.replay-folder-automatic {
+  margin-inline-start: var(--space-2);
+  font-weight: normal;
+}
+.replay-folder-missing,
+.replay-folder-warning {
+  color: var(--color-warning);
+  font-size: var(--text-sm);
+}
+.replay-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.replay-folder-actions .btn-primary { color: var(--color-text-primary); }
+
 /* ─────────────────────────────────────────
    ISO PATH SETTINGS
    ───────────────────────────────────────── */
@@ -201,6 +255,17 @@
 
 .iso-path-display.invalid {
   border-color: var(--color-danger);
+}
+
+.iso-path-display.missing {
+  flex-basis: 100%;
+  border-color: var(--color-warning);
+}
+
+.iso-path-display.missing .iso-path-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .iso-status-icon {

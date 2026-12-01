@@ -1,6 +1,6 @@
 # Reporting a Bug
 
-Something broke? Open **Settings → Bug Report** and click **Report a Bug**.
+Something broke? Open **Settings → General → Bug Report** and click **Report a Bug**.
 
 ## What it does
 
@@ -14,6 +14,33 @@ Something broke? Open **Settings → Bug Report** and click **Report a Bug**.
 Optionally leave a Discord handle or email so you can be reached with a fix
 or a follow-up question. Reports without contact info are welcome too.
 
+## Send a crash report from Unlocked
+
+After a crash, the game's card in **Unlocked → Games** shows the error or says the log has no error line.
+Common Windows exit codes are shown in words, such as **access violation**. **Send crash report** on
+the card lets you review the available game logs and crash text before sending the report.
+
+## Report a problem or idea from Unlocked
+
+Open **Unlocked → Games** and click **Report a problem or idea** at the top of
+the page to report on the last game you played. You can pick a different game
+in the form.
+
+- **Problem** includes the selected game's available log, console output,
+  crash report text and details about how the session ended. Close a running
+  game first to include its session.
+- **Idea** sends the note and report details by default. Select **Include my
+  last game's log** to add logs.
+
+**What is sent** lists the files and sizes, along with the version, platform
+and time. **Send Report** uploads the saved preview. If the preview expires
+after 15 minutes, review the fresh preview before sending. When you request
+game logs for a game with no recorded session, the preview shows which app
+logs will go instead. Tokens and personal file paths are removed from the
+note. The names and connect codes you type there and your optional contact
+details are sent as entered. Game files are scrubbed for Slippi names and
+connect codes. The Unlocked crash dump stays on your computer.
+
 ## When Randall gets something wrong
 
 If a Randall conversation goes wrong, report it from the chat itself. Click the
@@ -21,8 +48,7 @@ small flag in the chat's top-right corner (on the phone, tap the flag in the
 Randall header). You can say what went wrong and leave a contact if you want.
 **What gets sent** shows exactly what is included: the conversation, what
 Randall did in it, which model answered, and any errors. It never includes
-your AI key. The conversation goes privately to the developer, is not public,
-and is kept for 90 days.
+your AI key. The conversation goes privately to the developer and is not public.
 
 If you gave Randall files in that chat (for example a model ZIP to import),
 the report shows a checkbox: **Include the files I attached**. It is on by
@@ -58,11 +84,11 @@ Include that message in your report and mention which costume you opened.
   ISO). Never replays or ISOs.
 
 Before anything is sent, your Windows/mac/Linux **username is scrubbed from
-file paths** and anything that looks like a login token is blanked. Reports
-are kept for 90 days, then deleted.
+file paths**, including usernames with spaces, and anything that looks like a
+login token is blanked.
 
 ## If sending fails
 
-- **"Update first"** — install the update from Settings → Updates, reproduce
+- **"Update first"** — install the update from Settings → General → Updates, reproduce
   the bug, then report.
 - **No connection** — the report needs internet; try again later.

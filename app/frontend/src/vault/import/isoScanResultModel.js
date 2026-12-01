@@ -5,7 +5,7 @@ export const SCAN_CATEGORIES = [
   { key: 'stages', targetKey: 'customStages', label: 'Custom stages' },
 ]
 
-export function describeScanResults({ characters = {}, customSummary, scanSkins, importResult, extractionFailures = [], scanError, stats }) {
+export function describeScanResults({ characters = {}, customSummary, scanSkins, importResult, extractionFailures = [], scanError }) {
   const skinCount = Object.values(characters).reduce((count, skins) => count + skins.length, 0)
   const categories = SCAN_CATEGORIES.map(category => {
     const summary = customSummary?.[category.key]
@@ -14,8 +14,7 @@ export function describeScanResults({ characters = {}, customSummary, scanSkins,
       scanned: isSkins ? scanSkins : !!summary,
       added: isSkins ? (importResult?.imported || 0) : (summary?.imported.length || 0),
       ready: isSkins && !importResult ? skinCount : 0,
-      issues: isSkins ? (importResult?.errors?.length || 0) + (scanError ? 1 : 0)
-        + (stats?.preview_failed || 0) : (summary?.errors.length || 0),
+      issues: isSkins ? (importResult?.errors?.length || 0) + (scanError ? 1 : 0) : (summary?.errors.length || 0),
     }
   })
   const added = categories.reduce((n, c) => n + c.added, 0)

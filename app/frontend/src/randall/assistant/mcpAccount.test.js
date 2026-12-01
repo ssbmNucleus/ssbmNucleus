@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMcpAccountMirror, createMcpWindowMirror } from './mcpAccount.js'
+import { createMcpAccountMirror } from './mcpAccount.js'
 
 test('the mirror sends the current Patreon token, and null once signed out', async () => {
   let token = 'patreon-app-token'
@@ -15,17 +15,6 @@ test('the mirror sends the current Patreon token, and null once signed out', asy
 test('a backend that cannot be reached does not break the window', async () => {
   const mirror = createMcpAccountMirror({ getToken: () => 't', post: async () => { throw new Error('down') } })
   await mirror()
-})
-
-test('the window mirror sends the Settings Dolphin folder, and null once cleared', async () => {
-  let folder = 'C:/Slippi/netplay'
-  const sent = []
-  const mirror = createMcpWindowMirror({ getDolphinPath: () => folder, post: async body => { sent.push(body) } })
-  await mirror()
-  folder = ''
-  await mirror()
-  assert.deepEqual(sent, [{ slippi_dolphin_path: 'C:/Slippi/netplay' }, { slippi_dolphin_path: null }])
-  await createMcpWindowMirror({ getDolphinPath: () => 'x', post: async () => { throw new Error('down') } })()
 })
 
 test('the confirm watcher asks each open question once and sends the answer the person gave', async () => {

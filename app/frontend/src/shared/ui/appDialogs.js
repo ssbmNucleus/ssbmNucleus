@@ -39,6 +39,13 @@ export function appConfirm(message, options = {}) {
   })
 }
 
+// Two explicit answers (false and true). Escape dismisses without choosing.
+export function appChoice(message, { title, confirmText, alternateText }) {
+  return requestDialog({
+    type: 'choice', title, message, confirmText, cancelText: alternateText, confirmStyle: 'danger',
+  })
+}
+
 export function appPrompt(message, options = {}) {
   return requestDialog({
     type: 'prompt',

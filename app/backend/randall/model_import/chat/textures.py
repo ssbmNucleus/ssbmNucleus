@@ -29,6 +29,8 @@ import urllib.parse
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from shared.collada import external_images, parse_dae
+
 READ_CAP = 128 * 1024 * 1024        # bytes of one model or materials file read (mod_files.MAX_FILE)
 ZIP_CAP = 256 * 1024 * 1024         # bytes read from one ZIP's model files in all
 ZIP_MODELS = 24                     # model files looked at in one ZIP
@@ -109,18 +111,8 @@ def _obj_names(data, read_beside):
 
 # ------------------------------------------------------------------ DAE
 
-_IMAGE = re.compile(rb'<image\b[^>]*?(?<!/)>(.*?)</image>', re.S)
-_INIT_FROM = re.compile(rb'<init_from\b[^>]*>\s*(?:<ref>\s*)?([^<]*?)\s*(?:</ref>\s*)?</init_from>', re.S)
-
-
 def _dae_names(data):
-    names = []
-    for image in _IMAGE.finditer(data):
-        found = _INIT_FROM.search(image.group(1))
-        ref = _text(found.group(1)) if found else ''
-        if ref and not ref.lower().startswith('data:'):
-            names.append(_name(ref, uri=True))
-    return names
+    return [name for _, _, name in external_images(parse_dae(data))]
 
 
 # ------------------------------------------------------------------ FBX

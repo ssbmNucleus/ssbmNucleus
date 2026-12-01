@@ -21,11 +21,10 @@ from core.state import get_project_files_dir, mexcli_lock
 from projects.install.das_loaders import has_das_loader, install_das_loader
 from projects.install.das import (
     DAS_DEFAULT_SCREENSHOTS, DAS_STAGES, add_button_indicator, direct_variant_child,
-    extract_button_indicator, find_stage_screenshot, get_variant_match_key,
+    extract_button_indicator, find_stage_screenshot, installed_variant_id,
     migrate_das_folder_extensions, migrate_stadium_variant_stems, normalize_variant_name,
     sanitize_filename, select_stage_archive_member, stadium_runtime_variant_name,
-    stadium_transformation_members, stadium_variant_hashed_match_key,
-    stadium_variant_match_key, strip_button_indicator,
+    stadium_transformation_members, strip_button_indicator,
 )
 from vault.routes.das import das_bp
 
@@ -290,39 +289,8 @@ def das_get_stage_variants(stage_code):
                 # Strip button indicator for matching
                 display_name_from_file = strip_button_indicator(filename_stem)
 
-                # Reverse-lookup: display name -> variant_id using metadata
-                variant_id_for_screenshot = None
-                variant_meta = {}
-
-                # Try to match display name to variant in metadata
-                installed_match_key = (
-                    stadium_variant_match_key(filename_stem)
-                    if stage_code == 'GrPs'
-                    else get_variant_match_key(display_name_from_file))
-                for vid, vmeta in metadata_variants.items():
-                    variant_display_name = vmeta.get('name', vid)
-                    candidate = variant_display_name
-                    if stage_code == 'GrPs':
-                        if button:
-                            candidate = add_button_indicator(candidate, button)
-                        if installed_match_key.startswith('stadium-hash:'):
-                            candidate_key = stadium_variant_hashed_match_key(candidate)
-                        else:
-                            candidate_key = stadium_variant_match_key(
-                                stadium_runtime_variant_name(candidate))
-                    else:
-                        candidate_key = get_variant_match_key(candidate)
-                    if candidate_key == installed_match_key:
-                        variant_id_for_screenshot = vid
-                        variant_meta = vmeta
-                        logger.info(f"Matched display name '{display_name_from_file}' to variant_id '{vid}'")
-                        break
-
-                # Fallback: if no match in metadata, treat filename as variant_id
-                if variant_id_for_screenshot is None:
-                    variant_id_for_screenshot = display_name_from_file
-                    variant_meta = metadata_variants.get(variant_id_for_screenshot, {})
-                    logger.info(f"No metadata match for '{display_name_from_file}', using as variant_id")
+                variant_id_for_screenshot = installed_variant_id(stage_code, filename_stem, metadata_variants)
+                variant_meta = metadata_variants.get(variant_id_for_screenshot, {})
 
                 # Check if screenshot exists in storage (supports multiple extensions)
                 screenshot_folder = STORAGE_PATH / 'das' / stage_folder_name

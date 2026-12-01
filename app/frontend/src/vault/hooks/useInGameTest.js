@@ -1,4 +1,5 @@
 /** Interactive per-mod sessions and the separate automated screenshot flows. */
+import { readIsoPath, readSlippiPath } from '../../shared/config/gamePaths'
 import { useEffect, useState } from 'react'
 import { channel } from '../../shared/transport/socket'
 import { api } from '../../shared/transport/api'
@@ -16,8 +17,8 @@ export function useInGameTest() {
       setItem: (key, value) => sessionStorage.setItem(key, value),
       removeItem: key => sessionStorage.removeItem(key),
     },
-    readPaths: () => ({ vanillaIsoPath: localStorage.getItem('vanilla_iso_path'),
-      slippiDolphinPath: localStorage.getItem('slippi_dolphin_path') }),
+    readPaths: () => ({ vanillaIsoPath: readIsoPath(),
+      slippiDolphinPath: readSlippiPath() }),
   }))
   useEffect(() => {
     startJobStore()

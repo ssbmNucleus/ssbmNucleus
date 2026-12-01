@@ -1,20 +1,23 @@
-"""Replays: identity (which connect codes are the player's), scanning the
-replay folder, and the replay list (filters, month buckets, final stocks,
+"""Replays: identity (which connect codes are the player's), replay folders
+and scans, and the replay list (filters, month buckets, final stocks,
 open in the Slippi Launcher, reveal the file).
 
 A scan is a ``replay_scan`` job (core/jobs.py): POST /replays/scan starts one,
 and the screen follows its record. Routes attach to nucleome_bp
 (tracker/routes/nucleome.py).
 """
+import json
 import os
 import subprocess
 import sys
 import threading
+from contextlib import closing
 
 from flask import jsonify, request
 
 from core import jobs
 from core.child_env import child_environment
+from core.path_safety import NotLocalPath
 from tracker.cloud import vault_client, vault_sync
 from tracker.routes import nucleome
 from tracker.routes.nucleome import _synced_game_ids, nucleome_bp
@@ -95,24 +98,84 @@ def _publish_codes(token):
 
 @nucleome_bp.route("/replays/scan", methods=["POST"])
 def scan_replays():
-    body = request.get_json(silent=True) or {}
-    manual = (body.get("dir") or "").strip().strip('"')
-    conn = indexer.connect()
+    with indexer.SCAN_START_LOCK:
+        return _busy_scan() or jsonify({"started": True, "job_id": indexer.start_scan()})
+
+
+def _busy_scan():
+    running = jobs.active_job(indexer.SCAN_KIND)
+    if running:
+        return jsonify({"error": "A replay scan is running. Try again when it finishes.",
+                        "job_id": running.id}), 409
+    return None
+
+
+@nucleome_bp.route("/replays/folders", methods=["GET", "POST"])
+def replay_folders():
+    if request.method == "POST":
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "Choose a folder to add or remove."}), 400
+        return _edit_replay_folders(body.get("action"), body.get("path"), body.get("keep_games"))
+    with closing(indexer.connect()) as conn:
+        return jsonify({"folders": identity.replay_folders(conn)})
+
+
+def _edit_replay_folders(action, value, keep_games):
+    if action not in ("add", "remove"):
+        return jsonify({"error": "Choose a folder to add or remove."}), 400
+    if action == "remove" and not isinstance(keep_games, bool):
+        return jsonify({"error": "Choose whether to keep or forget the folder's games."}), 400
     try:
-        replay_dir = os.path.expanduser(manual) if manual else identity.replay_root(conn)
-        if not replay_dir or not os.path.isdir(replay_dir):
-            return jsonify({"error": f"replay directory not found: {replay_dir!r}"}), 400
-        if manual:
-            # remember the user's choice — identity + future rescans use it
-            indexer.kv_set(conn, "replay_root_override", replay_dir)
-    finally:
-        conn.close()
-    job_id = indexer.start_scan(replay_dir)
-    if job_id is None:
-        running = jobs.active_job(indexer.SCAN_KIND)
-        return jsonify({"error": "a scan is already running",
-                        "job_id": running.id if running else None}), 409
-    return jsonify({"started": True, "job_id": job_id, "dir": replay_dir})
+        path = identity.replay_folder_path(value, field="path")
+        with indexer.SCAN_START_LOCK:
+            busy = _busy_scan()
+            if busy:
+                return busy
+            if action == "add":
+                identity.check_replay_folder(path)
+            with closing(indexer.connect()) as conn:
+                error = _save_replay_folders(conn, action, path, keep_games)
+                if error:
+                    return jsonify({"error": error}), 400
+                folders = identity.replay_folders(conn)
+            job_id = indexer.start_scan() if action == "add" else None
+    except NotLocalPath as error:
+        return jsonify({"error": str(error), "code": "not_a_local_path", "field": "path"}), 400
+    except (OSError, ValueError) as error:
+        return jsonify({"error": f"Cannot open that replay folder. {error}"}), 400
+    return jsonify({"folders": folders, "started": job_id is not None, "job_id": job_id})
+
+
+def _save_replay_folders(conn, action, path, keep_games):
+    key = identity.replay_path_key(path)
+    folders = {identity.replay_path_key(f["path"]): f["source"]
+               for f in identity.replay_folders(conn, check_availability=False)}
+    added = identity.added_replay_folders(conn)
+    if action == "add":
+        if key not in folders:
+            indexer.kv_set(conn, identity.REPLAY_FOLDERS_KEY, [*added.values(), path])
+        return None
+    if folders.get(key) != "added":
+        return "Choose one of the folders you added."
+
+    del added[key]
+    legacy = indexer.kv_get(conn, identity.LEGACY_REPLAY_ROOT_KEY)
+    try:
+        removed_legacy = identity.replay_path_key(identity.replay_folder_path(legacy)) == key
+    except NotLocalPath:
+        removed_legacy = False
+    # A legacy override also supplies Unlocked's write destination. Drop
+    # it atomically when the user removes it from the list.
+    with conn:
+        conn.execute("INSERT INTO kv(key, value) VALUES(?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     (identity.REPLAY_FOLDERS_KEY, json.dumps(list(added.values()))))
+        if removed_legacy:
+            conn.execute("DELETE FROM kv WHERE key=?", (identity.LEGACY_REPLAY_ROOT_KEY,))
+        if not keep_games:
+            indexer.forget_replay_folder(conn, key)
+    return None
 
 
 @nucleome_bp.route("/replays/status", methods=["GET"])

@@ -194,15 +194,16 @@ def test_a_burst_that_loses_a_worker_reruns_the_rest_alone(pool, tmp_path):
 # --- the passes that use it --------------------------------------------------
 
 def _index(tmp_path, monkeypatch, run):
-    from tracker.store import indexer
+    from tracker.store import identity, indexer
     replays = tmp_path / "replays"
     replays.mkdir()
     (replays / "bad.slp").write_bytes(b"bad")
     (replays / "good.slp").write_bytes(b"good")
     monkeypatch.setattr(indexer, "DB_PATH", tmp_path / "nucleome.db")
     monkeypatch.setattr(indexer, "_initialized_paths", set())
+    monkeypatch.setattr(identity, "_slippi_replay_folders", lambda: [str(replays)])
     monkeypatch.setattr(scan_pool, "run", run)
-    record = jobs.run_inline(indexer.SCAN_KIND, lambda job: indexer._scan(job, str(replays)))
+    record = jobs.run_inline(indexer.SCAN_KIND, indexer._scan)
     conn = indexer.connect()
     try:
         rows = {os.path.basename(r["path"]): (r["parse_ok"], r["parse_error"])

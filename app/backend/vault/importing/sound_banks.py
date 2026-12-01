@@ -19,6 +19,8 @@ from pathlib import Path
 
 from core.config import STORAGE_PATH
 
+INSTALL_RECORD = 'nucleus_sounds.json'
+
 # vanilla vault character -> fighter sound bank (project files/audio/us/)
 CHAR_BANKS = {
     'Bowser': 'koopa.ssm',

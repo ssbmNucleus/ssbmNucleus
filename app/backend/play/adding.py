@@ -1,14 +1,12 @@
 """
-Adding a game to the shelf: the shelf_add job.
+Adding a Vault patch or bundle to the shelf: the shelf_add job.
 
-    start(artifact_id, name=..., description=..., cover=..., replace=...)              a finished export
     start_from_vault(kind, item_id, name=..., description=..., cover=..., replace=...)  a Vault patch or bundle
 
 The cover: a picture the user chose (`cover`, already decoded and re-encoded as PNG by
 shelf.encode_cover: the request sends bytes, never a path), else the source's own picture
-(the Vault item's), else the disc's banner (an export's banner is its project's, set in
-Disc Banner & Info), else none (the card's plain placeholder). It is written only into the
-entry's own folder (shelf.write_cover, shelf.confined).
+(the Vault item's), else the disc's banner, else none (the card's plain placeholder). It is
+written into the entry's own folder (shelf.write_cover, shelf.confined).
 
 The same game twice: a new game whose name an added entry already has (shelf.same_game) is
 refused with code ``already_on_shelf`` and that entry, so the window can ask "replace it?".
@@ -17,17 +15,6 @@ in a reserved folder of its own, and swapped in by shelf.replace (same id, saves
 the shelf; its cover unless a new one was chosen). A failed or cancelled replace leaves the
 old entry as it was; one whose game is running is refused, when it starts and again at the
 swap.
-
-The export page runs a normal ISO export first (projects/install/export_job.py); the ISO
-that export finished is the only disc this takes. The request names the export job's id,
-and the ISO's path comes from that job's record (``_resolve_completed_artifact``, which
-also checks the file is in output/artifacts), never from the request.
-
-The job reserves an entry folder, hard-links the ISO into it as disc.iso (a copy when the
-two folders are on different drives), hashes it, takes the disc's banner as the cover and
-stores the entry. Until the entry is stored the job owns the reserved folder, so a failure,
-a Cancel or Nucleus closing mid-way removes it (``shelf.discard``), at once or at the next
-start. Adding the same export again makes a second entry with saves of its own.
 
 A Vault patch or bundle (start_from_vault) is looked up in the Vault's own index by id;
 its file's path is made from the indexed id, never from the request. The job checks the
@@ -40,15 +27,22 @@ for the Dolphin target (play/launch.py loads them into Slippi's ssbm-nucleus pac
 entry is the shelf's own afterwards: nothing points back at the Vault, so changing or
 deleting the Vault item leaves it as it is.
 
+The job owns the reserved folder until the entry is stored. A failure, a Cancel or Nucleus
+closing mid-way removes it (``shelf.discard``), at once or at the next start.
+
 Nothing here builds fighter code: a fighter package's C is never compiled as a side effect
 of adding a game.
 """
 
 import hashlib
 import logging
+import os
 import re
 import secrets
+import shutil
 import struct
+import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -70,35 +64,76 @@ VAULT_KINDS = ('patch', 'bundle')
 _VAULT_ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 DISC_PART = 'disc.part.iso'          # the disc while xdelta3 writes it (in the reserved folder)
 PATCH_PART = 'patch.part.xdelta'     # a bundle's patch.xdelta while it is decoded
+WORK_PREFIX = 'i'                    # a project export's import folder, right in the Play root
+_WORK_NAME = re.compile(r'i[a-z0-9_]{8}')       # WORK_PREFIX and the 8 characters mkdtemp adds
+_DIR_NOT_EMPTY = 145                 # ERROR_DIR_NOT_EMPTY: a deleted file keeps its name while still open
+
+
+def make_work():
+    """A new, empty import folder in the Play root for a project export's staged files."""
+    return Path(tempfile.mkdtemp(prefix=WORK_PREFIX, dir=shelf.play_root()))
+
+
+def remove_work(name, *, timeout=0.0):
+    """Delete the import folder ``name`` that make_work made. On Windows, while another process
+    still has a file in it open (or has it as its working folder), the delete is retried for up
+    to ``timeout`` seconds. Raises OSError if the folder is still there."""
+    if not (isinstance(name, str) and _WORK_NAME.fullmatch(name)):
+        logger.warning('Play: %r is not an import folder; left alone', name)
+        return
+    folder = shelf.play_root() / name
+    deadline = time.monotonic() + timeout
+    delay = 0.02
+    while True:
+        try:
+            shutil.rmtree(folder, onexc=_clear_read_only)
+            return
+        except OSError as e:
+            if not os.path.lexists(folder):
+                return
+            held = file_retry.IS_WINDOWS and (file_retry.is_transient_lock(e)
+                                              or getattr(e, 'winerror', None) == _DIR_NOT_EMPTY)
+            remaining = deadline - time.monotonic()
+            if not held or remaining <= 0:
+                raise
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, 0.2)
+
+
+def _clear_read_only(func, path, exc):
+    """rmtree's onexc, as tempfile's own cleanup does it: a read-only file (copies keep the
+    attribute) is made writable and deleted again. A link is changed itself, never what it points
+    to outside the folder; where chmod can only follow links, a link is left as it is. Any other
+    error stops the removal."""
+    if not (isinstance(exc, PermissionError) and func in (os.unlink, os.rmdir)):
+        raise exc
+    follows = os.chmod not in os.supports_follow_symlinks
+    if follows and os.path.islink(path):
+        raise exc
+    try:
+        if follows:
+            os.chmod(path, 0o666)
+        else:
+            os.chmod(path, 0o666, follow_symlinks=False)
+    except OSError:
+        raise exc from None
+    func(path)
 
 
 def _clean_add(name, value):
     """What an add still owned when it ended or Nucleus died: its reserved entry folder, and for
     a replace the folder the entry used before. shelf.discard removes either only while no
-    entry uses it, so before the swap the old folder stays and after it the new one does."""
+    entry uses it, so before the swap the old folder stays and after it the new one does.
+    A project export also owns its import folder; one try here, and a folder still in use
+    stays owned so the next start tries again."""
     if name in ('reserved', 'retired'):
         shelf.discard(value)
+    elif name == 'work':
+        remove_work(value)
     return None
 
 
 jobs.register_kind(ADD_KIND, label='Add to shelf', cleanup=_clean_add)
-
-
-def finished_export(artifact_id):
-    """The ISO of a finished export job, checked to be a Melee disc. Raises ShelfError."""
-    from projects.install.export_job import _resolve_completed_artifact, export_job
-    if not isinstance(artifact_id, str) or not artifact_id:
-        raise shelf.ShelfError('Say which export to add.')
-    path = _resolve_completed_artifact(artifact_id)
-    if path is None:
-        raise shelf.ShelfError('That export is not finished, or Nucleus has restarted since. Export it again.', 404)
-    record = export_job(artifact_id) or {}
-    if (record.get('params') or {}).get('texturePackMode'):
-        raise shelf.ShelfError('A texture-pack build cannot go on the shelf. Use a normal ISO export.')
-    with open(path, 'rb') as stream:
-        if stream.read(6) != MELEE_ID:
-            raise shelf.ShelfError('That export is not a Melee disc (GALE01).')
-    return path, record
 
 
 def sha256_file(path: Path, *, progress=None, should_stop=None):
@@ -220,18 +255,18 @@ def _default_cover(entry_id, disc: Path, folder: Path, picture=None):
     return banner_cover(disc, folder / (BANNER_FILE + '.tmp'))
 
 
-def _finish(job, *, entry_id, folder: Path, how, start, name, description, origin, picture=None, extra=None,
+def _finish(job, *, entry_id, folder: Path, name, description, origin, picture=None, extra=None,
             cover=None, replace=None, replace_description=None):
-    """The end every add shares: hash the disc now in the entry's folder, read its fighters,
+    """Hash the disc now in the entry's folder, read its fighters,
     take a cover (the one chosen, else the source's own picture, else the disc's banner) and
     store the entry, or swap it in for the entry `replace`."""
     disc = folder / shelf.DISC_FILE
     sha = sha256_file(disc, should_stop=job.should_stop,
-                      progress=lambda f: job.progress(start + (0.9 - start) * f, 'Checking the disc...'))
+                      progress=lambda f: job.progress(0.75 + 0.15 * f, 'Checking the disc...'))
 
     job.progress(0.92, 'Looking at the fighters...')
     entry = {'id': entry_id, 'name': name, 'description': description, 'origin': origin,
-             'disc': {'kind': 'owned', 'size': disc.stat().st_size, 'sha256': sha, 'how': how}}
+             'disc': {'kind': 'owned', 'size': disc.stat().st_size, 'sha256': sha, 'how': 'built'}}
     entry.update(routing.decide(disc))
     entry.update(extra or {})
 
@@ -244,9 +279,9 @@ def _finish(job, *, entry_id, folder: Path, how, start, name, description, origi
     if replace is None:
         stored = shelf.add(entry)
         job.release('reserved')
-        logger.info('Play: added %s to the shelf (%s, disc %s)', entry_id, stored.get('engine'), how)
+        logger.info('Play: added %s to the shelf (%s, disc built)', entry_id, stored.get('engine'))
         job.progress(1.0, 'On the shelf')
-        return {'entryId': entry_id, 'how': how, 'name': stored['name']}
+        return {'entryId': entry_id, 'how': 'built', 'name': stored['name']}
 
     from play import launch
     job.progress(0.98, 'Replacing the game on the shelf...')
@@ -259,32 +294,9 @@ def _finish(job, *, entry_id, folder: Path, how, start, name, description, origi
     job.release('reserved')
     shelf.discard(retired)
     job.release('retired')
-    logger.info('Play: replaced the files of %s (now in %s, disc %s)', replace, entry_id, how)
+    logger.info('Play: replaced the files of %s (now in %s, disc built)', replace, entry_id)
     job.progress(1.0, 'Replaced on the shelf')
-    return {'entryId': stored['id'], 'how': how, 'name': stored['name'], 'replaced': True}
-
-
-def run_add(job, *, source: Path, name, description, origin, cover=None, replace=None, replace_description=None):
-    """The shelf_add job for a finished export (module docstring). Returns {entryId, how, name}."""
-    job.progress(0.0, 'Making room on the shelf...')
-    entry_id, folder = shelf.reserve()
-    job.own('reserved', entry_id)
-    disc = folder / shelf.DISC_FILE
-
-    def stop():
-        return job.should_stop()
-
-    job.progress(0.02, 'Adding the disc...', entryId=entry_id)
-    try:
-        how = shelf.link_or_copy(source, disc, should_stop=stop,
-                                 progress=lambda f: job.progress(0.02 + 0.6 * f, 'Copying the disc...'))
-    except shelf.ShelfError as e:
-        if e.status == 409 and stop():
-            raise jobs.Cancelled()
-        raise
-    return _finish(job, entry_id=entry_id, folder=folder, how=how, start=0.02 if how == 'linked' else 0.62,
-                   name=name, description=description, origin=origin, cover=cover, replace=replace,
-                   replace_description=replace_description)
+    return {'entryId': stored['id'], 'how': 'built', 'name': stored['name'], 'replaced': True}
 
 
 # --------------------------------------------------------------------------- from the Vault
@@ -391,7 +403,7 @@ def run_add_vault(job, *, item, retail: Path, name, description, cover=None, rep
             raise shelf.ShelfError(f'The {item["kind"]} did not build a Melee disc (GALE01).')
     file_retry.replace(staging, folder / shelf.DISC_FILE)
     origin = {'kind': item['kind'], 'name': shelf.clean_text(item['name'], shelf.MAX_NAME, field='name')}
-    return _finish(job, entry_id=entry_id, folder=folder, how='built', start=0.75, name=name,
+    return _finish(job, entry_id=entry_id, folder=folder, name=name,
                    description=description, origin=origin, picture=item['picture'], extra=extra,
                    cover=cover, replace=replace, replace_description=replace_description)
 
@@ -410,6 +422,8 @@ def replacing(name, replace):
     if replace in shelf.BUILTIN_IDS:
         raise shelf.ShelfError('The built-in games cannot be replaced.')
     entry = shelf.get(replace)
+    if entry.get('projectKey'):
+        raise shelf.ShelfError('Choose a different name for the mod disc. Project cards are updated from their project.')
     if launch.running_entry() == entry['id']:
         raise shelf.ShelfError('That game is running. Close it first.', 409)
     return entry['id']
@@ -431,7 +445,7 @@ def start_from_vault(kind, item_id, *, name=None, description=None, cover=None, 
     item = vault_item(kind, item_id)
     retail = launch.retail_iso()
     if retail is None:
-        raise shelf.ShelfError('Nucleus needs your Melee ISO to build this. Choose it in Settings, Setup.')
+        raise shelf.ShelfError('Nucleus needs your Melee ISO to build this. Choose it on the Unlocked page.')
     if kind == 'bundle':
         try:
             with zipfile.ZipFile(item['file'], 'r') as zf:
@@ -450,23 +464,3 @@ def start_from_vault(kind, item_id, *, name=None, description=None, cover=None, 
                                                           replace=replace, replace_description=own_description),
                       label=_label(clean_name, replace), single=True,
                       params=_job_params({'name': clean_name, 'from': kind}, replace))
-
-
-def start(artifact_id, *, name=None, description=None, cover=None, replace=None):
-    """Start a shelf_add job for a finished export. `cover` is a chosen picture as
-    shelf.encode_cover made it; `replace` the id of the entry it replaces. Returns the job id.
-    Raises ShelfError, JobBusy."""
-    source, record = finished_export(artifact_id)
-    params = record.get('params') or {}
-    filename = params.get('filename') if isinstance(params.get('filename'), str) else ''
-    stem = filename[:-4] if filename.lower().endswith('.iso') else filename
-    clean_name = shelf.clean_text(name, shelf.MAX_NAME, field='name') or \
-        shelf.clean_text(stem, shelf.MAX_NAME, field='name') or 'Untitled game'
-    clean_description = shelf.clean_text(description, shelf.MAX_DESCRIPTION, field='description')
-    replace = replacing(clean_name, replace)
-    origin = {'kind': 'export', 'filename': shelf.clean_text(filename, 200, field='name')}
-    return jobs.start(ADD_KIND, lambda job: run_add(job, source=source, name=clean_name,
-                                                    description=clean_description, origin=origin, cover=cover,
-                                                    replace=replace, replace_description=clean_description),
-                      label=_label(clean_name, replace), single=True,
-                      params=_job_params({'name': clean_name, 'artifactId': artifact_id}, replace))

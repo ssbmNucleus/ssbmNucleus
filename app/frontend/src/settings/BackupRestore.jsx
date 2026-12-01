@@ -35,7 +35,7 @@ function writeFollowed(id) {
   } catch { /* no storage: a reload only loses the outcome message */ }
 }
 
-export default function BackupRestore({}) {
+export default function BackupRestore({ onBusyChange }) {
   // State
   const [backingUp, setBackingUp] = useState(false)
   const [showRestoreModal, setShowRestoreModal] = useState(false)
@@ -76,6 +76,7 @@ export default function BackupRestore({}) {
   }, [job])
 
   const restoring = Boolean(upload) || ACTIVE.has(job?.status) || Boolean(outcome?.reloading)
+  useEffect(() => { onBusyChange?.(backingUp || restoring) }, [onBusyChange, backingUp, restoring])
   const restoreReport = outcome?.report || null
   const restoreRecoveryPath = outcome?.recoveryPath || null
   const restoreTitle = upload?.title || (job?.params?.mode === 'merge' ? 'Merging vault…' : 'Restoring vault…')
@@ -256,7 +257,7 @@ export default function BackupRestore({}) {
       <section className="settings-section">
         <h3>Vault Backup & Restore</h3>
         <p className="section-description">
-          Create a backup of your entire vault collection or restore from a previous backup.
+          Back up or restore your Vault and Tracker history.
         </p>
 
         <div className="backup-buttons">
@@ -277,6 +278,7 @@ export default function BackupRestore({}) {
           >
             {restoring ? 'Restoring...' : 'Import Vault'}
           </button>
+
         </div>
 
         {restoreRecoveryPath && (
@@ -319,6 +321,7 @@ export default function BackupRestore({}) {
           </div>
         )}
       </section>
+
 
       {/* Restore Modal */}
       {showRestoreModal && (

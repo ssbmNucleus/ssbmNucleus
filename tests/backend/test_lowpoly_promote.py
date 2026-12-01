@@ -8,12 +8,15 @@ must never fire on vanilla/normally-authored files, and the ftData readers
 must keep producing the engine's numbers.
 
 Needs the vanilla reference DATs (extracted on demand from the recorded
-vanilla ISO); skips cleanly where no vanilla ISO has been recorded.
+vanilla ISO); skips cleanly where no vanilla ISO has been recorded. They are
+read from the storage the run started with (checkout_vanilla_refs).
 """
 
 import pytest
 
 from shared.rendering import lowpoly_promote as lp
+
+pytestmark = pytest.mark.usefixtures('checkout_vanilla_refs')
 
 
 def _ref(name):

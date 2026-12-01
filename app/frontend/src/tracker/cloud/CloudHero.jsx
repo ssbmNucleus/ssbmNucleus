@@ -1,28 +1,7 @@
-/**
- * CloudHero - the card at the top of Settings > Cloud. It says what the cloud
- * gives you at your Patreon level, then offers the one next step, right here:
- * link Patreon, join free, get the $5 tier, pair your phone, or renew.
- *
- * Product rules it follows: sharing single replays is free (a $0 Patreon
- * account is enough), the phone app and whole-library sync are $5 and up, and
- * every paid tier unlocks the same cloud features.
- *
- * The tone is an explanation, not an ad: one card, one next step, no badges
- * or banners. Someone without the phone tier sees one line, a real
- * screenshot of the phone app and the Patreon button; a paying user just sees
- * their tier and the phone pairing.
- *
- * Patreon happens in the browser. A click that sends someone there arms a
- * one-shot re-check for when this window gets focus back, so pledging or
- * joining shows up on return without anyone pressing a button.
- */
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
-import {
-  buildPatreonAuthorizeUrl, openExternal, recheckEntitlement, PATREON_CAMPAIGN_URL,
-} from '../../shared/account/entitlement'
-import { PHONE_PRICE } from '../../shared/account/cloudPlan'
-import PatreonIcon from '../../shared/account/PatreonIcon'
+import { openPatreonMembership, recheckEntitlement } from '../../shared/account/entitlement'
+import { formatMembershipDay } from '../../shared/account/membershipLabel'
 import PhonePairing from './PhonePairing'
 import './CloudHero.css'
 
@@ -51,50 +30,19 @@ const PhoneShot = () => (phoneShot ? (
   </div>
 ) : null)
 
-function formatDay(iso) {
-  const d = new Date(iso)
-  return Number.isFinite(d.getTime())
-    ? d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
-    : 'the end of your paid month'
-}
-
-export default function CloudHero({ plan, devices, configured, onPaired, onRevoke, entVersion }) {
-  const awaiting = useRef(false)
+export default function CloudHero({ plan, devices, configured, onPaired, onRevoke, active = true, onOpenAccount }) {
   const [rechecking, setRechecking] = useState(false)
 
-  // A fresh answer from Patreon (any change to the entitlement) ends the wait.
-  useEffect(() => { setRechecking(false) }, [entVersion])
-
-  useEffect(() => {
-    const onFocus = () => {
-      if (!awaiting.current) return
-      awaiting.current = false
-      setRechecking(true)
-      recheckEntitlement()
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [])
-
-  const toPatreon = (url) => {
-    playSound('boop')
-    awaiting.current = true
-    openExternal(url)
-  }
-  const linkPatreon = () => toPatreon(buildPatreonAuthorizeUrl())
-  const openMembership = () => toPatreon(PATREON_CAMPAIGN_URL)
-  const checkAgain = () => {
+  const checkAgain = async () => {
     playSound('boop')
     setRechecking(true)
-    recheckEntitlement()
+    try { await recheckEntitlement() } finally { setRechecking(false) }
   }
 
   const state = plan?.state || 'checking'
-  const button = (label, onClick, { primary = true, icon = true } = {}) => (
-    <button type="button" className={`cloud-hero-cta ${primary ? '' : 'is-secondary'}`}
-            onMouseEnter={playHoverSound} onClick={onClick}>
-      {icon && <PatreonIcon width="13" height="13" />} {label}
-    </button>
+  const accountButton = onOpenAccount && (
+    <button type="button" className="cloud-hero-cta" onMouseEnter={playHoverSound}
+      onClick={() => { playSound('boop'); onOpenAccount() }}>Open Account settings</button>
   )
   const recheckLink = (label) => (
     <button type="button" className="cloud-hero-textbtn" disabled={rechecking}
@@ -121,8 +69,7 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
       <>
         <h3 className="cloud-hero-title">{PITCH}</h3>
         <div className="cloud-hero-actions">
-          {button(`Get it on Patreon — $${PHONE_PRICE}/month`, openMembership)}
-          {button('Already a member? Link Patreon', linkPatreon, { primary: false, icon: false })}
+          {accountButton}
         </div>
       </>
     )
@@ -135,11 +82,10 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
         <p className="cloud-hero-lede">
           Your Patreon is linked, but it isn’t a member of sc00p’s Patreon yet.
           Following doesn’t count: choose <strong>Join</strong> on the free tier,
-          then link Patreon again here so Nucleus sees it. Joining free lets you share replays.
+          then re-link Patreon in Account settings so Nucleus sees it. Joining free lets you share replays.
         </p>
         <div className="cloud-hero-actions">
-          {button('Join free on Patreon', openMembership)}
-          {button('Link Patreon again', linkPatreon, { primary: false })}
+          {accountButton}
         </div>
       </>
     )
@@ -148,7 +94,7 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
       <>
         <h3 className="cloud-hero-title">{PITCH}</h3>
         <div className="cloud-hero-actions">
-          {button(`Get it on Patreon — $${PHONE_PRICE}/month`, openMembership)}
+          {accountButton}
           {recheckLink('Already pledged? Check again')}
         </div>
       </>
@@ -156,7 +102,7 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
     side = <PhoneShot />
   } else if (state === 'paid') {
     const title = plan.graceUntil
-      ? `You’re paid up until ${formatDay(plan.graceUntil)}`
+      ? `You’re paid up until ${formatMembershipDay(plan.graceUntil)}`
       : `You’re on ${plan.tier?.name || 'a paid tier'}${plan.tier ? ` ($${plan.tier.price}/month)` : ''}`
     body = (
       <>
@@ -167,11 +113,15 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
             : 'Your games upload to your cloud library while Nucleus is open, and your phone reads them from there.'}
         </p>
         {plan.graceUntil && (
-          <div className="cloud-hero-actions">{button('Renew on Patreon', openMembership, { primary: false })}</div>
+          <div className="cloud-hero-actions">
+            <button type="button" className="cloud-hero-textbtn" onMouseEnter={playHoverSound}
+              onClick={() => { playSound('boop'); openPatreonMembership() }}>Renew on Patreon</button>
+            {recheckLink('Renewed? Check again')}
+          </div>
         )}
         <h4 className="cloud-hero-subhead">{devices.length ? 'Your phones' : 'Pair your phone'}</h4>
         {configured ? (
-          <PhonePairing devices={devices} canPair onPaired={onPaired} onRevoke={onRevoke} />
+          <PhonePairing active={active} devices={devices} canPair onPaired={onPaired} onRevoke={onRevoke} />
         ) : (
           <p className="cloud-hero-fine">Getting your cloud library ready…</p>
         )}
@@ -201,7 +151,7 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
           Renew to get syncing again; it picks up where it left off.
         </p>
         <div className="cloud-hero-actions">
-          {button(plan.declined ? 'Fix it on Patreon' : `Renew on Patreon — $${PHONE_PRICE}/month`, openMembership)}
+          {accountButton}
           {recheckLink('Renewed? Check again')}
         </div>
       </>
@@ -210,7 +160,7 @@ export default function CloudHero({ plan, devices, configured, onPaired, onRevok
       side = (
         <div>
           <h4 className="cloud-hero-subhead">Still paired</h4>
-          <PhonePairing devices={devices} canPair={false} onRevoke={onRevoke} />
+          <PhonePairing active={active} devices={devices} canPair={false} onRevoke={onRevoke} />
         </div>
       )
     }

@@ -497,10 +497,9 @@ Available on three surfaces: assistant, Tracker coach and the mobile vault's Ran
 - **Scrubbing.** Everything passes the bug-report scrubber (paths, tokens, `sk-or-v1-` keys) before it is
   serialised or capped; results cap at 8 KB, arguments at 4 KB.
 - **Release order.** (1) Deploy the worker first: `cd services/cloudflare/bugreport-worker && npm test &&
-  npx wrangler deploy`, once per bucket add the receipt retention rule (`wrangler r2 bucket lifecycle add
-  nucleus-bug-reports --prefix d/ --expire-days 90`); before that, desktop reports arrive labelled as plain bug
+  npx wrangler deploy`; before that, desktop reports arrive labelled as plain bug
   reports and mobile reports fail. (2) Release the app. (3) `python services/mobile/build.py <site_dir>`, then
-  `wrangler pages deploy`. Reports are kept 90 days in R2; desktop reports from an outdated app get 426.
+  `wrangler pages deploy`. Reports are never deleted from R2; desktop reports from an outdated app get 426.
 
 ## Tracker coach
 

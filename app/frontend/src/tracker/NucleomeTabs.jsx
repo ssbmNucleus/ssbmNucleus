@@ -12,14 +12,10 @@ export const NUCLEOME_TABS = [
   ...(COMBO_VIDEO_ENABLED
     ? [{ id: 'combovideo', label: 'Combo Video', blurb: 'Your combos, cut to your music.' }]
     : []),
-  { id: 'settings', label: 'Settings', blurb: 'Slippi directory, identity, and analyst settings.' },
 ]
 
-// badgeTabId is the plain "something is waiting" dot the updater uses.
-export function NucleomeTabs({ activeTab, onTabChange, badgeTabId = null }) {
-  return (
-    <nav className="app-tabs">
-      {NUCLEOME_TABS.map((tab) => (
+export function NucleomeTabs({ activeTab, onTabChange }) {
+  return NUCLEOME_TABS.map((tab) => (
         <button
           key={tab.id}
           className={`tab ${activeTab === tab.id ? 'active' : ''}`}
@@ -27,9 +23,6 @@ export function NucleomeTabs({ activeTab, onTabChange, badgeTabId = null }) {
           onClick={() => onTabChange(tab.id)}
         >
           {tab.label}
-          {badgeTabId === tab.id && <span className="tab-dot" aria-label="Update available" />}
         </button>
-      ))}
-    </nav>
-  )
+  ))
 }

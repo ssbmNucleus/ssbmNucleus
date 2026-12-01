@@ -83,7 +83,10 @@ class _Worker:
         if not lazy:
             self._spawn()
 
-    def _spawn(self):
+    def _spawn(self, until=None):
+        """Start the worker process and wait for its READY. `until` (a caller's render
+        deadline, time.monotonic()) also bounds the READY wait; the launch stagger
+        before it is spent from the same time."""
         started = time.monotonic()
         flags = _CREATE_NO_WINDOW if os.name == "nt" else 0
         self.failed = False
@@ -92,6 +95,8 @@ class _Worker:
         # Space actual starts, then wait for READY outside the launch guard so
         # other workers can initialize and ready workers can render meanwhile.
         with staggered_launch(force=True):
+            if until is not None and time.monotonic() >= until:
+                raise RuntimeError(f"csp worker {self.idx}: no time left to start it")
             self.proc = own(subprocess.Popen(
                 [self.exe, "--csp-server"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -99,6 +104,8 @@ class _Worker:
             ))
         self._reader = DeadlineLineReader(self.proc.stdout)
         deadline = time.monotonic() + _READY_TIMEOUT
+        if until is not None:
+            deadline = min(deadline, until)
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -114,28 +121,39 @@ class _Worker:
                         "csp worker %s ready in %.2fs", self.idx, time.monotonic() - started)
                     return
         except Exception:
-            self.failed = True
+            # Stopped at a caller's deadline is not a worker fault (see render).
+            if until is None or time.monotonic() < until:
+                self.failed = True
             self._kill_owned()
             raise
 
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def render(self, job_args, timeout):
+    def render(self, job_args, timeout, until=None):
         """job_args = the argv `--csp` takes (['--csp', dat, output, ...]).
-        Returns True on DONE, False on ERR/FATAL/timeout/dead worker."""
-        ok = self._render(job_args, timeout)
-        if not ok:
+        Returns True on DONE, False on ERR/FATAL/timeout/dead worker.
+
+        `timeout` is the job's own limit, counted once the job is sent. `until` is a
+        caller's render deadline (time.monotonic()): a cold worker's start-up and
+        the job both end by then. A stop at that deadline is not a worker fault, so
+        it does not keep the worker's log as evidence."""
+        ok = self._render(job_args, timeout, until)
+        if not ok and not (until is not None and time.monotonic() >= until):
             self.failed = True
         return ok
 
-    def _render(self, job_args, timeout):
+    def _render(self, job_args, timeout, until=None):
         if not self.alive():
             try:
-                self._spawn()
+                if until is None:
+                    self._spawn()
+                else:
+                    self._spawn(until=until)
             except Exception as exc:
-                logging.getLogger(__name__).warning(
-                    "csp worker %s startup failed: %s", self.idx, exc)
+                if until is None or time.monotonic() < until:
+                    logging.getLogger(__name__).warning(
+                        "csp worker %s startup failed: %s", self.idx, exc)
                 return False
         try:
             self.proc.stdin.write("\t".join(job_args) + "\n")
@@ -144,6 +162,8 @@ class _Worker:
             self._kill_owned()
             return False
         deadline = time.monotonic() + timeout
+        if until is not None:
+            deadline = min(deadline, until)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -243,14 +263,30 @@ class CspRenderPool:
     def size(self):
         return len(self._all)
 
-    def render(self, job_args) -> bool:
+    def render(self, job_args, timeout=None) -> bool:
         """Render one costume. job_args is the argv `--csp` takes:
         ['--csp', <dat>, <output>, ...flags...]. Blocks until a worker is free
         (natural backpressure at `size` concurrent renders). Returns True only
-        on a confirmed DONE; on any failure the caller should fall back."""
-        w = self._idle.get()
+        on a confirmed DONE; on any failure the caller should fall back.
+
+        `timeout` (a caller's render deadline, generate_csp.render_deadline) bounds
+        everything this render waits for: a free worker, a cold worker's launch
+        stagger and READY, and the job, whose own limit still applies. A worker
+        whose job runs past it is killed (_Worker.render). Without one (ISO scans,
+        texture-pack exports, HD preseed) a cold worker's start-up has its own
+        READY limit and the job limit starts once the job is sent."""
+        until = None if timeout is None else time.monotonic() + max(0.0, timeout)
         try:
-            ok = w.render(list(job_args), self.job_timeout)
+            w = self._idle.get() if until is None else self._idle.get(timeout=max(0.0, timeout))
+        except queue.Empty:
+            return False
+        try:
+            if until is None:
+                ok = w.render(list(job_args), self.job_timeout)
+            elif time.monotonic() >= until:
+                return False
+            else:
+                ok = w.render(list(job_args), self.job_timeout, until=until)
             blank = ok and _output_looks_blank(job_args)
             if blank:
                 logging.getLogger(__name__).warning(

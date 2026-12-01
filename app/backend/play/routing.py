@@ -338,8 +338,13 @@ def decide(disc: Path, scratch: Path = None):
     return entry
 
 
-def effective_engine(entry, client_folder=None):
+def effective_engine(entry, client_folder=None, *, platform=None):
     """(engine, reason) a launch of `entry` uses with the Melee Unlocked folder `client_folder`.
+
+    Where the client has no compatibility engine and loads no fighter plugins (Linux,
+    play/platforms.py), a game that would need either cannot start in Nucleus Unlocked: the reason
+    says so (client.NO_COMPAT_ENGINE) and the launch refuses with the same sentence. Dolphin still
+    plays it.
 
     Built-in games and games added before fighters were checked run on the Source Port. The
     user's own choice in the entry menu wins. Otherwise a fighter with code is covered by a
@@ -350,7 +355,16 @@ def effective_engine(entry, client_folder=None):
     the compatibility engine. Without the client's facts a plugin of the right name counts.
     The two built-in games always run on the Source Port: the compatibility engine (melee_port.exe)
     is retired and no Nucleus client has it."""
-    if entry.get('builtin') or entry.get('id') in shelf.BUILTIN_IDS:
+    from play import client
+    platform = platform or client.platform()
+    engine, reason = _effective_engine(entry, client_folder, platform)
+    if engine == shelf.ENGINE_COMPAT and platform.compat_exe is None:
+        reason = client.NO_COMPAT_ENGINE
+    return engine, reason
+
+
+def _effective_engine(entry, client_folder, platform):
+    if entry.get('builtin') or entry.get('id') in shelf.BUILTIN_IDS or entry.get('projectKey'):
         return shelf.ENGINE_SOURCE, None
     choice = (entry.get('options') or {}).get('engine')
     if choice == shelf.ENGINE_SOURCE:
@@ -369,7 +383,7 @@ def effective_engine(entry, client_folder=None):
     from play import client
     info = client.known_facts(client_folder)
     linked = {str(name).lower() for name in (info or {}).get('linked_fighters') or []}
-    plugins = own_fighters(entry)
+    plugins = own_fighters(entry) if platform.fighter_plugins else None
     missing, stale = [], []
     for fighter in needed:
         name = plugin_name(fighter.get('name'))

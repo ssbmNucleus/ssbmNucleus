@@ -11,7 +11,7 @@ export default function PlayOverlay({
       <div className="vault-play-card" onClick={(e) => e.stopPropagation()}>
         {playError ? (
           <>
-            <div className="play-icon error">âœ•</div>
+            <div className="play-icon error">✕</div>
             <p className="play-card-msg">{playError}</p>
             <button className="btn-secondary" onClick={dismissPlay}>Close</button>
           </>

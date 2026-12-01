@@ -32,9 +32,9 @@ const elements = node => !node || typeof node !== 'object' ? []
 const FIVE = [
   { id: 'recolor_part', label: 'Retexture a costume', group: 'Characters', hint: 'Pick a costume.', picker: 'costume', available: true },
   { id: 'model_import', label: 'Import a character model', group: 'Characters', hint: 'Turn a 3D model into a costume.', picker: 'fighter', available: true },
-  { id: 'create_character', label: 'Create a character', group: 'Characters', hint: 'Use MCP (Settings > AI): build a whole new fighter, starting from a model.', picker: null, available: false },
+  { id: 'create_character', label: 'Create a character', group: 'Characters', hint: 'Use MCP (Settings > Nucleus > AI): build a whole new fighter, starting from a model.', picker: null, available: false },
   { id: 'recolor_stage', label: 'Retexture a stage', group: 'Stages', hint: 'Pick a stage.', picker: 'stage', available: true },
-  { id: 'stage_import', label: 'Import a stage model', group: 'Stages', hint: 'Use MCP (Settings > AI): turn a 3D model into a playable stage.', picker: null, available: false },
+  { id: 'stage_import', label: 'Import a stage model', group: 'Stages', hint: 'Use MCP (Settings > Nucleus > AI): turn a 3D model into a playable stage.', picker: null, available: false },
 ]
 
 test('the starting points are chips under Characters and Stages, each with its icon', () => {
@@ -67,7 +67,7 @@ test('the stubs are plain "Use MCP" chips: nothing to press or tab to, every wor
     assert.doesNotMatch(stub, /<button|tabindex|aria-hidden="true">Use MCP|onclick/i)
     assert.match(stub, /<span class="randall-task-soon">Use MCP<\/span>/)
   }
-  assert.match(stubs[0], /title="Use MCP \(Settings &gt; AI\): build a whole new fighter, starting from a model\.">.*<span>Create a character<\/span>/)
+  assert.match(stubs[0], /title="Use MCP \(Settings &gt; Nucleus &gt; AI\): build a whole new fighter, starting from a model\.">.*<span>Create a character<\/span>/)
   assert.match(stubs[1], /<span>Import a stage model<\/span>/)
   // Only the three real chips can be picked; the stubs have no handler at all.
   const picked = []

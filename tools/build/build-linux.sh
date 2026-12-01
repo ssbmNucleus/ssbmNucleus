@@ -144,9 +144,18 @@ else
     exit 1
 fi
 
-# A checkout made from the Windows tree (the WSL build path) loses the execute
-# bit on the tracked UnRAR binary; .rar imports need it back.
-chmod +x utility/unrar-linux/unrar
+# Every bundled tool binary (utility/<tool>-linux/) needs its execute bit before
+# packaging: a checkout from the Windows tree (the WSL build path) has none, and
+# the AppImage is read-only once built. A loop over the folders, not a list:
+# xdelta3 was added after unrar, missed the list, and 0.10.0 shipped it unable to
+# run (issue 63). tests/backend/test_bundled_tool_exec.py holds this.
+for f in utility/*-linux/*; do
+    [ -f "$f" ] || continue
+    if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then   # ELF
+        chmod +x "$f"
+        echo -e "${GREEN}✓ executable: $f${NC}"
+    fi
+done
 echo ""
 
 # Step 4: Build React Frontend
@@ -185,11 +194,24 @@ if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate assistant; then
 else
     unset VITE_ASSISTANT_PREVIEW
 fi
-# Play (the Melee Unlocked launcher, Windows only) is packaged_off: its UI is built
-# in only for a Play test build (NUCLEUS_PREVIEW_FEATURES=play). See build.bat.
+# Play (Unlocked, the Nucleus game client's launcher) follows its gate as in build.bat.
+# It is packaged_off, so `ship_guard.py gate play` passes for a Play test build
+# (NUCLEUS_PREVIEW_FEATURES=play) or once backend/core/gates.py PLAY_IN_STABLE is True
+# (Linux build hosts since 0.10.1): then VITE_PLAY_PREVIEW builds Play mode and the
+# PlayApp chunk into the bundle, mex_backend.spec freezes the play package, and the
+# packaged manifest gets releaseFeatures=play (stage 6), which main.js reads to set
+# NUCLEUS_PLAY=1. In every other build it is cleared here and the ship guard refuses
+# a PlayApp chunk.
 unset VITE_PLAY_PREVIEW
+PLAY_STABLE=""
 if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play; then
     export VITE_PLAY_PREVIEW=1
+    echo "Play is ENABLED in this build (frontend bundle, backend package, NUCLEUS_PLAY=1)."
+else
+    echo "Play is LEFT OUT of this build (its release gate is closed)."
+fi
+if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play --stable; then
+    PLAY_STABLE=1
 fi
 npm run build
 
@@ -229,7 +251,16 @@ rm -rf "$PACKAGE_OUTPUT"
 ELECTRON_VERSION=$(node -p "require('./node_modules/electron/package.json').version")
 [ -n "$ELECTRON_VERSION" ] || { echo -e "${RED}✗ cannot determine Electron version${NC}"; exit 1; }
 
-./node_modules/.bin/electron-builder --linux --projectDir "$PACKAGE_STAGE" --config.directories.output="$PACKAGE_OUTPUT" --config.electronVersion="$ELECTRON_VERSION"
+# The packaged_off gates a stable build opens all the same (gates.py release_features,
+# asked before the frontend build): Play once PLAY_IN_STABLE is True. Written into the
+# PACKAGED package.json only, as build.bat does; the tree's manifest never has it.
+RELEASE_FEATURES_OVERRIDE=()
+if [ -n "$PLAY_STABLE" ]; then
+    RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)
+    echo "Packaging with release features: play"
+fi
+
+./node_modules/.bin/electron-builder --linux --projectDir "$PACKAGE_STAGE" --config.directories.output="$PACKAGE_OUTPUT" --config.electronVersion="$ELECTRON_VERSION" ${RELEASE_FEATURES_OVERRIDE[@]+"${RELEASE_FEATURES_OVERRIDE[@]}"}
 
 rm -rf "$PACKAGE_STAGE"
 

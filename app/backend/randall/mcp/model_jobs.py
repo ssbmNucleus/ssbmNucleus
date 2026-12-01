@@ -81,7 +81,7 @@ TOOLS = [
          'nothing: the answer has status needs_textures and says which files are missing. When the app has not '
          'downloaded its model '
          'import tools yet, the answer is status needs_tools at once: tell the user to download them in Nucleus '
-         '(Settings > AI > Model import tools), then call it again. While it runs the Nucleus window '
+         '(Settings > Nucleus > AI > Model import tools), then call it again. While it runs the Nucleus window '
          'shows it with a Cancel button; cancel_import stops it from here.'),
      'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['source'], 'properties': {
          'source': {'type': 'string', 'description': 'Absolute path to the model file or archive.'},

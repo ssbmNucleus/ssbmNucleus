@@ -14,12 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BACKEND_URL } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
 import { refreshJob, useActiveJob, useJobEnd, useJobList } from '../../shared/jobs/useJobs'
-import { getPatreonToken, buildPatreonAuthorizeUrl, openExternal, ENTITLEMENT_EVENT } from '../../shared/account/entitlement'
+import { getPatreonToken } from '../../shared/account/entitlement'
 import { clearSignOutPending } from '../../shared/account/signOutPending'
 import { usePremium } from '../../shared/account/usePremium'
 import { cloudPlan, cloudPledgeKnown, overriddenPlan, paidTier, PHONE_PRICE } from '../../shared/account/cloudPlan'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
-import MobileSetupGuide from './MobileSetupGuide'
 import CloudHero from './CloudHero'
 import CloudActivitySection from './CloudActivitySection'
 import { cloudErrorKind, friendlyCloudError } from './cloudErrors'
@@ -51,14 +50,14 @@ function VaultToggle({ label, note, checked, disabled, onChange }) {
   )
 }
 
-export default function VaultSection() {
+export default function VaultSection({ active = true, onOpenAccount }) {
   // Whole-library sync and phone pairing are the paid half of the cloud;
   // sharing a single game is not, and uploads that game by itself. `loading`
   // matters: mirroring `active: false` before the entitlement check lands
   // would switch a paying user's autorun off for a moment.
   const {
     premium: pledged, loading: pledgeLoading, failed: pledgeUnknown, ent, overridden,
-  } = usePremium()
+  } = usePremium(active)
   const [status, setStatus] = useState(null)
   const [accountReady, setAccountReady] = useState(false)
   const [statusError, setStatusError] = useState('')
@@ -68,15 +67,20 @@ export default function VaultSection() {
   const [devicesLoaded, setDevicesLoaded] = useState(false)
   // The account the phones and pairing code belong to; a new one drops them.
   const account = useRef({ token: getPatreonToken() || null, epoch: 0 })
+  const shown = useRef(active)
+  shown.current = active
   const [epoch, setEpoch] = useState(0)
 
   const loadStatus = useCallback(async () => {
+    if (!shown.current) return null
     try {
       const data = await fetchJson(`${API}/vault/status`)
+      if (!shown.current) return null
       setStatus(data)
       setStatusError('')
       return data
     } catch (e) {
+      if (!shown.current) return null
       // 404 = the vault is gated off in this build; the card would be an error
       // box the user can do nothing about, so it doesn't render at all.
       if (e.status === 404) setUnavailable(true)
@@ -86,14 +90,16 @@ export default function VaultSection() {
   }, [])
 
   const loadDevices = useCallback(async () => {
+    if (!shown.current) return
     const asked = account.current.epoch
+    const current = () => shown.current && account.current.epoch === asked
     try {
       const data = await fetchJson(`${API}/vault/devices`)
-      if (account.current.epoch === asked) setDevices(data?.devices || [])
+      if (current()) setDevices(data?.devices || [])
     } catch (e) {
-      setActionError(friendlyCloudError(e.message, e.status))
+      if (current()) setActionError(friendlyCloudError(e.message, e.status))
     } finally {
-      if (account.current.epoch === asked) setDevicesLoaded(true)
+      if (current()) setDevicesLoaded(true)
     }
   }, [])
 
@@ -111,29 +117,31 @@ export default function VaultSection() {
   // token itself already matches -- a pledge can lapse without the token
   // changing at all. The first time it arrives as paid, the backend turns
   // automatic upload on (unless the user already chose) and starts it.
+  const token = getPatreonToken() || null
   useEffect(() => {
+    if (!active) return
     let cancelled = false
-    // `fromEvent`: a link or sign-out just happened, and `pledged` is still
-    // the PREVIOUS account's answer (the fresh one re-runs this effect when
-    // it lands). Send the token alone then; sending the old pledge with a new
-    // token would hand a free account a paid upload.
-    const reconcile = async (fromEvent) => {
+    const next = nextAccount(account.current, token)
+    if (next !== account.current) {
+      account.current = next
+      setEpoch(next.epoch)
+    }
+    const reconcile = async () => {
       setAccountReady(false)
       if (pledgeLoading) return
       const first = await loadStatus()
-      if (cancelled || !first) return
-      const token = getPatreonToken()
-      const active = !!pledged
+      if (cancelled || !first || (getPatreonToken() || null) !== token) return
+      const pledgeActive = !!pledged
       // A failed entitlement check is not a lapsed pledge: send the token but
       // leave the stored pledge alone, or an offline visit to this card turns
       // the backend's auto-sync off.
-      const unknown = pledgeUnknown || fromEvent
-      const pledgeMatches = !token || unknown || first.pledge_active === active
+      const unknown = pledgeUnknown
+      const pledgeMatches = !token || unknown || first.pledge_active === pledgeActive
       if (!token && !first.configured && pledgeMatches) {
         clearSignOutPending()       // nothing left to clear
         return
       }
-      const body = unknown ? { token: token || null } : { token: token || null, active }
+      const body = unknown ? { token: token || null } : { token, active: pledgeActive }
       try {
         await fetchJson(`${API}/vault/token`,
           { ...JSON_POST, body: JSON.stringify(body) })
@@ -142,27 +150,14 @@ export default function VaultSection() {
         return
       }
       if (!token) clearSignOutPending()
-      const next = nextAccount(account.current, token)
-      if (next !== account.current) {
-        account.current = next
-        setEpoch(next.epoch)
-      }
       if (!cancelled) {
         await loadStatus()
         if (!cancelled) setAccountReady(true)
       }
     }
-    reconcile(false)
-    // Linking happens in the browser and lands through the deep link; the
-    // entitlement event is how that reaches the rest of the app. Without
-    // this the card only caught up on remount (leave Settings, come back).
-    const onEntitlement = () => reconcile(true)
-    window.addEventListener(ENTITLEMENT_EVENT, onEntitlement)
-    return () => {
-      cancelled = true
-      window.removeEventListener(ENTITLEMENT_EVENT, onEntitlement)
-    }
-  }, [loadStatus, pledged, pledgeLoading, pledgeUnknown])
+    reconcile()
+    return () => { cancelled = true }
+  }, [active, loadStatus, pledged, pledgeLoading, pledgeUnknown, token])
 
   const configured = !!status?.configured
   // Reloaded for a new account too: linking a second Patreon keeps
@@ -170,8 +165,10 @@ export default function VaultSection() {
   useEffect(() => {
     setDevices([])
     setDevicesLoaded(false)
-    if (configured) loadDevices()
-  }, [configured, epoch, loadDevices])
+  }, [configured, epoch])
+  useEffect(() => {
+    if (active && configured && accountReady) loadDevices()
+  }, [active, configured, accountReady, epoch, loadDevices])
 
   // Until the device list is in, a non-paying account can't be told apart
   // from one whose pledge just lapsed with a phone still paired.
@@ -193,30 +190,31 @@ export default function VaultSection() {
 
   // The sync and the automatic chain are jobs (cloud_sync, cloud_autorun) the
   // window's job store follows, like the scans below.
-  const jobList = useJobList()
+  const jobList = useJobList(active)
   const [now, setNow] = useState(() => Date.now() / 1000)
   const cloud = useMemo(() => cloudView(jobList, now), [jobList, now])
   const running = cloud.running
   // No event arrives while a sync is stuck, which is when "no progress for
   // n min" must appear: keep the clock moving while one runs.
   useEffect(() => {
-    if (!running) return undefined
+    if (!active || !running) return undefined
+    setNow(Date.now() / 1000)
     const id = setInterval(() => setNow(Date.now() / 1000), 15000)
     return () => clearInterval(id)
-  }, [running])
+  }, [active, running])
 
   // The counts change when a pass ends, and along a long sync as it goes.
-  useJobEnd(SYNC_KIND, loadStatus)
-  useJobEnd('replay_scan', loadStatus)
-  useJobEnd('combo_scan', loadStatus)
+  useJobEnd(SYNC_KIND, loadStatus, active)
+  useJobEnd('replay_scan', loadStatus, active)
+  useJobEnd('combo_scan', loadStatus, active)
   const syncStep = cloudStatusStep(cloud)
-  useEffect(() => { if (syncStep) loadStatus() }, [syncStep, loadStatus])
+  useEffect(() => { if (active && syncStep) loadStatus() }, [active, syncStep, loadStatus])
 
   // The launch chain runs index -> combos -> upload without anyone clicking
   // anything, so "what is happening right now" is whichever of the three is
   // live. Reported as one phase because they never overlap.
-  const scanJob = useActiveJob('replay_scan')
-  const comboJob = useActiveJob('combo_scan')
+  const scanJob = useActiveJob('replay_scan', active)
+  const comboJob = useActiveJob('combo_scan', active)
   const phase = useMemo(() => cloudPhase(cloud, scanJob, comboJob), [scanJob, comboJob, cloud.phase])
 
   const startSync = async () => {
@@ -286,11 +284,12 @@ export default function VaultSection() {
     <CloudHero
       key={epoch}
       plan={plan}
-      entVersion={ent}
+      active={active}
       devices={devices}
       configured={configured}
       onPaired={loadDevices}
       onRevoke={revoke}
+      onOpenAccount={onOpenAccount}
     />
     <section className={`settings-section cloud-library ${configured ? '' : 'cloud-library--wide'}`}>
       <h3>Cloud library</h3>
@@ -380,10 +379,10 @@ export default function VaultSection() {
       {showSyncError && (
         <div className="vault-error" role="alert">
           {friendlyCloudError(cloud.error)}
-          {syncErrorKind === 'relink' && (
+          {syncErrorKind === 'relink' && onOpenAccount && (
             <button type="button" className="vault-error-action" onMouseEnter={playHoverSound}
-                    onClick={() => { playSound('boop'); openExternal(buildPatreonAuthorizeUrl()) }}>
-              Link Patreon again
+                    onClick={() => { playSound('boop'); onOpenAccount() }}>
+              Open Account settings
             </button>
           )}
         </div>
@@ -415,9 +414,8 @@ export default function VaultSection() {
         />
       </div>
 
-      {paid && <MobileSetupGuide />}
     </section>
-    {configured && <CloudActivitySection ready={accountReady} running={running} />}
+    {configured && <CloudActivitySection active={active} ready={accountReady} running={running} />}
     </>
   )
 }

@@ -1,14 +1,31 @@
 # 8. Tracker
 
-Click the wordmark in the top left to switch to **Tracker**. It indexes your Slippi replays for playback, combos and stats. All of that is free and local.
+Click **Tracker** in the switch under the name in the top left. It indexes your Slippi replays for playback, combos and stats. All of that is free and local.
 
 ![Tracker mode](../img/08-tracker-home.png)
 
-On **Replays**, point it at your replay folder if it wasn't detected, and add any other connect codes you play under.
+On **Replays**, scan for games and add any other connect codes you play under.
 
 All of it goes to your phone too — see [Nucleus on your phone](#nucleus-on-your-phone) at the end of this chapter.
 
 ## Replays
+
+Open **Settings → Tracker → Replays** to see where Tracker looks for `.slp` files. The Slippi Launcher folder is
+picked up automatically (Nucleus Unlocked saves its replays there too), and any folder you previously chose carries over.
+If you choose a replay folder in Nucleus Unlocked's own settings (**Game → Replays**), Tracker lists it as
+**Nucleus Unlocked (chosen folder)** and scans it, month folders included, also when you chose it in a game you
+started outside Nucleus. A chosen folder on a drive that is not
+plugged in drops out of the list quietly and comes back with the drive.
+Use **Add folder…** for other folders. Tracker reads their subfolders too. Separate copies of a replay count
+as separate games.
+
+A folder with indexed games shows **Missing** if it disappears or a scan finds no replays in it. Tracker keeps
+those games. When you remove a folder you added, choose **Keep games** to leave its history in Tracker or
+**Forget games** to remove its games, combos, and related history. Your replay files stay on disk. If another
+listed folder also includes the files, Tracker can add them again on a future scan.
+
+If Tracker has trouble reading a folder or replay file while scanning, a warning appears in Settings and on
+the Replays page.
 
 Search your games by character, opponent, stage and result, then click one. For online games
 with no player names in the replay metadata, Tracker reads names and connect codes from the start of the game.
@@ -35,7 +52,7 @@ Win rates, matchups, stage results and character-specific stats, with baseline c
 
 ## Tournaments
 
-Link your start.gg profile (**Link start.gg** on the page, or **Settings → Files & setup → Account**). Nucleus pulls your brackets and matches your replays to your sets.
+Link your start.gg profile (**Link start.gg** on the page, or **Settings → Account**). Nucleus pulls your brackets and matches your replays to your sets.
 
 ![The Tournaments page](../img/08-tournaments.png)
 
@@ -71,27 +88,27 @@ Everything Tracker knows about your games, in your pocket. Pair once and your li
 
 The game list, combos and stats live on the phone once synced, so they open instantly and keep working on tournament wifi.
 
-**The phone app and whole-library sync come with any paid Patreon tier, from $5/month.** Open desktop **Settings → Cloud** and press **Link Patreon**; the card at the top then shows what your account includes and the next step (join free, get the $5 tier, or pair your phone). Pick a tier at [patreon.com/cw/ssbmSc00p/membership](https://www.patreon.com/cw/ssbmSc00p/membership). A free Patreon membership already unlocks replay sharing; a Follow is not a membership, so choose **Join**. Paying also pays for the app's development.
+**The phone app and whole-library sync come with any paid Patreon tier, from $5/month.** Open desktop **Settings → Account** and press **Link Patreon**. **Settings → Tracker → Cloud** then shows what your account includes and the next step. Pick a tier at [patreon.com/cw/ssbmSc00p/membership](https://www.patreon.com/cw/ssbmSc00p/membership). A free Patreon membership already unlocks replay sharing; a Follow is not a membership, so choose **Join**. Paying also pays for the app's development.
 
 Once you're on a paid tier, Nucleus turns on **Process new replays** and **Sync to your cloud library** for you (unless you set them yourself) and starts uploading.
 
 ### Pairing your phone
 
-**Settings → Cloud** on desktop is what uploads your library (the **Cloud library** card shows the progress).
+**Settings → Tracker → Cloud** on desktop is what uploads your library (the **Cloud library** card shows the progress).
 
-1. **On desktop:** get Tracker fully set up first — point it at your replay folder and let it finish indexing your games.
+1. **On desktop:** check **Settings → Tracker → Replays** for your replay folders and let Tracker finish indexing your games.
 2. **On your phone:** open [tracker.ssbmnucleus.net](https://tracker.ssbmnucleus.net).
 3. **On your phone:** add it to your Home Screen, then close your browser. Open it from the Home Screen shortcut from now on, not from a browser tab.
-4. **On desktop:** open **Settings → Cloud** and press **Pair your phone** in the card at the top. A QR code appears.
+4. **On desktop:** open **Settings → Tracker → Cloud** and press **Pair your phone** in the card at the top. A QR code appears.
 5. **On your phone:** open Nucleus from the Home Screen and scan the QR code on your desktop screen.
 
-That's it. Your replays start uploading — with a big library this takes a while, and you can watch the progress in **Settings → Cloud**. Keep desktop Nucleus open while it runs; **Sync now** starts a sync by hand.
+That's it. Your replays start uploading — with a big library this takes a while, and you can watch the progress in **Settings → Tracker → Cloud**. Keep desktop Nucleus open while it runs; **Sync now** starts a sync by hand.
 
-The QR code expires after two minutes; **Pair your phone** again for a new one. **Mobile setup guide** in the Cloud library card shows these steps in the app.
+The QR code expires after two minutes; **Pair your phone** again for a new one. Until a phone has connected, the card at the top of **Cloud** lists these steps beside **Pair your phone**.
 
 If your membership ends, the phone stays paired and keeps what it already has; renew on Patreon and syncing picks up again.
 
-![Pair your phone in Settings → Cloud](../img/08-vault-pairing.png)
+![Pair your phone in Settings → Tracker → Cloud](../img/08-vault-pairing.png)
 
 The phone app before pairing, with the scan button and the subscribe link:
 

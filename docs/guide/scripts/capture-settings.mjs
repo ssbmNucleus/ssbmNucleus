@@ -115,9 +115,9 @@ try {
   await page.waitForSelector('.brand-toggle');
   await page.locator('.brand-toggle').click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Tracker', exact: true }).click();
   await page.getByRole('tab', { name: 'Cloud', exact: true }).click();
-  await page.getByRole('button', { name: 'Mobile setup guide', exact: true }).click();
-  await shot('08-mobile-setup', '.vault-mobile-guide');
+  await shot('08-mobile-setup', '.cloud-hero');
 } catch (error) {
   if (app?.windows()[0]) await app.windows()[0].screenshot({ path: join(output, '_raw/settings-failed.png') }).catch(() => {});
   throw error;

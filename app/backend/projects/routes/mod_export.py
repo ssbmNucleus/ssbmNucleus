@@ -13,11 +13,11 @@ from flask import Blueprint, request, jsonify
 
 import file_retry
 from core.config import STORAGE_PATH, OUTPUT_PATH
-from core.costume_files import is_costume_archive_filename
-from core.metadata import load_metadata
+from core.metadata import get_char_data, load_metadata
 from core.stages import ALL_STAGES
 from core.path_safety import resolve_under_root, validate_path_segment
 from core.temporary_download import send_temporary_zip
+from vault.costume_export import costume_artwork, costume_file, write_costume_export
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +36,6 @@ def _remove_failed_export(path):
             file_retry.retry_locked(path.unlink, missing_ok=True)
         except OSError:
             logger.exception('Could not remove failed mod export %s', path)
-
-
-def costume_export_members(names):
-    """Return shareable costume members, including engine-side G&W colors."""
-    return [name for name in names
-            if is_costume_archive_filename(name)
-            or os.path.basename(name).lower() == 'gaw.json']
 
 
 def stage_export_members(stage_code, names):
@@ -86,25 +79,21 @@ def export_costume():
         if not character or not skin_id:
             return jsonify({'success': False, 'error': 'Missing character or skinId parameter'}), 400
 
-        char_folder = STORAGE_PATH / character
-        zip_path = char_folder / f"{skin_id}.zip"
-        csp_path = char_folder / f"{skin_id}_csp.png"
-        stock_path = char_folder / f"{skin_id}_stc.png"
-
-        if not zip_path.exists():
+        source = costume_file(STORAGE_PATH, character, f'{skin_id}.zip')
+        if not source.exists():
             return jsonify({'success': False, 'error': f'Costume not found: {skin_id}'}), 404
 
-        # Check if this is Ice Climbers Popo with paired Nana
-        paired_nana_id = None
         metadata = load_metadata(default={})
-        if metadata:
-            if character in metadata.get('characters', {}):
-                for skin in metadata['characters'][character]['skins']:
-                    if skin['id'] == skin_id:
-                        if skin.get('is_popo') and skin.get('paired_nana_id'):
-                            paired_nana_id = skin['paired_nana_id']
-                            logger.info(f"Ice Climbers Popo detected, paired Nana: {paired_nana_id}")
-                        break
+        char_data = get_char_data(metadata, character) or {}
+        skin = next((skin for skin in char_data.get('skins', []) if skin.get('id') == skin_id), {'id': skin_id})
+        artwork = []
+        for name, filename, recorded in costume_artwork(skin):
+            path = costume_file(STORAGE_PATH, character, filename)
+            if name == 'csp.png' and recorded and not path.exists():
+                path = costume_file(STORAGE_PATH, character, f'{skin_id}_csp.png')
+            artwork.append((name, path, recorded))
+        pair_id = skin.get('paired_nana_id') if skin.get('is_popo') else None
+        pair = costume_file(STORAGE_PATH, character, f'{pair_id}.zip') if pair_id else None
 
         export_dir = OUTPUT_PATH / "mod_exports"
         export_dir.mkdir(parents=True, exist_ok=True)
@@ -115,29 +104,7 @@ def export_costume():
         export_filename = f"{safe_character}_{safe_color}_{uuid.uuid4().hex}.zip"
         export_path = export_dir / export_filename
 
-        with zipfile.ZipFile(export_path, 'w', zipfile.ZIP_DEFLATED) as export_zip:
-            with zipfile.ZipFile(zip_path, 'r') as source_zip:
-                for item in costume_export_members(source_zip.namelist()):
-                    dat_data = source_zip.read(item)
-                    export_zip.writestr(item, dat_data)
-                    logger.info(f"  Added: {item}")
-
-            if csp_path.exists():
-                export_zip.write(csp_path, 'csp.png')
-                logger.info(f"  Added: csp.png")
-
-            if stock_path.exists():
-                export_zip.write(stock_path, 'stc.png')
-                logger.info(f"  Added: stc.png")
-
-            if paired_nana_id:
-                nana_zip_path = char_folder / f"{paired_nana_id}.zip"
-                if nana_zip_path.exists():
-                    with zipfile.ZipFile(nana_zip_path, 'r') as nana_zip:
-                        for item in costume_export_members(nana_zip.namelist()):
-                            nana_dat_data = nana_zip.read(item)
-                            export_zip.writestr(item, nana_dat_data)
-                            logger.info(f"  Added Nana: {item}")
+        write_costume_export(export_path, source, artwork, pair)
 
         logger.info(f"[OK] Costume exported: {export_filename}")
         return jsonify({'success': True, 'filename': export_filename})

@@ -1,10 +1,9 @@
 """What the app's window knows that the user's own AI (MCP) needs, and what only the person at the window decides.
 
 **The Slippi Dolphin folder set in Settings.**
-The chat sends it with every request (AssistantPanel, ``slippi_dolphin_path`` in localStorage); an MCP client has no
-window, so the window mirrors it here instead, at launch and whenever Settings changes it (``POST /api/mcp/window``,
-App.jsx, randall/assistant/mcpAccount.js). Kept in memory only. test_in_game over MCP falls back to it, then to
-Slippi Launcher's own Dolphin folder, so the AI does not have to ask for (or go looking for) a path the app has.
+The chat and MCP both use the shared Slippi folder record. Clients from before the shared setting can
+still tell the backend the folder via ``POST /api/mcp/window``. For an unconfigured record, test_in_game
+over MCP can fall back to Slippi Launcher's own Dolphin folder.
 The AI cannot name another one (no MCP argument does), and a network path is refused.
 
 **Confirmations.** A few MCP calls must be agreed to by the person in the app, not only by the AI client's own
@@ -22,11 +21,11 @@ import uuid
 from pathlib import Path
 
 from core.path_safety import NotLocalPath, local_path
+from shared.ingame.slippi_settings import save_slippi_setting, slippi_setting
 
 MAX_PATH = 1024
 
 _lock = threading.Lock()
-_state = {}
 
 
 def set_slippi_dolphin_path(value):
@@ -39,13 +38,11 @@ def set_slippi_dolphin_path(value):
             if refused.reason == 'network':
                 raise ValueError('slippi_dolphin_path must be a folder on this computer, not a network path.')
             raise ValueError('slippi_dolphin_path must be a full folder path on this computer.')
-    with _lock:
-        _state['slippi_dolphin_path'] = (value or '').strip() or None
+    save_slippi_setting((value or '').strip() or None)
 
 
 def clear():
     with _lock:
-        _state.clear()
         for record in _confirmations.values():
             record['event'].set()
         _confirmations.clear()
@@ -64,10 +61,9 @@ def launcher_dolphin():
 
 
 def slippi_dolphin_path():
-    """The folder set in Nucleus Settings (as the window last said), else Slippi Launcher's, else None."""
-    with _lock:
-        mirrored = _state.get('slippi_dolphin_path')
-    return mirrored or launcher_dolphin()
+    """The shared folder, or Slippi Launcher's folder before one is configured."""
+    path, configured = slippi_setting()
+    return path if configured else launcher_dolphin()
 
 
 # ------------------------------------------------------------------ the vault changed

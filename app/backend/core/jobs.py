@@ -172,6 +172,7 @@ class Job:
         self.ended_at = None
         self.seq = next(_seq)
         self._stop = threading.Event()
+        self._cancellable = True
 
     # -- for the job function -------------------------------------------------
     def progress(self, fraction=None, detail=None, **extra):
@@ -198,14 +199,26 @@ class Job:
         if self._stop.is_set():
             raise Cancelled()
 
-    def own(self, name, value):
+    def begin_completion(self):
+        """Honor a pending stop, then decline stops during the final commit."""
+        with _lock:
+            self.check_stop()
+            self._cancellable = False
+
+    def require_record(self):
+        """Check that the recovery record can be written before creating files."""
+        _write(self.snapshot())
+
+    def own(self, name, value, *, required=False):
         """Record something to clean up if this job ends or dies holding it.
-        Owning a name again makes it the newest (cleanup runs newest first)."""
+        Owning a name again makes it the newest (cleanup runs newest first).
+        With required=True, a failed write stops the job, which still owns the
+        resource for cleanup."""
         with _lock:
             self.owned.pop(name, None)
             self.owned[name] = value
             self.seq = next(_seq)
-        _persist(self)
+        _persist(self, required=required)
 
     def release(self, name):
         with _lock:
@@ -241,8 +254,10 @@ def _write(record):
         tmp.unlink(missing_ok=True)
 
 
-def _persist(job):
-    if _kinds.get(job.kind, {}).get('keep') is None:
+def _persist(job, *, required=False):
+    if required:
+        job.require_record()
+    elif _kinds.get(job.kind, {}).get('keep') is None:
         try:
             _write(job.snapshot())
         except Exception:  # noqa: BLE001 - the in-memory record still serves
@@ -394,10 +409,12 @@ def cancel(job_id):
     """Ask a running job to stop; it ends ``cancelled`` when its function notices."""
     with _lock:
         job = _jobs.get(job_id)
-    if job is None or job.status not in ACTIVE:
-        return False
-    job._stop.set()
-    job.progress(detail='Stopping…')
+        if job is None or job.status not in ACTIVE or not job._cancellable:
+            return False
+        job._stop.set()
+        job.detail = 'Stopping…'
+        job.seq = next(_seq)
+    _emit(job)
     on_cancel = _kinds.get(job.kind, {}).get('on_cancel')
     if on_cancel is not None:
         try:

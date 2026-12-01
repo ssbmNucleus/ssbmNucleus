@@ -120,8 +120,9 @@ function backendEnvironment() {
     // /api/nucleome/coach/*; the viewer half is RANDALL_ENABLED in
     // frontend/src/shared/config/features.js (tab hidden, CoachPage chunk elided).
     'NUCLEUS_RANDALL',
-    // Unlocked ships in Windows stable builds since 0.10.0. build.bat writes
-    // releaseFeatures=play from the gate in backend/core/gates.py. A local Play
+    // Unlocked ships in Windows stable builds since 0.10.0 and in Linux stable
+    // builds since 0.10.1. build.bat and build-linux.sh write releaseFeatures=play
+    // from the gate in backend/core/gates.py (macOS builds write none). A local Play
     // test build opens it through previewFeatures=play. With the gate closed,
     // /api/play/* returns 404 and the frontend omits Unlocked from the mode cycle.
     'NUCLEUS_PLAY',
@@ -159,8 +160,9 @@ function backendEnvironment() {
     // that entry changes nothing); Play for a local Play test build, which
     // build.bat packages only with a prerelease version. Mirrors
     // backend/core/gates.py PREVIEW_OPENS; test_preview_policy.py keeps them equal.
-    // releaseFeatures is the stable half: build.bat writes it from gates.py
-    // release_features() (Play on Windows since 0.10.0).
+    // releaseFeatures is the stable half: build.bat and build-linux.sh write it
+    // from gates.py release_features() (Play on Windows since 0.10.0, on Linux
+    // since 0.10.1; never on macOS).
     const PREVIEW_OPENS = {
       NUCLEUS_ASSISTANT: 'assistant',
       NUCLEUS_PLAY: 'play',

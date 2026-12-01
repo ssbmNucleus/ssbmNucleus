@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getEntitlement, getPatreonToken, ENTITLEMENT_EVENT } from './entitlement'
+import { useEntitlement } from './useEntitlement'
 import { isCloudPaid, cloudPledgeKnown } from './cloudPlan'
 
 // Premium = paid access to the cloud's paid half (the phone app and
@@ -7,9 +7,7 @@ import { isCloudPaid, cloudPledgeKnown } from './cloudPlan'
 // token, completely independent of the Nucleus account. NOT ai-entitlement's
 // `active`, which also covers AI-only access (grants, the free pot) and drops
 // to false for payers while AI is paused (see cloudPlan.js). The free surfaces
-// (Replays, Combos, start.gg) never call this. Re-checks on window focus +
-// entitlement events so linking or pledging in the browser unlocks the app as
-// soon as the user returns.
+// (Replays, Combos, start.gg) never call this. The shared entitlement updates when the user links or returns from Patreon.
 
 // ── dev-only tier override ──
 // The header's debug chip (DEV builds only) can force premium on/off so both
@@ -42,38 +40,18 @@ export function setPremiumOverride(value) { // true | false | null (= real tier)
 // backend autorun) must not store that guess.
 // `ent` is the raw ai-entitlement answer (undefined until it lands) for callers
 // that need more than yes/no (cloudPlan).
-export function usePremium() {
-  const [state, setState] = useState({ premium: false, loading: true, failed: false, ent: undefined })
+export function usePremium(active = true) {
+  const ent = useEntitlement(active)
   const [override, setOverride] = useState(getPremiumOverride)
 
   useEffect(() => {
-    let live = true
-    const check = async () => {
-      const token = getPatreonToken()
-      let ent
-      try {
-        ent = await getEntitlement()
-      } catch {
-        ent = { checkFailed: true } // offline -> treat as not premium, but say so
-      }
-      // A re-link while this ran started a newer check; its answer wins.
-      if (!live || getPatreonToken() !== token) return
-      setState({ premium: isCloudPaid(ent), loading: false, failed: !cloudPledgeKnown(ent), ent })
-    }
-    check()
-    const onFocus = () => check()
+    if (!active) return
     const onDebug = () => setOverride(getPremiumOverride())
-    window.addEventListener('focus', onFocus)
+    onDebug()
     window.addEventListener(DEBUG_PREMIUM_EVENT, onDebug)
-    window.addEventListener(ENTITLEMENT_EVENT, onFocus) // Patreon link/log-out
-    return () => {
-      live = false
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener(DEBUG_PREMIUM_EVENT, onDebug)
-      window.removeEventListener(ENTITLEMENT_EVENT, onFocus)
-    }
-  }, [])
+    return () => window.removeEventListener(DEBUG_PREMIUM_EVENT, onDebug)
+  }, [active])
 
-  if (override != null) return { ...state, premium: override, loading: false, failed: false, overridden: override }
-  return state
+  if (override != null) return { premium: override, loading: false, failed: false, overridden: override, ent }
+  return { premium: isCloudPaid(ent), loading: ent === undefined, failed: !cloudPledgeKnown(ent), ent }
 }

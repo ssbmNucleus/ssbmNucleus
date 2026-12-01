@@ -14,6 +14,7 @@ import './BrandWordmark.css'
 // (An earlier design morphed the suffix into a separate "Nucleome" brand; that
 // split the brand, so it's gone. The internal Tracker mode id is still
 // 'nucleome'.) `nextMode` is where a click goes; the tooltip says so.
+// The switch that shows every mode side by side sits under the name: ModeSwitch.jsx (App.jsx).
 export default function BrandWordmark({ mode, appVersion, onToggle, nextMode = 'nucleus' }) {
   const look = mode === 'nucleome' || mode === 'play' ? mode : 'nucleus'
   const nextName = MODE_NAMES[nextMode] || MODE_NAMES.nucleus

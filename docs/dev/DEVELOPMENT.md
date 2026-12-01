@@ -30,6 +30,14 @@ tools\dev\run.bat --rebuild  # force a re-fetch of the pinned native tools
 
 Use the manual setup below for missing dependencies.
 
+**Try an unreleased Nucleus Unlocked build:** put the folder that holds its `melee_source.exe`
+(`melee_game.dll` and `Sys\` beside it) on one line of `tools\dev\client-folder.txt` (gitignored; lines
+starting with `#` are notes) and start `run.bat`. The launcher passes it to the backend as
+`NUCLEUS_DEV_CLIENT_FOLDER`, and every Unlocked game and replay then starts from that folder instead of
+the installed client, with no update check. It need not be a release build. **Settings → Unlocked**
+says so. Delete the line or the file to go back to the installed client. A packaged app never reads
+the variable.
+
 The launcher fetches pinned mexcli/HSDRaw builds: `app/utility/mex.manifest.json` and
 `app/utility/hsdlib.manifest.json` name a release tag and a sha256 per platform of the
 `ssbmNucleus/m-ex` and `ssbmNucleus/HSDLib` fork repos (the m-ex and HSDLib source

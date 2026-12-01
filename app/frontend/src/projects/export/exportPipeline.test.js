@@ -95,15 +95,19 @@ test('a late export start cannot revive a closed or replaced run; missing ids fa
   assert.equal(run.jobId, null)
 })
 
-test('add to shelf: the export, then the shelf job with the export as its artifact', () => {
-  assert.equal(nextStep('shelf', 'export'), 'shelf')
-  assert.equal(nextStep('shelf', 'shelf'), null)
-  assert.equal(stepMeta('shelf', 'shelf'), 'Step 2 of 2')
-  const run = { action: 'shelf', step: 'export', jobId: 'build_s' }
-  const { next } = advance(run, done('build_s', { path: 's.iso' }))
-  assert.equal(next.step, 'shelf')
-  assert.equal(next.exported.artifactId, 'build_s')
-  const { done: finished } = advance({ ...next, jobId: 'add_1' }, done('add_1', { entryId: 'a1b2c3d4e5f6', how: 'linked' }))
-  assert.deepEqual(finished.shelf, { entryId: 'a1b2c3d4e5f6', how: 'linked' })
-  assert.equal(finished.exported.path, 's.iso')
+test('the new shelf choice starts from the current project and finishes without an ISO artifact', async () => {
+  const { projectShelfFields } = await import('./exportPipeline.js')
+  const { startShelfAdd } = await import('../../shared/jobs/shelfAdd.js')
+  const fields = projectShelfFields({ name: 'Custom Game', description: 'My mods', kitPath: 'kit', gccBin: 'gcc' })
+  const reply = await startShelfAdd(fields, {
+    post: (url, body) => {
+      assert.equal(url, '/api/play/shelf/add')
+      assert.deepEqual(body, { project: 'current', name: 'Custom Game', description: 'My mods', kitPath: 'kit', gccBin: 'gcc' })
+      return { job_id: 'shelf-job' }
+    },
+  })
+  const run = { action: 'project', step: 'project', jobId: reply.job_id }
+  const result = { name: 'Custom Game', leftOut: [{ name: 'Patch', reason: 'Unsupported code patch' }] }
+  assert.deepEqual(advance(run, done(reply.job_id, result)).done.shelf, result)
+  assert.equal(nextStep('project', 'project'), null)
 })

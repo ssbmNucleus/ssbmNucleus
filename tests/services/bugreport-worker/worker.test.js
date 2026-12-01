@@ -238,6 +238,26 @@ test('the feature-request kind wishes already send gets its own label', () => {
   assert.match(embed.title, /feature request/);
 });
 
+test('an Unlocked idea stores the suggestion kind and pings as a suggestion', async () => {
+  const f = stubFetch();
+  try {
+    const e = env();
+    const res = await file(e, {
+      kind: 'suggestion', platform: 'windows', app_version: '0.9.1', description: 'Remember my stage filter',
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.notified, true);
+    const [ping] = f.calls.discord;
+    assert.equal(ping.embeds[0].title, '💡 Suggestion · v0.9.1 · windows');
+    assert.equal(ping.embeds[0].description, 'Remember my stage filter');
+    assert.equal(ping.file, `suggestion-${res.id.slice(0, 8)}.zip`);
+    const stored = [...e.REPORTS.objects.entries()];
+    const meta = JSON.parse(new TextDecoder().decode(stored.find(([key]) => key.endsWith('/meta.json'))[1].bytes));
+    assert.equal(meta.kind, 'suggestion');
+    assert.equal(stored.find(([key]) => key.endsWith('/report.zip'))[1].options.customMetadata.kind, 'suggestion');
+  } finally { f.restore(); }
+});
+
 const put = (e, id) => worker.fetch(new Request(`${ORIGIN}/bugreport/${id}/zip`, {
   method: 'PUT', headers: { 'content-type': 'application/zip', 'content-length': String(ZIP.length) }, body: ZIP,
 }), e);

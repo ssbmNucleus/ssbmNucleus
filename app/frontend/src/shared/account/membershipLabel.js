@@ -1,4 +1,4 @@
-// The one-line Patreon status under the name in Settings > Files & setup > Account.
+// The one-line Patreon status under the name in Settings > Account.
 // ai-entitlement reports membership_class ('paid' | 'free' | 'none') and, when
 // AI is off, a reason; older servers send neither, so fall back to the old
 // "Free account" wording rather than guess.
@@ -24,8 +24,19 @@ export const tierByName = name => (name && TIERS.find(t => String(name).startsWi
 /** "Nucleotide ($10/month)" */
 export const tierWithPrice = m => `${tierFor(m).name} ($${tierFor(m).price}/month)`
 
+export function formatMembershipDay(iso) {
+  const date = new Date(iso)
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
+    : 'the end of your paid month'
+}
+
 export function patreonMembershipLabel(ent) {
   const cls = ent?.membership_class
+  if (ent?.paused && cls !== 'paid') return 'Patreon status unavailable'
+  if (ent?.grace && ent.paid_through) return `Paid up until ${formatMembershipDay(ent.paid_through)}`
+  if (ent?.patron_status === 'former_patron') return 'Membership ended'
+  if (ent?.patron_status === 'declined_patron') return 'Payment declined'
   if (ent?.active) {
     // Free-pot access reports tier_multiplier 1, which is not a tier.
     if (ent.source === 'free' || (!ent.source && cls === 'free')) return 'Free member'

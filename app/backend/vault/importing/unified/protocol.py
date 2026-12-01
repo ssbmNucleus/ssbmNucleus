@@ -70,6 +70,10 @@ def import_handoff(path, filename, *, protocol_url=None, expected_url=None,
         # The user answered the importer's own question on the approval card.
         # That answer is more specific than anything the link carried.
         mod_type, effect_type = mod_type_override, None
+    from .effects import EFFECT_IMPORT_HINTS
+    if budget is None and mod_type in EFFECT_IMPORT_HINTS:
+        from .website_safety import download_budget
+        budget = download_budget()
     from .normalize import normalized_upload
     from vault.importing.unified.archive import _import_single_archive
     hints = {}

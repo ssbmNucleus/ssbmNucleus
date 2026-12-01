@@ -271,7 +271,7 @@ test('import_model: tools still to download say so, with a Download button that 
   assert.match(html, />Needs its tools</)
   assert.match(html, /assistant-studio-warnings"><li>Model import needs its tools first: Blender and a Python setup/)
   assert.match(html, /<button type="button" class="assistant-studio-tools-button">Download the tools \(about 791 MB\)<\/button>/)
-  assert.match(html, /Settings, under AI/)
+  assert.match(html, /Settings → Nucleus → AI/)
   assert.doesNotMatch(html, /✓|assistant-tool--error|stopped before it saved|Nothing ran/)
   // The download started (here or in Settings): its progress, and Cancel.
   const tools = { platform: 'win-x64', supported: true, state: 'downloading', download_bytes: 791e6, needed_bytes: 791e6,

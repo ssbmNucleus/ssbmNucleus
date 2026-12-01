@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { resolveSettingsSection, settingsTabs } from '../../settings/settingsNavigation.js'
 import {
   IGNORED_LINK_MESSAGE, LINK_WINDOW_MS, PENDING_LINK_KEY, checkPatreonLink, decidePatreonLink, startPatreonLink,
 } from './patreonLinkGuard.js'
@@ -29,11 +29,10 @@ test('a link nobody started from this app is refused', async () => {
 })
 
 test('the ignored-link alert names the Settings tab that holds the Account card', () => {
-  // Account is a card on a tab, not a tab of its own (the alert used to say "Settings > Account").
-  const settings = readFileSync(new URL('../../settings/Settings.jsx', import.meta.url), 'utf8')
-  const tab = settings.match(/label: '([^']+)', cards: <>(?:(?!label: )[^])*?<AccountSection\b/)?.[1]
-  assert.ok(tab, 'no Settings tab lists <AccountSection>')
-  assert.ok(IGNORED_LINK_MESSAGE.endsWith(`use Settings > ${tab} > Account.`), IGNORED_LINK_MESSAGE)
+  const tabs = settingsTabs({ assistant: true, tracker: true, unlocked: true, record: false })
+  const destination = resolveSettingsSection('nucleus', 'patreon', tabs)
+  const tab = tabs.find(({ id }) => id === destination.tab)
+  assert.ok(IGNORED_LINK_MESSAGE.endsWith(`use Settings > ${tab.label}.`), IGNORED_LINK_MESSAGE)
 })
 
 test('a started link is taken within the window, once, and not after it', async () => {

@@ -1,3 +1,4 @@
+import { readIsoPath, readSlippiPath } from '../../shared/config/gamePaths'
 import { useState } from 'react'
 import { API_URL, backendMediaUrl } from '../../shared/config/config.js'
 import { api } from '../../shared/transport/api'
@@ -79,8 +80,8 @@ export function useVaultBundles({ fetchBundles, openImportModal, installBundle }
   }
 
   const handleInstallBundle = async (bundle) => {
-    const slippiPath = localStorage.getItem('slippi_dolphin_path')
-    const vanillaIsoPath = localStorage.getItem('vanilla_iso_path')
+    const slippiPath = readSlippiPath()
+    const vanillaIsoPath = readIsoPath()
 
     if (!slippiPath) {
       alert('Slippi Dolphin path not set. Please configure it in Settings.')

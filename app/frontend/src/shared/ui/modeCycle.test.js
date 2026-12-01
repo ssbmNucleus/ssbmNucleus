@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MODE_NAMES, modeCycle, nextMode, startingMode } from './modeCycle.js'
+import { MODE_NAMES, modeCycle, modeOptions, nextMode, startingMode } from './modeCycle.js'
 
 test('the wordmark cycles Nucleus, Tracker, Play and back', () => {
   const cycle = modeCycle({ tracker: true, play: true })
@@ -27,6 +27,25 @@ test('a mode the build gates off is skipped', () => {
   // only Nucleus: the wordmark has nowhere to go (App.jsx renders it inert)
   assert.deepEqual(modeCycle({}), ['nucleus'])
   assert.equal(nextMode('nucleus', modeCycle({})), 'nucleus')
+})
+
+test('the mode switch shows every mode this build has, with the one in use marked', () => {
+  const all = modeCycle({ tracker: true, play: true })
+  assert.deepEqual(modeOptions(all, 'play'), [
+    { id: 'nucleus', name: 'Nucleus', current: false },
+    { id: 'nucleome', name: 'Tracker', current: false },
+    { id: 'play', name: 'Unlocked', current: true },
+  ])
+  // Two modes: a two-way switch.
+  const two = modeCycle({ tracker: false, play: true })
+  assert.deepEqual(modeOptions(two, 'nucleus').map((o) => [o.name, o.current]), [['Nucleus', true], ['Unlocked', false]])
+  // Exactly one is marked, also for a stored mode this build left out (it shows Nucleus).
+  for (const mode of ['nucleus', 'nucleome', 'play', 'gone']) {
+    assert.equal(modeOptions(all, mode).filter((o) => o.current).length, 1)
+  }
+  assert.equal(modeOptions(modeCycle({ tracker: true }), 'play')[0].current, true)
+  // One mode: nothing to switch between (ModeSwitch renders nothing).
+  assert.equal(modeOptions(modeCycle({}), 'nucleus').length, 1)
 })
 
 test('every mode has the name the wordmark tooltip uses', () => {

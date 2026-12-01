@@ -107,8 +107,9 @@ Feature switches: NUCLEUS_ASSISTANT=1 \
 
 ### Play test builds
 
-Unlocked (gate `play`) ships in Windows stable packages starting with 0.10.0. `PLAY_IN_STABLE`
-makes `build.bat` write `releaseFeatures=play`, and Electron opens `NUCLEUS_PLAY` from the
+Unlocked (gate `play`) ships in Windows stable packages starting with 0.10.0 and in Linux stable
+packages starting with 0.10.1. `PLAY_IN_STABLE`
+makes `build.bat` and `build-linux.sh` write `releaseFeatures=play`, and Electron opens `NUCLEUS_PLAY` from the
 packaged manifest. See [Play in stable builds](PLAY_CLIENT_FEED.md#play-in-stable-builds).
 To make a **local, unsigned test build**, use the same selector the assistant previews used.
 

@@ -1,0 +1,88 @@
+/* ModeSwitch.jsx: the header's mode switch (Nucleus | Tracker | Unlocked).
+   Built like the tab bar (.app-tabs / .tab in App.css) but smaller and outlined, so it reads as
+   "which part of the app" rather than as one more row of page tabs. Each option lights in its
+   own mode's accent, whatever mode is on screen.
+
+   It sits under the wordmark's name, beside the logo (App.jsx .header-identity), so it takes no
+   width from the page tabs and adds no height to the header: the name moves up to the logo's top
+   and the switch takes the room under it. At the window's smallest width the header has no room
+   for it anywhere else (Tracker's tabs alone nearly fill the row). */
+
+.header-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* With a switch under it, the name and the version sit at the logo's top instead of its middle. */
+.header-identity--switch .header-brand {
+  align-items: flex-start;
+}
+
+.header-identity--switch .app-version {
+  align-self: flex-start;
+  margin: 9px 0 0;
+}
+
+.mode-switch {
+  --mode-switch-height: 24px;
+  display: flex;
+  gap: 2px;
+  height: var(--mode-switch-height);
+  /* Up into the lower half of the wordmark block, its bottom on the logo's, and right past the
+     logo to where the name starts (BrandLogo.css .header-logo: 56px wide, the name tucked half a
+     gap closer). */
+  margin-top: calc(-1 * var(--mode-switch-height));
+  margin-left: calc(56px + var(--space-3) * 0.5);
+  padding: 2px;
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+}
+
+.mode-switch-option {
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: var(--font-semibold);
+  letter-spacing: var(--tracking-wide);
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.mode-switch-option:hover:not(.active) {
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+}
+
+.mode-switch-option:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+.mode-switch-option.active {
+  --mode-switch-accent: var(--color-cyan);
+  cursor: default;
+  color: var(--mode-switch-accent);
+  background: color-mix(in srgb, var(--mode-switch-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mode-switch-accent) 55%, transparent);
+}
+
+.mode-switch-option--nucleome.active {
+  --mode-switch-accent: var(--color-green);
+}
+
+.mode-switch-option--play.active {
+  --mode-switch-accent: var(--color-play);
+}

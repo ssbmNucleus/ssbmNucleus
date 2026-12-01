@@ -107,7 +107,7 @@ contextBridge.exposeInMainWorld('electron', {
    * suggesting SSBM-Nucleus-Vault-<date>.zip).
    * @returns {Promise<string|null>} Chosen destination path or null if canceled
    */
-  saveVaultBackupDialog: () => ipcRenderer.invoke('save-vault-backup-dialog'),
+  saveVaultBackupDialog: (kind) => ipcRenderer.invoke('save-vault-backup-dialog', kind === 'skins' ? 'skins' : undefined),
 
   /**
    * Open a native directory picker dialog
@@ -126,6 +126,9 @@ contextBridge.exposeInMainWorld('electron', {
    * @returns {Promise<{success: boolean, path?: string, error?: string}>}
    */
   openProjectFolder: (projectPath) => ipcRenderer.invoke('open-project-folder', projectPath),
+
+  // Electron looks up the skin's ZIP by ID before selecting it in the file manager.
+  revealVaultSkin: (character, skinId) => ipcRenderer.invoke('open-project-folder', { character, skinId }),
 
   /**
    * Check if running in Electron

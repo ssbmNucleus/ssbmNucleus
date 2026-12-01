@@ -54,7 +54,7 @@ The project gives you:
 
 ## Choosing A Data Drive
 
-In an installed app, open **Settings → Data location** to choose the drive for
+In an installed app, open **Settings → Storage & backups → Data location** to choose the drive for
 your Vault, app-owned projects, build output, extracted assets and local history.
 Temporary import and build files use the selected drive too. Choose a parent
 folder, review the new data folder shown, then select **Schedule move for next
@@ -71,7 +71,7 @@ instead of opening an empty library elsewhere. An interrupted move retains the
 original data and partial copy; use the startup recovery choices to return to
 the original library or retry with a new empty destination.
 
-The model import tools (Settings > AI > Model import tools) are not
+The model import tools (Settings > Nucleus > AI > Model import tools) are not
 copied: they are a download Nucleus can repeat, so after the move the card
 offers **Download** again. The original folder keeps its copy until you delete it.
 

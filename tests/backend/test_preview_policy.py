@@ -3,7 +3,8 @@
 `tests/backend/test_gates.py` covers the gate table. This covers the contract that
 matters on the second PC: what a packaged preview build actually puts in the
 backend's environment. The assistant ships in every package since 0.9.0.
-Since 0.10.0 the Windows stable manifest opens Play through releaseFeatures.
+Since 0.10.0 the Windows stable manifest opens Play through releaseFeatures, and since
+0.10.1 the Linux one does too (macOS never).
 
 The review (`backend/artifacts/harness-experiment-20260922/ASTRA-INTEGRATION.md`)
 names four switches by hand. They are asserted literally here on purpose — a
@@ -191,16 +192,38 @@ def test_play_opens_only_in_a_package_that_asks_for_it_by_name():
 # Play in stable builds
 # --------------------------------------------------------------------------
 
-def test_the_release_opens_play_on_windows_only():
+def test_the_release_opens_play_on_windows_and_linux_only():
     assert gates.PLAY_IN_STABLE is True
     assert gates.GATES["play"].packaged_off is True
     assert gates.release_features("win32") == {"play"}
-    assert gates.release_features("linux") == set() and gates.release_features("darwin") == set()
-    # A stable Windows package then opens Play and nothing else.
-    env = gates.policy_env(release=gates.release_features("win32"))
-    assert {k for k, v in env.items() if v == "1"} == {"NUCLEUS_PLAY"}
-    for key, value in REVIEW_PREVIEW_POLICY.items():
-        assert env[key] == value
+    assert gates.release_features("linux") == {"play"}
+    assert gates.release_features("darwin") == set() and gates.release_features("freebsd14") == set()
+    # A stable Windows or Linux package then opens Play and nothing else.
+    for host in ("win32", "linux"):
+        env = gates.policy_env(release=gates.release_features(host))
+        assert {k for k, v in env.items() if v == "1"} == {"NUCLEUS_PLAY"}
+        for key, value in REVIEW_PREVIEW_POLICY.items():
+            assert env[key] == value
+    # A macOS package opens nothing.
+    assert "1" not in gates.policy_env(release=gates.release_features("darwin")).values()
+
+
+def test_play_ships_exactly_where_there_is_a_game_client():
+    """The build hosts whose stable builds carry Play are the ones play/platforms.py has a client for."""
+    from play import platforms
+    for host in ("win32", "linux", "darwin", "cygwin", "freebsd14"):
+        assert (host in gates.PLAY_PLATFORMS) is (platforms.for_system(host) is not None), host
+    assert {platforms.for_system(host).key for host in gates.PLAY_PLATFORMS} == {"windows-x86_64", "linux-x86_64"}
+
+
+def test_build_linux_writes_releaseFeatures_as_build_bat_does():
+    src = (BUILD_BAT.parent / "build-linux.sh").read_text(encoding="utf-8")
+    assert src.index('ship_guard.py" gate play --stable') < src.index("npm run build")
+    assert "RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)" in src
+    packaging = next(line for line in src.splitlines() if "electron-builder --linux" in line)
+    assert "RELEASE_FEATURES_OVERRIDE[@]" in packaging
+    # macOS writes none: its stable builds leave Play out.
+    assert "releaseFeatures" not in (BUILD_BAT.parent / "build-macos.sh").read_text(encoding="utf-8")
 
 
 def test_holding_play_back_reaches_every_layer(monkeypatch):
@@ -211,7 +234,7 @@ def test_holding_play_back_reaches_every_layer(monkeypatch):
     finally:
         sys.path.pop(0)
     monkeypatch.delenv("NUCLEUS_PREVIEW_FEATURES", raising=False)
-    assert ship_guard.gate_ships_in_stable("play") is (sys.platform == "win32")
+    assert ship_guard.gate_ships_in_stable("play") is (sys.platform in ("win32", "linux"))
     real = ship_guard._gates_table
 
     def held_back():

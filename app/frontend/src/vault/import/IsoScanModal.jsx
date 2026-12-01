@@ -111,18 +111,14 @@ export default function IsoScanModal({
     } else if (scanJob.status === 'done') {
       setCancelling(false)
       cancelRequested.current = false
-      const visibleCharacters = Object.fromEntries(
-        Object.entries(j.characters || {})
-          .map(([char, skins]) => [char, (skins || []).filter(s => s.csp_url)])
-          .filter(([, skins]) => skins.length > 0)
-      )
-      setCharacters(visibleCharacters)
+      const candidates = j.characters || {}
+      setCharacters(candidates)
       setSkippedVault(j.skipped_vault || [])
       setStats(j.stats || null)
       setExtractionFailures(j.extraction_failures || [])
       // Default: select all new skins
       const all = new Set()
-      for (const [char, skins] of Object.entries(visibleCharacters)) {
+      for (const skins of Object.values(candidates)) {
         for (const s of skins) all.add(s.key)
       }
       setSelected(all)

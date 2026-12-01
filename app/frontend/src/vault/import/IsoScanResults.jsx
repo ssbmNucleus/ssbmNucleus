@@ -24,15 +24,20 @@ function ResultImage({ src, name, kind }) {
   return <div className={`iso-result-image ${kind}`}>
     {src && !failed
       ? <img src={backendMediaUrl(src)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />
-      : <div className="iso-result-fallback" role="img" aria-label={`${name}: preview unavailable`}><ScanIcon kind={kind} /></div>}
+      : <div className="iso-result-fallback" role="img" aria-label={`${name}: preview unavailable`}>
+        <ScanIcon kind={kind} />
+        {kind === 'skins' && <span>No portrait</span>}
+      </div>}
   </div>
 }
 
 const SKIP_REASONS = [
   ['dupes', 'Duplicates'],
   ['slippi_matched', 'Slippi matches'], ['data_mod', 'Gameplay-only changes'],
-  ['custom_fighter', 'Custom character files'], ['preview_failed', 'Preview unavailable'],
+  ['custom_fighter', 'Custom character files'], ['unpaired', 'Missing Ice Climbers partner'],
 ]
+
+const skinFile = skin => skin.source_filename || skin.costume_code
 
 function VaultCards({ items, kind, catalog = [], skipped = false, failedKeys }) {
   return <div className={`iso-added-cards ${kind} ${skipped ? 'iso-vault-cards' : ''}`}>
@@ -59,7 +64,7 @@ function VaultCards({ items, kind, catalog = [], skipped = false, failedKeys }) 
 export default function IsoScanResults({ characters, customSummary, stats, extractionFailures,
   skippedVault = [], scanSkins, scanError, importResult, selected, onToggleSkin, onToggleCharacter,
   onSelectAll, onSelectNone, onImport, onClose, refreshError, refreshing = false, onRetryRefresh }) {
-  const result = describeScanResults({ characters, customSummary, scanSkins, importResult, extractionFailures, scanError, stats })
+  const result = describeScanResults({ characters, customSummary, scanSkins, importResult, extractionFailures, scanError })
   const [active, setActive] = useState(result.initialCategory)
   const [collapsed, setCollapsed] = useState(new Set())
   const [catalogs, setCatalogs] = useState({})
@@ -72,7 +77,7 @@ export default function IsoScanResults({ characters, customSummary, stats, extra
   const action = callback => () => { playSound('boop'); callback() }
   const completed = !result.ready && result.added > 0 && !result.issues && !refreshError
   const skinNames = new Map(Object.entries(characters).flatMap(([char, skins]) =>
-    skins.map(skin => [skin.key, `${char} ${skin.costume_code}`])))
+    skins.map(skin => [skin.key, `${char} ${skinFile(skin)}`])))
   const importErrors = importResult?.errors || []
 
   // Scan responses contain names; resolve actual vault icons after the import.
@@ -138,11 +143,12 @@ export default function IsoScanResults({ characters, customSummary, stats, extra
               </div>
               {!closed && <div className="iso-skin-cards">{skins.map(skin => <button key={skin.key} type="button"
                 className={`iso-skin-card ${selected.has(skin.key) ? 'selected' : ''}`}
-                aria-pressed={selected.has(skin.key)} aria-label={`${char} ${skin.costume_code}`}
+                aria-pressed={selected.has(skin.key)}
+                aria-label={`${skinNames.get(skin.key)}${skin.csp_url ? '' : ', no portrait'}`}
                 onClick={action(() => onToggleSkin(skin.key))} onMouseEnter={playHoverSound}>
                 <ResultImage src={skin.csp_url} name={char} kind="skins" />
                 <span className="iso-skin-check">{selected.has(skin.key) && <ScanIcon kind="check" />}</span>
-                <span className="iso-skin-caption"><strong>{skin.costume_code}</strong><span title={skin.source_iso}>{scanFileName(skin.source_iso)}</span></span>
+                <span className="iso-skin-caption"><strong title={skinFile(skin)}>{skinFile(skin)}</strong><span title={skin.source_iso}>{scanFileName(skin.source_iso)}</span></span>
               </button>)}</div>}
             </section>
           })}
@@ -164,9 +170,6 @@ export default function IsoScanResults({ characters, customSummary, stats, extra
           items={Object.entries(characters).sort(([a], [b]) => a.localeCompare(b)).flatMap(([, skins]) => skins).filter(skin => selected.has(skin.key))
           .map(skin => ({ ...skin, name: skinNames.get(skin.key) }))} />
       </>}
-      {active === 'skins' && stats?.preview_failed > 0 && <div className="iso-result-errors" role="alert">
-        {stats.preview_failed} character skin preview{stats.preview_failed === 1 ? '' : 's'} could not be generated. These were skipped.
-      </div>}
       {vaultCount > 0 && <section className="iso-vault-section" aria-label="Already in vault">
         <h4>Already in vault <span>{vaultCount}</span></h4>
         <VaultCards items={vaultItems} kind={active} catalog={catalogs[active]} skipped />

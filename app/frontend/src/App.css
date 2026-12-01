@@ -128,12 +128,12 @@
 /* The wordmark and the tab bar keep their size and place: they never shrink, wrap
    or move. The MCP import chip (below) takes the room between them, and only it
    gives way on a narrow window. */
-.app-header > .header-brand,
+.app-header > .header-identity,
 .app-header > .app-tabs {
   flex-shrink: 0;
 }
 
-.app-header > .header-brand h1 {
+.app-header .header-brand h1 {
   white-space: nowrap;
 }
 

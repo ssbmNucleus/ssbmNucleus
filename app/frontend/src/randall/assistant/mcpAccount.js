@@ -14,22 +14,6 @@ export function createMcpAccountMirror({ getToken, post }) {
   }
 }
 
-/** Fired on window when the Slippi Dolphin folder in Settings (localStorage slippi_dolphin_path) changes. */
-export const SLIPPI_PATH_EVENT = 'nucleus:slippi-dolphin-path'   // fired by name in SlippiPathSection and FirstRunSetup
-
-/**
- * Hand the backend the Slippi Dolphin folder set in Settings, so test_in_game over MCP uses it without the user's AI
- * asking for it (backend randall/mcp/window.py). The chat sends it with every request; an MCP client has no window.
- * App.jsx runs this at launch and on SLIPPI_PATH_EVENT (Settings and first-run setup fire it).
- */
-export function createMcpWindowMirror({ getDolphinPath, post }) {
-  return async function mirror() {
-    try {
-      await post({ slippi_dolphin_path: getDolphinPath() || null })
-    } catch { /* backend down or restarting: the next launch or change sends it again */ }
-  }
-}
-
 /**
  * Show the user's own AI's questions for the person at this window (backend randall/mcp/window.py), such as
  * connecting a creation toolkit folder, whose Python Nucleus then runs. The AI client's own prompt is not enough

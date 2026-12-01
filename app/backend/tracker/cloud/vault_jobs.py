@@ -12,12 +12,11 @@ restart is stale exactly when the user comes back to look at tonight's games.
 Transport lives in vault_client; this only decides *when* it runs.
 """
 import logging
-import os
 import threading
 import time
 
 from ..combos import combo_index
-from ..store import identity, indexer
+from ..store import indexer
 from ..store.pass_progress import PassProgress
 from . import vault_client, vault_sync
 from core import gates, jobs
@@ -312,18 +311,18 @@ def _require_done(record, what):
 _rerun_requested = False
 
 
-def _autorun(job, auto_scan, auto_sync, token, replay_dir):
+def _autorun(job, auto_scan, auto_sync, token):
     """Run the chain; then run it again, with fresh settings, for every
     kick_autorun that arrived meanwhile."""
     global _rerun_requested
     _rerun_requested = False
-    _autorun_chain(job, auto_scan, auto_sync, token, replay_dir)
+    _autorun_chain(job, auto_scan, auto_sync, token)
     while _rerun_requested:
         _rerun_requested = False
-        auto_scan, auto_sync, token, replay_dir = _read_settings()
+        auto_scan, auto_sync, token = _read_settings()
         if not (auto_scan or auto_sync):
             break
-        _autorun_chain(job, auto_scan, auto_sync, token, replay_dir)
+        _autorun_chain(job, auto_scan, auto_sync, token)
     job.progress(detail="", phase=None)
 
 
@@ -346,7 +345,7 @@ def kick_autorun():
     maybe_autostart()
 
 
-def _autorun_chain(job, auto_scan, auto_sync, token, replay_dir):
+def _autorun_chain(job, auto_scan, auto_sync, token):
     """Default: index -> combos -> frames -> wire-basis refresh, in order.
 
     The raw opt-in instead uploads before combos and commits their metadata
@@ -370,14 +369,11 @@ def _autorun_chain(job, auto_scan, auto_sync, token, replay_dir):
     finally:
         conn.close()
     if raw:
-        _autorun_raw_chain(job, auto_scan, auto_sync, token, replay_dir, generation)
+        _autorun_raw_chain(job, auto_scan, auto_sync, token, generation)
         return
     combos = None
     if auto_scan:
-        if replay_dir and os.path.isdir(replay_dir):
-            _run_pass(job, "scan", lambda: indexer.start_scan(replay_dir), indexer.SCAN_KIND)
-        else:
-            logger.info("nucleome autorun: no replay folder, skipping scan")
+        _run_pass(job, "scan", indexer.start_scan, indexer.SCAN_KIND)
         combos = _run_pass(job, "combos", combo_index.start_scan, combo_index.SCAN_KIND)
     # The chain can spend hours indexing before it reaches the network.
     # Re-read the credential after those waits so sign-out cannot leave a
@@ -405,13 +401,10 @@ def _token_current(token, generation):
         conn.close()
 
 
-def _autorun_raw_chain(job, auto_scan, auto_sync, token, replay_dir, generation):
+def _autorun_raw_chain(job, auto_scan, auto_sync, token, generation):
     """index -> raw upload -> combos -> raw metadata; fallback keeps frames order."""
     if auto_scan:
-        if replay_dir and os.path.isdir(replay_dir):
-            _run_pass(job, "scan", lambda: indexer.start_scan(replay_dir), indexer.SCAN_KIND)
-        else:
-            logger.info("nucleome autorun: no replay folder, skipping scan")
+        _run_pass(job, "scan", indexer.start_scan, indexer.SCAN_KIND)
     if auto_sync and _token_current(token, generation):
         _run_pass(job, "sync", lambda: start_sync(token, raw=True, fallback=False), SYNC_KIND)
     combos = None
@@ -497,7 +490,7 @@ def _maybe_refresh_wire_basis(token, generation=None, job=None):
 
 
 def _read_settings():
-    """(auto_scan, auto_sync, token, replay_dir), re-read on EVERY cycle so a
+    """(auto_scan, auto_sync, token), re-read on EVERY cycle so a
     toggle flipped mid-session takes effect without a restart. auto_sync is
     already token-gated: wanting a push with no credentials is a no.
 
@@ -509,7 +502,6 @@ def _read_settings():
         auto_sync = bool(indexer.kv_get(conn, AUTO_SYNC_KEY, False))
         token = indexer.kv_get(conn, TOKEN_KEY) or None
         pledged = indexer.kv_get(conn, PLEDGE_KEY, None)
-        replay_dir = identity.replay_root(conn) if auto_scan else None
     finally:
         conn.close()
     blocked = None
@@ -518,7 +510,7 @@ def _read_settings():
     elif auto_sync and pledged is False:
         blocked = "the linked Patreon is marked as not pledged"
     _note_sync_blocked(blocked)
-    return auto_scan, auto_sync and not blocked, token, replay_dir
+    return auto_scan, auto_sync and not blocked, token
 
 
 # Last reason auto-sync was switched on but could not run, so the log says so
@@ -555,7 +547,7 @@ def _loop_cycle():
     wanted or a pass is still running, else run the chain. Returns whether the
     chain ran (tests; nothing branches on it)."""
     try:
-        auto_scan, auto_sync, token, replay_dir = _read_settings()
+        auto_scan, auto_sync, token = _read_settings()
     except Exception:                                         # noqa: BLE001
         logger.debug("nucleome autoloop: settings unreadable", exc_info=True)
         return False
@@ -566,7 +558,7 @@ def _loop_cycle():
     if _busy():
         return False
     try:
-        _start_autorun((auto_scan, auto_sync, token, replay_dir), inline=True)
+        _start_autorun((auto_scan, auto_sync, token), inline=True)
     except jobs.JobBusy:
         return False
     return True
@@ -607,7 +599,7 @@ def maybe_autostart():
     # whole session its automatic work.
     _ensure_loop()
     try:
-        auto_scan, auto_sync, token, replay_dir = _read_settings()
+        auto_scan, auto_sync, token = _read_settings()
     except Exception:                                         # noqa: BLE001
         logger.debug("nucleome autorun: settings unreadable", exc_info=True)
         return False
@@ -621,7 +613,7 @@ def maybe_autostart():
         logger.info("nucleome autorun: a pass is already running, skipping")
         return False
     try:
-        _start_autorun((auto_scan, auto_sync, token, replay_dir))
+        _start_autorun((auto_scan, auto_sync, token))
     except jobs.JobBusy:
         return False
     except Exception:                                         # noqa: BLE001

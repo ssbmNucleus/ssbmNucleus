@@ -105,9 +105,17 @@ echo -e "${GREEN}✓ MexCLI staged${NC}"
 echo -e "${BLUE}[4/7] Headless renderer (osx-arm64)...${NC}"
 [ -f "dist-backend/hsdraw-mac/hsdrawviewer" ] || { echo -e "${RED}✗ renderer missing from the fetched build${NC}"; exit 1; }
 chmod +x dist-backend/hsdraw-mac/hsdrawviewer
-# The bundled UnRAR is signed into the hardened-runtime .app, which the app
-# cannot chmod afterwards — the execute bit has to be right before packaging.
-chmod +x utility/unrar-mac/unrar
+# Bundled tool binaries (utility/<tool>-mac/) are signed into the hardened-runtime
+# .app, which the app cannot chmod afterwards — the execute bit has to be right
+# before packaging. A loop over the folders, not a list: xdelta3 was added after
+# unrar and missed the list (issue 63). tests/backend/test_bundled_tool_exec.py
+# holds this.
+for f in utility/*-mac/*; do
+    [ -f "$f" ] || continue
+    case "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" in
+        cffaedfe|cefaedfe|cafebabe|feedfacf|feedface) chmod +x "$f"; echo -e "${GREEN}✓ executable: $f${NC}" ;;   # Mach-O
+    esac
+done
 echo -e "${GREEN}✓ renderer staged (native Core-profile GL)${NC}"
 
 echo -e "${BLUE}[5/7] React frontend...${NC}"
@@ -138,8 +146,9 @@ if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate assistant; then
 else
     unset VITE_ASSISTANT_PREVIEW
 fi
-# Play (the Melee Unlocked launcher, Windows only) is packaged_off: its UI is built
-# in only for a Play test build (NUCLEUS_PREVIEW_FEATURES=play). See build.bat.
+# Play (Unlocked, the Nucleus game client's launcher; Windows and Linux only) is
+# packaged_off, and gates.py release_features opens it on no macOS build host: its UI
+# is built in only for a Play test build (NUCLEUS_PREVIEW_FEATURES=play). See build.bat.
 unset VITE_PLAY_PREVIEW
 if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play; then
     export VITE_PLAY_PREVIEW=1

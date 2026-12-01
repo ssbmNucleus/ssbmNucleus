@@ -1,6 +1,6 @@
 """
 The Vault's costume list: the metadata the costume grid reads, listing a
-character's costumes, deleting and renaming one.
+character's costumes, and locating, deleting or renaming one.
 
 Registers on `storage_costumes_bp` (vault/routes/storage_costumes/).
 """
@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from flask import jsonify, request
 from core.config import PROJECT_ROOT, STORAGE_PATH
-from core.path_safety import portable_path_parts, validate_path_segment
+from core.path_safety import portable_path_parts, resolve_local, validate_path_segment
 from core.metadata import (get_char_data, load_metadata, metadata_write_transaction,
     sanitize_skin_metadata, save_metadata)
 from . import storage_costumes_bp
@@ -187,6 +187,39 @@ def list_storage_costumes():
         return jsonify({'success': True, 'costumes': costumes})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@storage_costumes_bp.get('/api/mex/storage/costumes/reveal')
+def get_costume_reveal_target():
+    """Return the cataloged skin ZIP for the desktop file manager to select."""
+    character = request.args.get('character')
+    skin_id = request.args.get('skinId')
+    try:
+        character_parts = portable_path_parts(character, field='character')
+        validate_path_segment(skin_id, field='skinId')
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+    char_data = get_char_data(load_metadata(), character) or {}
+    skin = next((row for row in char_data.get('skins', [])
+                 if row.get('id') == skin_id and row.get('type') != 'folder'), None)
+    if skin is None:
+        return jsonify({'success': False, 'error': 'This skin is no longer in the Vault.'}), 404
+
+    missing = {'success': False, 'error': 'This skin’s ZIP is missing from the Vault.'}
+    try:
+        filename = validate_path_segment(skin.get('filename', f"{skin['id']}.zip"), field='skin ZIP')
+        root = resolve_local(STORAGE_PATH, strict=True)
+        target = resolve_local(root.joinpath(*character_parts, filename), strict=True)
+        target.relative_to(root)
+        if target.suffix.lower() != '.zip' or not target.is_file():
+            return jsonify(missing), 404
+    except (FileNotFoundError, NotADirectoryError):
+        return jsonify(missing), 404
+    except (ValueError, OSError, RuntimeError):
+        return jsonify({'success': False, 'error': 'This skin’s ZIP has an invalid Vault location.'}), 400
+
+    return jsonify({'success': True, 'path': str(target)})
 
 
 @storage_costumes_bp.route('/api/mex/storage/costumes/delete', methods=['POST'])

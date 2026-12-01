@@ -1,3 +1,4 @@
+import { readIsoPath, readSlippiPath } from '../../shared/config/gamePaths'
 import { visibleAssistantText } from '../chat/visibleText'
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
@@ -538,8 +539,8 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
       const response = await authenticatedFetch(api.url(`${ROOT}/chat`), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
         body: JSON.stringify({ chat_id: chatId, message: text, context: sentContext,
-          game_settings: { vanillaIsoPath: localStorage.getItem('vanilla_iso_path') || '',
-            slippiDolphinPath: localStorage.getItem('slippi_dolphin_path') || '' },
+          game_settings: { vanillaIsoPath: readIsoPath() || '',
+            slippiDolphinPath: readSlippiPath() || '' },
           run_id: ownRunId,
           ...(queued ? { input_id: queued.id } : {}),
           ...(accountToken ? { account_token: accountToken } : {}),

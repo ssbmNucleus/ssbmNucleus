@@ -50,6 +50,8 @@ After import, the vault effectively has a normalized version of the mod:
 
 The stored ZIP is the thing Nucleus installs from later.
 
+To see it in your system file manager, open the skin in the Vault and click **Show in Folder**. The file manager opens with that skin's ZIP selected. You can do this for custom-character skins from the same editor.
+
 ## Naming And Identity
 
 Nucleus tries to build a stable skin ID from the upload name or the DAT filename, then makes it unique if needed.
@@ -66,6 +68,15 @@ Click anywhere on an **In ISO** costume card to toggle its selection checkbox,
 including its portrait or name. Replace and remove buttons act independently.
 When assigning a team color, card clicks assign that color instead.
 
+Every install gives the slot a portrait. A vault costume with no portrait is
+rendered as it installs, whether you add it, add many at once, replace a
+vanilla costume with it, or Randall installs it. The render is kept on the
+vault costume, so its card shows it and later installs reuse it; a costume
+that already has a portrait is never changed. If the render fails, the slot
+gets the vanilla portrait of its color (Mr. Game & Watch in the colors he
+plays in). If an export still finds a slot with no portrait, its warnings
+name it.
+
 ### Replacing a vanilla costume
 
 On the Install page, hover or keyboard-focus a vanilla costume and choose
@@ -75,8 +86,12 @@ pill. Search the available costumes and click one to apply it; **Cancel** or
 Escape leaves the slot unchanged.
 
 The replacement keeps the selected slot and its team assignments. Its original
-vault copy remains unchanged. Color-slot adaptation happens during installation;
-it does not recolor the mod's textures. A paired Ice Climbers mod replaces Popo
+vault copy remains unchanged. A vault costume with no portrait gets a render of
+itself for the slot, made the same way the Vault renders an import; the bar
+reads "Making a portrait for this costume" while it does, which takes about 20
+seconds. If that render fails or takes over a minute, the slot keeps its
+vanilla portrait. Color-slot adaptation
+happens during installation; it does not recolor the mod's textures. A paired Ice Climbers mod replaces Popo
 and Nana together. Zelda and Sheik can be replaced separately without moving
 their shared slot indices.
 

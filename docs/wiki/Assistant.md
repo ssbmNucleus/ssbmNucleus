@@ -265,8 +265,8 @@ the page. Under the box are five starting points in two groups, **Characters** a
   ends; asking for changes in the same chat updates that costume.
 - **Import a character model**: pick the fighter, attach the model and send.
 - **Create a character**: build a whole new fighter, starting from a model. It is shown greyed out with a
-  "Use MCP" label: it is not started from Randall's chat. Connect your own AI in Settings > AI; porting a
-  fighter from another game also needs the creation toolkit (Settings > AI > Creation toolkit).
+  "Use MCP" label: it is not started from Randall's chat. Connect your own AI in Settings > Nucleus > AI; porting a
+  fighter from another game also needs the creation toolkit (Settings > Nucleus > AI > Creation toolkit).
 - **Retexture a stage**: pick a stage, then one of your vault versions of it or the stock stage, and describe
   the colors you want. Randall opens a private copy, shows you what he changes, and when his reply ends the
   result is saved by itself as a **new** stage variant in your vault; asking for changes in the same chat
@@ -317,7 +317,7 @@ Randall's replies show his small avatar beside the bubble tail. Only the last bu
 
 For the next release, temporary free Randall access will require joining sc00p's Patreon for free (paid members qualify too), rather than only signing in. This promotion starts when enabled at release.
 
-If your linked Patreon account is not a member of sc00p's Patreon, the message box says so and offers **Join free on Patreon** and **Check again**. Choose **Join**, not just Follow, then press **Check again** to unlock Randall. Settings → Files & setup → Account shows **Free member** or **Not a member of sc00p's Patreon** under your Patreon name. **Re-link** there links the same Patreon account again without signing out; use it if Check again still shows you as not a member.
+If your linked Patreon account is not a member of sc00p's Patreon, the message box says so and offers **Join free on Patreon** and **Check again**. Choose **Join**, not just Follow, then press **Check again** to unlock Randall. Settings → Account shows **Free member** or **Not a member of sc00p's Patreon** under your Patreon name. **Re-link** there links the same Patreon account again without signing out; use it if Check again still shows you as not a member.
 
 Nucleus takes a Patreon link only when it comes back within 15 minutes of starting it from Nucleus (**Link Patreon** or **Re-link**); a link it did not start is ignored and says so. Linking a different Patreon account than the one already linked asks before switching.
 
@@ -334,8 +334,7 @@ GLB, glTF, OBJ, FBX and DAE files also work. SMD files are not read: export the
 model as FBX or DAE, or attach the download it came in.
 
 **The import's tools.** The import runs Blender and a Python of its own. They
-are not part of the installer: download them once in **Settings > Files &
-setup > Model import tools**. The card says what they are for, how big the
+are not part of the installer: download them once in **Settings > Nucleus > AI > Model import tools**. The card says what they are for, how big the
 download is (about 780 MB on Windows, 840 MB on Linux and 610 MB on macOS) and
 how much room they take once unpacked (about 1.5 to 2 GB), and where each file
 comes from: Blender from blender.org, Python from python.org (on macOS and
@@ -431,15 +430,20 @@ types cannot be transferred, and the saved variant still needs in-game testing.
 
 ## Your own AI (MCP)
 
-Settings > AI > **Connect your own AI (MCP)** lets Claude Code, Claude Desktop or Codex use Randall's
-tools. Your AI app asks you before each tool call. A few things are also asked in the Nucleus window, and only
-your answer there counts: connecting a **creation toolkit** folder (Nucleus then runs the Python in that folder)
+Settings > Nucleus > AI > **Connect your own AI (MCP)** lets Claude Code, Claude Desktop, Codex or OpenCode use Randall's
+tools. Review your AI app's tool approval settings before connecting it. For some actions, only your answer in
+the Nucleus window counts. Connecting a **creation toolkit** folder (Nucleus then runs the Python in that folder)
 shows "Connect a creation toolkit?" with the folder; choose **Allow** only for a Nucleus checkout you set up
 yourself. Your AI cannot open files on a network share (`\server\share`), and in-game tests always use the
 Slippi Dolphin set in Settings.
 
+For OpenCode, select **OpenCode**, copy the setup, and save it as `opencode.json` in your OpenCode project folder.
+If you already have `opencode.json` or `opencode.jsonc`, merge the `mcp` section into it and keep your other settings.
+Run `opencode mcp list` from that folder and look for `nucleus` marked connected.
+OpenCode's free models are an option.
+
 Porting fighters from other games and building custom stages (`native_port`, `stage_workbench`) are not part of
-the installer: they run in the creation toolkit, a copy of Nucleus's source you set up once. Settings > AI >
+the installer: they run in the creation toolkit, a copy of Nucleus's source you set up once. Settings > Nucleus > AI >
 **Creation toolkit** opens its setup guide, or ask your AI to set it up.
 
 While your AI imports a character model, the top of the Nucleus window shows it: "Your AI is importing

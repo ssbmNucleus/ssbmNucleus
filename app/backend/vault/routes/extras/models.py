@@ -11,37 +11,48 @@ import logging
 import shutil
 from datetime import datetime
 from pathlib import Path
+from xml.parsers.expat import ExpatError
+
 from flask import request, jsonify
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 import file_retry
 from core.extra_lookup import get_extra_type, get_storage_character
-from core.metadata import load_metadata, save_metadata
+from core.file_lock import LockBusy
+from core.metadata import load_metadata, metadata_transaction, save_metadata
+from core.safe_extract import assert_trusted_root, staged_directory
 
 from . import extras_bp
 from vault.extras import helpers
-from vault.extras.helpers import find_dat_file
-from vault.extras.models import (ModelNotInDat, extract_model_from_dat, import_model_to_dat,
-                                 model_extra_location, remove_model_files)
+from vault.extras.models import (MODEL_UPLOAD_FILES, MODEL_UPLOAD_MAX, MissingModelTextures,
+                                 ModelNotInDat, ModelToolError,
+                                 check_model_layout, copy_model_between_dats,
+                                 import_model_to_dat, model_extra_location, remove_model_files,
+                                 save_dae_upload, save_dat_model, validate_dae_model)
 
 logger = logging.getLogger(__name__)
 
 
 @extras_bp.route('/api/mex/storage/models/create', methods=['POST'])
 def create_model_extra():
-    """Create a new model extra from an uploaded .dae or .dat file.
+    """Create a model extra from a .dae with images, a model ZIP, or a fighter .dat.
 
-    For .dat files, extracts the model as .dae first.
-    Stores the .dae, and the textures its export writes beside it, in a folder
+    For .dat files, extracts the model as .dae. Extras that preserve native
+    materials also keep the uploaded DAT in the same folder for installation.
+    Stores the .dae and its textures in a folder
     of its own: storage/[Character]/models/[mod_id]/[mod_id].dae
 
     Request: multipart/form-data with:
         - character: Character name (e.g., "Falco")
         - extraType: Extra type ID (e.g., "gun")
         - name: Display name for the mod
-        - file: The .dae or .dat file
+        - file: The .dae, .zip or .dat file
+        - textures: Optional PNG or BMP uploads (repeated)
+        - allowMissingTextures: "true" to import without missing images
     """
     try:
+        request.max_content_length = MODEL_UPLOAD_MAX
         character = request.form.get('character')
         extra_type = request.form.get('extraType')
         name = request.form.get('name', 'Custom Model')
@@ -52,18 +63,20 @@ def create_model_extra():
                 'error': 'Missing character or extraType parameter'
             }), 400
 
-        if 'file' not in request.files:
+        files = request.files.getlist('file')
+        if not files or not files[0].filename:
             return jsonify({
                 'success': False,
-                'error': 'No file uploaded'
+                'error': 'Select a model file.'
             }), 400
 
-        file = request.files['file']
-        if not file.filename:
+        textures = request.files.getlist('textures')
+        if len(files) != 1 or len(textures) >= MODEL_UPLOAD_FILES:
             return jsonify({
                 'success': False,
-                'error': 'No file selected'
+                'error': 'Upload one model and up to 255 texture files.'
             }), 400
+        file = files[0]
 
         # Verify this extra type exists and is a model type
         type_config = get_extra_type(character, extra_type)
@@ -83,12 +96,14 @@ def create_model_extra():
         storage_char = get_storage_character(character, extra_type)
 
         filename = secure_filename(file.filename)
-        file_ext = Path(filename).suffix.lower()
-        if file_ext not in ('.dae', '.dat'):
+        file_ext = Path(file.filename).suffix.lower()
+        if file_ext not in ('.dae', '.dat', '.zip'):
             return jsonify({
                 'success': False,
-                'error': f'Unsupported file type: {file_ext}. Use .dae or .dat'
+                'error': 'Choose a .dae, .zip or .dat file.'
             }), 400
+        if file_ext == '.dat' and textures:
+            return jsonify({'success': False, 'error': 'Upload the fighter .dat by itself.'}), 400
         jobj_path = type_config.get('model_path')
         if file_ext == '.dat' and not jobj_path:
             return jsonify({
@@ -96,27 +111,19 @@ def create_model_extra():
                 'error': 'Model path not configured for this extra type'
             }), 400
 
-        # The model gets a folder of its own: the export writes its textures
-        # beside the .dae under fixed names. A failed upload leaves nothing.
         mod_id = f"{extra_type}_{uuid.uuid4().hex[:8]}"
-        models_dir, model_file = model_extra_location(helpers.STORAGE_PATH / storage_char, mod_id)
-        models_dir.mkdir(parents=True, exist_ok=True)
-        dae_path = models_dir / f"{mod_id}.dae"
         try:
-            if file_ext == '.dae':
-                file.save(str(dae_path))
-                logger.info(f"Saved .dae model to {dae_path}")
-            else:
-                # .dat upload: extract the model at the type's joint path
-                temp_dat = models_dir / f"{mod_id}_temp.dat"
-                file.save(str(temp_dat))
-                try:
-                    extract_model_from_dat(temp_dat, jobj_path, dae_path)
-                finally:
-                    temp_dat.unlink(missing_ok=True)
-                logger.info(f"Extracted model from .dat to {dae_path}")
+            storage_dir = assert_trusted_root(helpers.STORAGE_PATH / storage_char)
+            models_dir, model_file = model_extra_location(storage_dir, mod_id)
+            with staged_directory(models_dir) as staging:
+                dae_path = staging / f"{mod_id}.dae"
+                if file_ext == '.dat':
+                    save_dat_model(file.stream, type_config, dae_path, character)
+                else:
+                    save_dae_upload(file, textures, dae_path,
+                                    allow_missing=request.form.get('allowMissingTextures') == 'true')
+                    validate_dae_model(character, type_config, dae_path)
         except ModelNotInDat:
-            shutil.rmtree(models_dir, ignore_errors=True)
             # A costume or other file with no such model: say which file the
             # editor needs instead of HSDRawViewer's path.
             return jsonify({
@@ -125,24 +132,16 @@ def create_model_extra():
                           f"Upload the {type_config['target_file']} that has the custom "
                           "model inside; a costume .dat does not carry one.")
             }), 400
-        except Exception:
-            shutil.rmtree(models_dir, ignore_errors=True)
-            raise
+        except MissingModelTextures as error:
+            return jsonify({'success': False, 'error': str(error), 'missingTextures': error.names}), 422
+        except ExpatError:
+            return jsonify({'success': False, 'error': 'The .dae file could not be read as COLLADA.'}), 400
+        except ValueError as error:
+            return jsonify({'success': False, 'error': str(error)}), 400
+        except ModelToolError as error:
+            logger.info('Model upload could not be read: %s', error)
+            return jsonify({'success': False, 'error': 'The model could not be read. Re-export it with mesh geometry and try again.'}), 400
 
-        # Load metadata (via the core.metadata DAL)
-        metadata = load_metadata(default={'characters': {}})
-
-        # Ensure character structure exists
-        if storage_char not in metadata.get('characters', {}):
-            metadata['characters'][storage_char] = {'skins': [], 'extras': {}}
-
-        char_data = metadata['characters'][storage_char]
-        if 'extras' not in char_data:
-            char_data['extras'] = {}
-        if extra_type not in char_data['extras']:
-            char_data['extras'][extra_type] = []
-
-        # Create mod entry
         new_mod = {
             'id': mod_id,
             'name': name,
@@ -152,10 +151,13 @@ def create_model_extra():
             'model_file': model_file
         }
 
-        char_data['extras'][extra_type].append(new_mod)
-
-        # Save metadata (atomic, via the DAL)
-        save_metadata(metadata)
+        try:
+            with metadata_transaction(default={'characters': {}}) as metadata:
+                char_data = metadata.setdefault('characters', {}).setdefault(storage_char, {'skins': []})
+                char_data.setdefault('extras', {}).setdefault(extra_type, []).append(new_mod)
+        except Exception:
+            shutil.rmtree(models_dir, ignore_errors=True)
+            raise
 
         logger.info(f"[OK] Created model extra '{name}' ({extra_type}) for {storage_char}")
 
@@ -164,6 +166,8 @@ def create_model_extra():
             'mod': new_mod
         })
 
+    except RequestEntityTooLarge:
+        return jsonify({'success': False, 'error': 'The upload exceeds 128 MB or has too many files.'}), 413
     except Exception as e:
         logger.error(f"Create model extra error: {str(e)}", exc_info=True)
         return jsonify({
@@ -174,7 +178,7 @@ def create_model_extra():
 
 @extras_bp.route('/api/mex/storage/models/install', methods=['POST'])
 def install_model_extra():
-    """Install a model extra by importing the .dae into the target .dat file.
+    """Install a model extra into the target fighter DAT.
 
     Request body:
     {
@@ -230,12 +234,7 @@ def install_model_extra():
                 'error': 'Model path not configured for this extra type'
             }), 400
 
-        dat_path = find_dat_file(files_dir, target_file)
-        if not dat_path or not dat_path.exists():
-            return jsonify({
-                'success': False,
-                'error': f'Could not find {target_file} in MEX project'
-            }), 404
+        dat_path = helpers.project_extra_dat(files_dir, character, type_config, data.get('fighterId'))
 
         # Load metadata to find the mod (via the core.metadata DAL)
         metadata = load_metadata()
@@ -277,27 +276,30 @@ def install_model_extra():
                 'error': f'Model file not found: {dae_path}'
             }), 404
 
-        # Import the model into the .dat file (in place)
-        # We'll write to a temp file then replace the original
-        temp_output = dat_path.parent / f"{dat_path.stem}_temp{dat_path.suffix}"
-
-        try:
-            import_model_to_dat(dat_path, jobj_path, dae_path, temp_output)
+        # Stage the result before replacing the fighter file. Older Vault
+        # entries and COLLADA uploads have only the DAE.
+        source_dat = dae_path.with_suffix('.dat')
+        with helpers.project_dat_lock(dat_path, files_dir), helpers.temporary_dat(dat_path, files_dir.parent) as temp_output:
+            if type_config.get('preserve_dat_model') and source_dat.is_file():
+                check_model_layout(dat_path, source_dat, jobj_path)
+                copy_model_between_dats(dat_path, jobj_path, source_dat, temp_output)
+            else:
+                import_model_to_dat(dat_path, jobj_path, dae_path, temp_output)
+                if type_config.get('preserve_dat_model'):
+                    check_model_layout(dat_path, temp_output, jobj_path)
 
             # Replace original with modified
             file_retry.replace(str(temp_output), str(dat_path))
             logger.info(f"[OK] Installed model '{found_mod['name']}' to {target_file}")
 
-        except Exception as e:
-            # Clean up temp file on failure
-            if temp_output.exists():
-                temp_output.unlink()
-            raise
-
         return jsonify({
             'success': True
         })
 
+    except FileNotFoundError as error:
+        return jsonify({'success': False, 'error': str(error)}), 404
+    except (ValueError, ModelToolError, LockBusy) as error:
+        return jsonify({'success': False, 'error': str(error)}), 409
     except Exception as e:
         logger.error(f"Install model extra error: {str(e)}", exc_info=True)
         return jsonify({

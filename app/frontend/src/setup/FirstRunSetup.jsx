@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { playSound, playHoverSound, reloadSounds } from '../shared/audio/sounds'
+import { loadGamePaths, readIsoPath, saveGamePath } from '../shared/config/gamePaths'
+import { classifyIsoVerification } from '../settings/isoVerification'
 import { api } from '../shared/transport/api'
 import HexagonLoader from '../shared/ui/HexagonLoader'
 import { getProgressMessage } from '../shared/ui/progressText'
@@ -8,7 +10,7 @@ import { markJobSeen, refreshJob, useJobList } from '../shared/jobs/useJobs'
 import { setupJobToShow, setupStep, setupRetryPath } from './setupJob'
 import './FirstRunSetup.css'
 
-export default function FirstRunSetup({ onComplete, onCancel = null }) {
+export default function FirstRunSetup({ onComplete, onCancel = null, cancelLabel = 'Cancel setup' }) {
   // welcome / select-iso until a setup job exists; then the job's record
   // (core/jobs.py, from the job store) decides the step.
   const [step, setStep] = useState('welcome')
@@ -23,13 +25,11 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
   const endedRef = useRef(null)
   const job = setupJobToShow(useJobList(), { startedId, dismissedId })
 
-  // A setup that ended: save its ISO path before Get Started can show, or
-  // sound its failure. Once per job, wherever the wizard was when it ended.
+  // Apply the result once per job, wherever the wizard was when it ended.
   useEffect(() => {
     if (!job || ACTIVE.has(job.status) || endedRef.current === job.id) return
     endedRef.current = job.id
     if (job.status === 'done') {
-      if (job.result?.isoPath) localStorage.setItem('vanilla_iso_path', job.result.isoPath)
       reloadSounds()
       setAppliedId(job.id)
     } else {
@@ -42,7 +42,11 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
     const autoDetect = async () => {
       try {
         console.log('[FirstRunSetup] Starting auto-detection...')
-        const data = await api.get('/setup/auto-detect')
+        await loadGamePaths()
+        const detected = await api.get('/setup/auto-detect')
+        const savedIso = readIsoPath()
+        const savedCheck = savedIso && await api.post('/verify-iso', { isoPath: savedIso }).catch(() => null)
+        const data = { ...detected, isoPath: savedCheck?.valid ? savedIso : detected.isoPath }
 
         console.log('[FirstRunSetup] Auto-detect result:', data)
 
@@ -55,16 +59,9 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
 
         // Save Slippi path if found
         if (data.slippiPath) {
-          localStorage.setItem('slippi_dolphin_path', data.slippiPath)
-          window.dispatchEvent(new Event('nucleus:slippi-dolphin-path'))  // the MCP mirror (randall/assistant/mcpAccount.js)
-          console.log('[FirstRunSetup] Saved Slippi path:', data.slippiPath)
+          await saveGamePath('slippi', data.slippiPath, { onlyIfUnset: true }).catch(() => {})
         }
 
-        // Save ISO folder path for later use
-        if (data.isoFolderPath) {
-          localStorage.setItem('dolphin_iso_folder_path', data.isoFolderPath)
-          console.log('[FirstRunSetup] Saved ISO folder path:', data.isoFolderPath)
-        }
       } catch (err) {
         console.log('[FirstRunSetup] Auto-detect failed, continuing with manual setup:', err)
       } finally {
@@ -104,7 +101,9 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
     setError(null)
     setStarting(true)
     try {
-      // The backend verifies and extracts in a job; the store reports it.
+      const outcome = classifyIsoVerification(await saveGamePath('iso', isoPath))
+      if (outcome.status !== 'valid') throw new Error(outcome.message)
+      // The extraction job reuses the ISO verification and reports its progress.
       const data = await api.post('/setup/start', { isoPath })
       setStartedId(data.jobId)
       refreshJob(data.jobId).catch(() => {})
@@ -194,7 +193,7 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
           </div>
           <h2>Welcome to SSBM Nucleus</h2>
           <p className="setup-description">
-            We found your Melee ISO and Slippi Dolphin installation.
+            {hasSlippi ? 'We found your Melee ISO and Slippi Dolphin installation.' : 'We found your Melee ISO.'}
           </p>
           <div className="auto-detected-paths">
             <div className="detected-path">
@@ -428,7 +427,7 @@ export default function FirstRunSetup({ onComplete, onCancel = null }) {
                 onMouseEnter={playHoverSound}
                 onClick={handleCancel}
               >
-                Back to Settings
+                {cancelLabel}
               </button>
             )}
           </div>

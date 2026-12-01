@@ -6,13 +6,47 @@
 import io
 import logging
 import re
+from pathlib import Path, PureWindowsPath
+
+import pytest
 
 from tests.paths import BACKEND
 
-from core.log_redaction import SecretQueryFilter, redact_log_text, redact_query_secrets
+from core.log_redaction import SecretQueryFilter, redact_log_text, redact_query_secrets, redact_report_note
 
 LINE = ('127.0.0.1 - - [19/Nov/2026 15:23:18] "GET /api/assistant/files/45e43432?preview=1&_nucleus_token='
         'Zk3-9_qPw HTTP/1.1" 200 -')
+
+
+@pytest.mark.parametrize('prefix,separator', [
+    (r'F:\Users', '\\'), ('z:/users', '/'), ('/home', '/'), ('/Users', '/'),
+])
+def test_profile_paths_scrub_the_whole_username_and_handle_a_trailing_quote(prefix, separator):
+    home = f'{prefix}{separator}Élodie Q. Example'
+    path = f'{home}{separator}Private Folder'
+    assert redact_report_note(f'Open {path}"') == 'Open <file path>"'
+    assert redact_report_note(f'Open {path}{separator}"') == 'Open <file path>"'
+    assert redact_report_note(f'Open {path}') == 'Open <file path>'
+    assert redact_report_note(f'Open {home}"') == 'Open <file path>"'
+    assert redact_log_text(f'Open {path}"') == f'Open {prefix}{separator}<user>{separator}Private Folder"'
+    assert redact_log_text(f'Open {home}"') == f'Open {prefix}{separator}<user>"'
+
+
+def test_current_home_is_matched_literally_and_case_insensitively(monkeypatch):
+    monkeypatch.setattr(Path, 'home', lambda: PureWindowsPath(r'R:\Custom Homes\Élodie + Co.'))
+    path = 'r:/custom homes/ÉLODIE + CO./My Private Folder'
+    assert redact_report_note(f'Open {path}"') == 'Open <file path>"'
+    assert redact_log_text(f'Open {path}"') == 'Open ~/My Private Folder"'
+    assert redact_report_note('Open r:/custom homes/ÉLODIE + CO. and ask Jane.') == (
+        'Open <file path> and ask Jane.')
+    assert redact_log_text('Different r:/custom homes/ÉLODIE + CO.x/private') == (
+        'Different r:/custom homes/ÉLODIE + CO.x/private')
+
+
+def test_literal_home_does_not_leave_part_of_another_username(monkeypatch):
+    monkeypatch.setattr(Path, 'home', lambda: PureWindowsPath(r'C:\Users\Jo'))
+    assert redact_log_text(r'From C:\Users\Jo Example\file.log') == r'From C:\Users\<user>\file.log'
+    assert redact_log_text(r'From c:\users\jo\file.log') == r'From ~\file.log'
 
 
 def test_secret_query_values_are_blanked_and_the_rest_kept():

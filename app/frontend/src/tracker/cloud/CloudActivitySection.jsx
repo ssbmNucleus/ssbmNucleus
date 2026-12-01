@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../shared/transport/api'
 import { BACKEND_URL } from '../../shared/config/config'
 
-export default function CloudActivitySection({ ready, running }) {
+export default function CloudActivitySection({ active = true, ready, running }) {
   const [activity, setActivity] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -34,17 +34,17 @@ export default function CloudActivitySection({ ready, running }) {
     }
   }, [])
   useEffect(() => {
-    setActivity(null)
+    if (!ready) setActivity(null)
     setError('')
     setLoading(false)
-    if (ready) load()
+    if (active && ready) load()
     return () => { requestId.current += 1 }
-  }, [ready, load])
+  }, [active, ready, load])
   useEffect(() => {
     const finished = wasRunning.current && !running
     wasRunning.current = running
-    if (ready && finished) load({ refresh: true })
-  }, [ready, running, load])
+    if (active && ready && finished) load({ refresh: true })
+  }, [active, ready, running, load])
   return <section className="settings-section cloud-activity-card">
     <div className="cloud-activity-heading">
       <h3>Cloud activity</h3>

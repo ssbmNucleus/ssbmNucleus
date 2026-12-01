@@ -29,6 +29,21 @@ let fetchedAt = 0
 // account the old account's answer (a paid pledge would unlock an upload).
 let inflight = null
 let inflightToken = ''
+let refreshing = null
+let snapshot
+let membershipOpened = false
+const subscribers = new Set()
+
+export const readEntitlement = () => snapshot
+export function subscribeEntitlement(listener) {
+  subscribers.add(listener)
+  return () => subscribers.delete(listener)
+}
+
+function publishEntitlement(value) {
+  snapshot = value
+  for (const listener of subscribers) listener()
+}
 
 export const ENTITLEMENT_EVENT = 'nucleus:entitlement-changed'
 
@@ -42,7 +57,11 @@ export function setPatreonToken(token) {
   // the new token replaces whatever the backend holds; no clear is owed
   clearSignOutPending()
   clearEntitlement()
+  inflight = null
+  refreshing = null
+  publishEntitlement(undefined)
   window.dispatchEvent(new Event(ENTITLEMENT_EVENT))
+  getEntitlement().catch(() => {})
 }
 
 /** "Sign out" of Patreon on this machine: forget the app token (re-link any time). */
@@ -59,6 +78,10 @@ export function clearPatreonToken() {
     .then(() => { if (!getPatreonToken()) clearSignOutPending() })
     .catch(() => {})
   clearEntitlement()
+  inflight = null
+  refreshing = null
+  membershipOpened = false
+  publishEntitlement({ linked: false, active: false })
   window.dispatchEvent(new Event(ENTITLEMENT_EVENT))
 }
 
@@ -66,7 +89,10 @@ export function clearPatreonToken() {
  * coach turn (usage moved) or when the user just linked/subscribed. */
 export async function getEntitlement({ force = false } = {}) {
   const token = getPatreonToken()
-  if (!token) return { linked: false, active: false }
+  if (!token) {
+    if (!snapshot || snapshot.linked !== false) publishEntitlement({ linked: false, active: false })
+    return snapshot
+  }
   if (!force && cached && Date.now() - fetchedAt < TTL_MS) return cached
   if (inflight && inflightToken === token) return inflight
   const request = (async () => {
@@ -75,13 +101,14 @@ export async function getEntitlement({ force = false } = {}) {
     if (data?.invalid_token) {
       // Token rotated by a re-link on another machine (or wiped server-side).
       // Only if it is still the stored one: a newer link owns the slot now.
-      if (getPatreonToken() === token) clearPatreonToken()
+      if (inflight === request && getPatreonToken() === token) clearPatreonToken()
       return { linked: false, active: false }
     }
     // A sign-out or re-link while this was in flight owns the cache now.
-    if (getPatreonToken() === token) {
+    if (inflight === request && getPatreonToken() === token) {
       cached = data
       fetchedAt = Date.now()
+      publishEntitlement(data)
     }
     return data
   })()
@@ -89,6 +116,12 @@ export async function getEntitlement({ force = false } = {}) {
   inflightToken = token
   try {
     return await request
+  } catch (error) {
+    if (inflight === request && getPatreonToken() === token) {
+      clearEntitlement()
+      publishEntitlement({ checkFailed: true })
+    }
+    throw error
   } finally {
     if (inflight === request) { inflight = null; inflightToken = '' }
   }
@@ -103,8 +136,16 @@ export function clearEntitlement() {
 /** Ask Patreon again, everywhere: after the user went to pledge or join in the
  * browser, every entitlement consumer re-reads on the same event a link uses. */
 export function recheckEntitlement() {
-  clearEntitlement()
-  window.dispatchEvent(new Event(ENTITLEMENT_EVENT))
+  if (refreshing) return refreshing
+  // Let a check that started before the browser visit finish before asking again.
+  const request = Promise.resolve(inflight).catch(() => {}).then(() => {
+    if (refreshing !== request) return
+    clearEntitlement()
+    window.dispatchEvent(new Event(ENTITLEMENT_EVENT))
+    return getEntitlement().catch(() => {})
+  }).finally(() => { if (refreshing === request) refreshing = null })
+  refreshing = request
+  return request
 }
 
 export const PATREON_CAMPAIGN_URL = 'https://www.patreon.com/cw/ssbmSc00p/membership'
@@ -113,6 +154,18 @@ export const PATREON_CAMPAIGN_URL = 'https://www.patreon.com/cw/ssbmSc00p/member
 export function openExternal(url) {
   if (window.electron?.openExternal) window.electron.openExternal(url)
   else window.open(url, '_blank', 'noopener')
+}
+
+export function openPatreonMembership() {
+  membershipOpened = true
+  openExternal(PATREON_CAMPAIGN_URL)
+}
+
+// App-level so a browser return refreshes membership even after leaving Account.
+export function refreshEntitlementOnFocus() {
+  if (!membershipOpened && !subscribers.size) return
+  membershipOpened = false
+  recheckEntitlement()
 }
 
 const PATREON_CLIENT_ID = 'aA2lY1JoTMyZgK9byVuh30vAO-j_Ww1ucl50dIStF9PFkUx4W8zPwWntFuBfZ9V3'

@@ -289,7 +289,8 @@ def test_save_metadata_survives_a_scanner_holding_metadata_json(vault, windows, 
 
     assert calls['n'] == 3
     assert vault.read() == {'characters': {}, 'stages': {'reordered': True}}
-    assert [p.name for p in cm.METADATA_FILE.parent.iterdir()] == ['metadata.json']
+    # Files only: the Vault also holds the folders the app makes at start.
+    assert [p.name for p in cm.METADATA_FILE.parent.iterdir() if p.is_file()] == ['metadata.json']
 
 
 def test_save_metadata_still_fails_cleanly_on_a_lock_that_never_clears(vault, windows, monkeypatch):
@@ -303,7 +304,8 @@ def test_save_metadata_still_fails_cleanly_on_a_lock_that_never_clears(vault, wi
     assert info.value is calls['raised'][-1]
     assert vault.read() == {'characters': {}, 'version': 1}
     # the temp file is still cleaned up after the bounded wait
-    assert [p.name for p in cm.METADATA_FILE.parent.iterdir()] == ['metadata.json']
+    # Files only: the Vault also holds the folders the app makes at start.
+    assert [p.name for p in cm.METADATA_FILE.parent.iterdir() if p.is_file()] == ['metadata.json']
 
 
 def test_menu_ref_publish_retries_a_locked_png(windows, monkeypatch, tmp_path):

@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { parseArgs, childEnv, preflight, launch } = require('../../tools/dev/launch.cjs');
+const { parseArgs, childEnv, devClientFolder, preflight, launch } = require('../../tools/dev/launch.cjs');
 const { runVite } = require('../../tools/dev/launcher-vite.cjs');
 
 const root = path.resolve('mock space & bang! checkout/app');
@@ -71,6 +71,16 @@ test('record environment and case-insensitive Electron Node mode removal do not 
   const env = { ELECTRON_RUN_AS_NODE: '1', Electron_Run_As_Node: '1', OTHER: 'keep' };
   assert.deepEqual(childEnv(env, root, true), { OTHER: 'keep', VITE_RECORD_MODE: '1', NUCLEUS_STORAGE_DIR: path.join(root, 'storage-sample') });
   assert.equal(env.ELECTRON_RUN_AS_NODE, '1');
+});
+
+test('a dev client folder file sets the backend variable unless the shell already did', () => {
+  const file = path.join(root, 'client-folder.txt');
+  assert.equal(devClientFolder(memoryFs(), file), null);
+  const io = memoryFs({ [file]: '# my build\r\n\r\n  "E:\\MU build\\Release"  \r\n' });
+  assert.equal(devClientFolder(io, file), 'E:\\MU build\\Release');
+  assert.equal(childEnv({}, root, false, 'E:\\MU').NUCLEUS_DEV_CLIENT_FOLDER, 'E:\\MU');
+  assert.equal(childEnv({ NUCLEUS_DEV_CLIENT_FOLDER: 'C:\\Mine' }, root, false, 'E:\\MU').NUCLEUS_DEV_CLIENT_FOLDER, 'C:\\Mine');
+  assert.equal('NUCLEUS_DEV_CLIENT_FOLDER' in childEnv({}, root, false), false);
 });
 
 test('local executables, shell-free arguments, cwd with spaces, actual Vite port and private IPC shutdown', async () => {

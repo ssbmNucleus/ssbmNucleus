@@ -48,7 +48,7 @@ export default function useExtras({ selectedFighter, vaultMetadata }) {
   }, [vaultMetadata])
 
   const selectionKey = extrasMode && selectedExtraType && selectedFighter
-    ? currentKey(selectedFighter.name, selectedExtraType.id)
+    ? currentKey(selectedFighter.name, selectedExtraType.id, selectedFighter.internalId)
     : null
 
   useEffect(() => {
@@ -80,11 +80,13 @@ export default function useExtras({ selectedFighter, vaultMetadata }) {
   const fetchCurrentColors = async () => {
     // Read actual colors from .dat file
     if (!selectedExtraType || !selectedFighter) return
-    const key = currentKey(selectedFighter.name, selectedExtraType.id)
+    const key = currentKey(selectedFighter.name, selectedExtraType.id, selectedFighter.internalId)
     const token = gateRef.current.begin(key)
     if (!token) return  // the selection moved on before this read started
     try {
-      const data = await api.get(`/storage/extras/current/${selectedFighter.name}/${selectedExtraType.id}`)
+      const data = await api.get(`/storage/extras/current/${selectedFighter.name}/${selectedExtraType.id}`, {
+        query: { fighterId: selectedFighter.internalId },
+      })
       if (!gateRef.current.accepts(token)) return
       setCurrent(currentFromResponse(key, data, token.seq))
     } catch (err) {
@@ -112,6 +114,7 @@ export default function useExtras({ selectedFighter, vaultMetadata }) {
 
       const data = await api.post(endpoint, {
         character: selectedFighter.name,
+        fighterId: selectedFighter.internalId,
         extraType: selectedExtraType.id,
         modId: selectedExtraMod.id
       })
@@ -149,6 +152,7 @@ export default function useExtras({ selectedFighter, vaultMetadata }) {
     try {
       await api.post('/storage/extras/restore-vanilla', {
         character: selectedFighter.name,
+        fighterId: selectedFighter.internalId,
         extraType: selectedExtraType.id
       })
       if (selectedExtraType.type === 'model') {

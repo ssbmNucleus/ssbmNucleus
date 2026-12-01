@@ -225,15 +225,39 @@ background job:
    nkit not supported) — starts a scan thread and returns a `job_id`.
 3. The pipeline (in `iso_scanner.py`) extracts each ISO, hashes character DAT
    files against the vault and vanilla hashes to find *new* skins, runs
-   Slippi-safety validation, and generates a CSP preview per candidate into a
-   per-job work directory. Progress is emitted over WebSocket as
-   `iso_scan_progress` (`{ job_id, status, message, percent }`).
-4. The UI polls `GET /api/mex/iso-scan/{job_id}` every 1.5 seconds, and also
-   reads immediately after start, reconnect and completion events. Final
-   candidates are grouped by character; unreadable ISOs appear in
+   Slippi-safety validation, and prepares candidate previews in a per-job
+   work directory. Retail discs map the DOL costume order to the portrait
+   animation in MnSlChr. m-ex discs use MxDt's costume filenames and the
+   m-ex CSS texture and palette tracks, at frame costume id × stride + the
+   fighter's external id (MxDt's CSS icons carry no portrait column: exports
+   leave `csp_lookup_index` at 0). Red Falcon's region name `PlCaRe.` is the
+   `.usd` the US game loads; the vanilla `PlCaRe.usd` is a known vanilla
+   hash. When slot art is unavailable or unchanged from vanilla, the scan
+   attempts to render the costume. On m-ex, slot art is unchanged when it
+   matches any vanilla portrait of the slot's own fighter (MxDt's internal
+   id), whatever the slot's file is called: the app's Replace renames it, for
+   example to `PlMsNrMod_002.dat`. A retail disc compares a slot's art with
+   the vanilla portrait of the file's own name. Vanilla portraits come from
+   the data root, else from the art bundled with the app (Sheik's, which a
+   data root can lack). Art of another size (an m-ex export shrinks every
+   portrait when the CSS runs short of memory) is compared after resizing it
+   to the vanilla size and blurring both: at most 1% of the visible pixels
+   may differ. Art of the vanilla size must match within 8 per channel. On
+   m-ex, art that fails that exact check gets the blurred 1% comparison too:
+   the app's Install and Replace store a slightly changed copy of a portrait,
+   and m-ex's own Sheik portraits are not the app's bundled ones. Mr. Game &
+   Watch's red, blue and green slots have no vanilla portrait to compare with
+   (the data root holds only his default one), so on m-ex their art is always
+   kept, even when it is his vanilla portrait. On m-ex,
+   a slot whose texture belongs to another fighter's slot has no portrait of
+   its own (m-ex points it at Mario's first portrait), so it is rendered too;
+   Nana shares Popo's slot.
+4. The UI reads the shared job record through `GET /api/jobs/{job_id}` and
+   the `job` WebSocket event. Final candidates are grouped by character.
+   Unreadable ISOs appear in
    `extraction_failures` (all failed means an error). The UI renders thumbnails from
-   `GET /api/mex/iso-scan/{job_id}/csp/{key}/csp`, and the user selects which
-   to keep.
+   `GET /api/mex/iso-scan/{job_id}/csp/{key}/csp` or shows a selectable
+   placeholder if the candidate has no portrait.
 5. `POST /api/mex/iso-scan/{job_id}/import` imports the selected candidates
    into the vault; `cancel` / `DELETE` abort and clean up.
 

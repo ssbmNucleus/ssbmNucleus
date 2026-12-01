@@ -6,7 +6,6 @@ extras model system.
 import zipfile
 import io
 import logging
-import shutil
 import uuid
 from pathlib import Path
 from datetime import datetime
@@ -14,12 +13,14 @@ from datetime import datetime
 from core.config import STORAGE_PATH
 from core.metadata import load_metadata, save_metadata
 from core.extra_lookup import get_extra_types, get_storage_character
-from vault.extras.models import extract_model_from_dat, model_extra_location
+from core.safe_extract import staged_directory
+from vault.extras.models import model_extra_location, save_dat_model
 from vault.extras.derive import derive_modifications_from_dat
 
 from .helpers import sanitize_filename, compute_dat_hash
 
 logger = logging.getLogger(__name__)
+EFFECT_IMPORT_HINTS = ('effect', 'effect_image', 'effect_group')
 
 
 def select_effect_payload(zf, filename, effect_type):
@@ -37,12 +38,13 @@ def select_effect_payload(zf, filename, effect_type):
              and not any(p.startswith(('__MACOSX', '._')) for p in n.replace('\\', '/').split('/'))]
     dats = [n for n in names if n.lower().endswith('.dat')]
     if dats:
-        target = Path(cfg.get('target_file', '')).stem.lower()
-        preferred = [n for n in dats if Path(n).name.lower().startswith(target)] if target else []
-        # A single renamed DAT remains supported; never guess among unrelated DATs.
-        if not preferred and len(dats) != 1:
-            raise ValueError(f'Archive has no unambiguous {cfg.get("target_file")} effect payload')
-        member = (preferred or dats)[0]
+        target = cfg['target_file']
+        exact = [n for n in dats if n.replace('\\', '/').rsplit('/', 1)[-1].casefold() == target.casefold()]
+        candidates = exact or dats
+        if len(candidates) != 1:
+            raise ValueError(f'This archive has more than one possible {target} effect file. '
+                             'Choose the intended fighter DAT and import that file by itself.')
+        member = candidates[0]
         raw = zf.read(member)
         return character, cfg['id'], cfg, member, compute_dat_hash(raw)
     from vault.extras import effect_model as em
@@ -112,28 +114,14 @@ def _import_effect_mod(zip_path, zip_filename, effect_type, custom_title=None):
 
             modifications = {}
             if type_config.get('type') == 'model':
-                # Model-type effect (e.g. gun) - extract .dae from .dat, into
-                # a folder of its own (the export writes its textures beside
-                # the .dae under fixed names)
-                jobj_path = type_config.get('model_path')
-                if not jobj_path:
+                if not type_config.get('model_path'):
                     return {
                         'success': False,
                         'error': f'Model path not configured for {effect_type}'
                     }
                 models_dir, model_file = model_extra_location(STORAGE_PATH / storage_char, mod_id)
-                models_dir.mkdir(parents=True, exist_ok=True)
-                temp_dat = models_dir / f"{mod_id}_temp.dat"
-                temp_dat.write_bytes(dat_data)
-                try:
-                    dae_path = models_dir / f"{mod_id}.dae"
-                    extract_model_from_dat(temp_dat, jobj_path, dae_path)
-                    logger.info(f"Extracted model from .dat to {dae_path}")
-                except Exception:
-                    shutil.rmtree(models_dir, ignore_errors=True)
-                    raise
-                finally:
-                    temp_dat.unlink(missing_ok=True)
+                with staged_directory(models_dir) as staging:
+                    save_dat_model(io.BytesIO(dat_data), type_config, staging / f"{mod_id}.dae", character)
             else:
                 # Non-model effect (color patches etc.) - store the .dat directly
                 models_dir = STORAGE_PATH / storage_char / 'models'

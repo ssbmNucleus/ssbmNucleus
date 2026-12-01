@@ -1,5 +1,5 @@
 """Play's shelf store (play/shelf.py) and its Melee Unlocked folder check (play/client.py):
-entries, ids, atomic writes, the link-or-copy of a disc, covers, and which folders count as a
+entries, ids, atomic writes, existing discs, covers, and which folders count as a
 Melee Unlocked install. Everything runs in a temporary Play folder."""
 from tests.paths import BACKEND
 import io
@@ -19,7 +19,7 @@ from play import client, shelf  # noqa: E402
 def play(tmp_path, monkeypatch):
     root = tmp_path / 'play'
     monkeypatch.setattr(shelf, 'play_root', lambda: root)
-    stub_info(monkeypatch)
+    stub_release(monkeypatch)
     return root
 
 
@@ -203,58 +203,41 @@ def test_an_unreadable_shelf_is_kept_aside(play):
 
 def test_settings_are_kept_and_cleared(play):
     assert shelf.read_settings() == {}
-    shelf.write_settings(clientFolder='C:\\Games\\MU')
-    assert shelf.read_settings() == {'clientFolder': 'C:\\Games\\MU'}
-    shelf.write_settings(clientFolder=None)
-    assert shelf.read_settings() == {}
+    play.mkdir()
+    old_settings = {'legacySetting': 'C:\\Games\\MU'}
+    (play / shelf.SETTINGS_FILE).write_text(json.dumps(old_settings), encoding='utf-8')
+    assert shelf.read_settings() == old_settings
+    shelf.write_settings(slippiAccount='account-id')
+    assert shelf.read_settings() == {**old_settings, 'slippiAccount': 'account-id'}
+    shelf.write_settings(slippiAccount=None)
+    assert shelf.read_settings() == old_settings
 
 
 # --------------------------------------------------------------------------- discs
 
-def test_a_disc_is_hard_linked_when_it_can_be(play, tmp_path):
-    source = tmp_path / 'artifact.iso'
-    source.write_bytes(b'x' * 1000)
-    target = play / 'games' / 'aaaaaaaaaaaa' / shelf.DISC_FILE
-    assert shelf.link_or_copy(source, target) == 'linked'
-    assert target.read_bytes() == source.read_bytes()
-    assert os.stat(target).st_nlink == 2
-    source.unlink()                     # the export's own copy can go; the shelf's stays
-    assert target.read_bytes() == b'x' * 1000
+@pytest.mark.parametrize('how', ['linked', 'copied'])
+def test_an_existing_export_disc_stays_on_the_shelf_and_can_be_launched(play, tmp_path, monkeypatch, how):
+    from play import accounts, launch
 
+    entry = _added(origin={'kind': 'export', 'filename': 'Saved game.iso'},
+                   disc={'kind': 'owned', 'size': 4, 'how': how})
+    stored = (play / shelf.SHELF_FILE).read_bytes()
+    folder = fake_client(tmp_path / 'client')
+    monkeypatch.setattr(launch, 'ready_client', lambda **_: folder)
+    monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'retail.iso')
+    monkeypatch.setattr(launch, '_seed_settings', lambda _: None)
+    monkeypatch.setattr(accounts, 'launch_user_dir', lambda _: None)
 
-def test_a_disc_is_copied_when_linking_fails(play, tmp_path, monkeypatch):
-    source = tmp_path / 'artifact.iso'
-    source.write_bytes(os.urandom(9 * 1024 * 1024))
-    target = play / 'games' / 'aaaaaaaaaaaa' / shelf.DISC_FILE
-
-    def no_link(src, dst):
-        raise OSError(18, 'Not the same device')
-    monkeypatch.setattr(shelf.os, 'link', no_link)
-    seen = []
-    assert shelf.link_or_copy(source, target, progress=seen.append) == 'copied'
-    assert target.read_bytes() == source.read_bytes()
-    assert seen[-1] == 1.0 and len(seen) >= 3
-    assert not target.with_name(target.name + '.part').exists()
-
-
-def test_a_cancelled_copy_leaves_nothing(play, tmp_path, monkeypatch):
-    source = tmp_path / 'artifact.iso'
-    source.write_bytes(b'x' * (9 * 1024 * 1024))
-    target = play / 'games' / 'aaaaaaaaaaaa' / shelf.DISC_FILE
-    monkeypatch.setattr(shelf.os, 'link', lambda a, b: (_ for _ in ()).throw(OSError('no')))
-    with pytest.raises(shelf.ShelfError):
-        shelf.link_or_copy(source, target, should_stop=lambda: True)
-    assert list(target.parent.iterdir()) == []
-
-
-def test_link_or_copy_never_overwrites(play, tmp_path):
-    source = tmp_path / 'a.iso'
-    source.write_bytes(b'new')
-    target = tmp_path / 'b.iso'
-    target.write_bytes(b'old')
-    with pytest.raises(shelf.ShelfError):
-        shelf.link_or_copy(source, target)
-    assert target.read_bytes() == b'old'
+    assert [e['id'] for e in shelf.entries()][2:] == [entry['id']]
+    loaded = shelf.get(entry['id'])
+    assert shelf.public(loaded)['origin'] == entry['origin']
+    assert loaded['disc'] == entry['disc']
+    disc = shelf.disc_path(loaded)
+    assert disc.read_bytes() == b'disc'
+    command = launch.plan(loaded)
+    assert command.args[command.args.index('--mod-iso') + 1] == str(disc)
+    assert command.cwd == shelf.data_dir(loaded)
+    assert (play / shelf.SHELF_FILE).read_bytes() == stored
 
 
 # --------------------------------------------------------------------------- covers
@@ -313,6 +296,7 @@ INFO_106 = {'version': '1.0.6', 'engine': 'source', 'cpu_baseline': 'AVX2', 'cpu
             'game_library': 'melee_game.dll', 'plugin_format': 2, 'plugin_abi': '5893c5d6ceb0ce7ae2ed556efdcfba98',
             'linked_fighters': [], 'fighters_folder': 'C:\\MU\\fighters', 'fighters_dir': True,
             'no_remember_iso': True, 'no_crash_dialog': True, 'no_dialogs': True}
+RELEASE_BUILD = {'public_build': True, 'game_public_build': True}
 
 
 def stub_info(monkeypatch, **changes):
@@ -325,6 +309,16 @@ def stub_info(monkeypatch, **changes):
         return client.clean_info({**INFO_106, **changes})
     monkeypatch.setattr(client, 'read_info', fake)
     return asked
+
+
+def stub_release(monkeypatch, **changes):
+    """Stub the facts of a release build, as required for a managed installation."""
+    return stub_info(monkeypatch, **{**RELEASE_BUILD, **changes})
+
+
+def use_installed_client(monkeypatch, folder):
+    """Point the managed install at a stand-in, keeping the real client checks and facts."""
+    monkeypatch.setattr(client, '_managed_folder', lambda *, check_update=False: folder)
 
 
 def fake_plugin(path: Path, *, abi=INFO_106['plugin_abi'], fmt=2, magic=b'MUFT'):
@@ -352,18 +346,40 @@ def fake_client(root: Path, *, compat=True):
     return root
 
 
-def test_a_melee_unlocked_folder_is_verified(play, tmp_path):
+def test_a_melee_unlocked_folder_is_verified(play, tmp_path, monkeypatch):
     folder = fake_client(tmp_path / 'MeleeUnlocked')
-    result = client.verify(str(folder))
+    use_installed_client(monkeypatch, folder)
+    result = client.status()
     assert result['valid'] is True and result['folder'] == str(folder.resolve())
     assert result['engines'] == {'source': True, 'compat': True}
-    assert client.executable(client.check_folder(str(folder)), 'source') == folder.resolve() / 'melee_source.exe'
-    assert client.executable(client.check_folder(str(folder)), 'compat') == folder.resolve() / 'melee_port.exe'
+    checked = client.check_folder(folder, release=True)
+    assert client.executable(checked, 'source') == folder.resolve() / 'melee_source.exe'
+    assert client.executable(checked, 'compat') == folder.resolve() / 'melee_port.exe'
     # Without the compatibility engine the folder still plays everything else.
     (folder / client.COMPAT_EXE).unlink()
-    assert client.verify(str(folder))['engines']['compat'] is False
+    assert client.status()['engines']['compat'] is False
     with pytest.raises(client.ClientError):
         client.executable(folder, 'compat')
+
+
+def test_a_dev_backend_starts_games_from_its_own_client_folder(play, tmp_path, monkeypatch):
+    installed = fake_client(tmp_path / 'Installed')
+    use_installed_client(monkeypatch, installed)
+    stub_info(monkeypatch)           # a development build: no public_build facts
+    mine = fake_client(tmp_path / 'MyBuild')
+    monkeypatch.setenv(client.DEV_FOLDER_ENV, f'  {mine}  ')
+    assert client.require() == mine.resolve()
+    status = client.status()
+    assert status['source'] == 'dev' and status['valid'] is True and status['folder'] == str(mine.resolve())
+    # A broken one says so and never falls back to the installed client.
+    (mine / client.GAME_DLL).unlink()
+    with pytest.raises(client.ClientError, match=r'NUCLEUS_DEV_CLIENT_FOLDER.*melee_game\.dll'):
+        client.require()
+    status = client.status()
+    assert status['source'] == 'dev' and status['valid'] is False and 'melee_game.dll' in status['error']
+    # A packaged app never reads the variable.
+    monkeypatch.setattr(client.sys, 'frozen', True, raising=False)
+    assert client.dev_folder() is None and client.status()['source'] == 'managed'
 
 
 @pytest.mark.parametrize('missing', ['melee_source.exe', 'melee_game.dll', 'Sys'])
@@ -371,22 +387,23 @@ def test_a_folder_missing_a_part_is_refused(play, tmp_path, missing):
     folder = fake_client(tmp_path / 'MU')
     target = folder / missing
     target.rmdir() if target.is_dir() else target.unlink()
-    result = client.verify(str(folder))
-    assert result['valid'] is False and missing in result['error']
+    with pytest.raises(client.ClientError, match=missing):
+        client.check_folder(folder, release=True)
 
 
 @pytest.mark.parametrize('value', [
     '\\\\server\\share\\MU', '//server/share/MU', 'file://server/share/MU', '\\\\?\\C:\\MU', '\\\\.\\C:\\MU',
     '\\??\\C:\\MU', 'MU', '.\\MU', '/MU', '', None, 12])
 def test_only_a_folder_on_this_computer_is_accepted(play, value):
-    result = client.verify(value)
-    assert result['valid'] is False and result['error']
+    with pytest.raises(client.ClientError, match='The installation folder'):
+        client.check_folder(value, release=True)
 
 
 def test_the_clients_facts_are_read_once_per_program(play, tmp_path, monkeypatch):
-    asked = stub_info(monkeypatch)
+    asked = stub_release(monkeypatch)
     folder = fake_client(tmp_path / 'MU')
-    result = client.verify(str(folder))
+    use_installed_client(monkeypatch, folder)
+    result = client.status()
     assert result['valid'] is True and result['version'] == '1.0.6'
     assert result['cpuBaseline'] == 'AVX2' and result['cpuSupported'] is True
     assert result['pluginAbi'] == INFO_106['plugin_abi'] and result['pluginFormat'] == 2
@@ -394,7 +411,7 @@ def test_the_clients_facts_are_read_once_per_program(play, tmp_path, monkeypatch
                                   'no_dialogs': True}
     assert result['playback'] is False
     (folder / client.SYS_PLAYBACK_DIR).mkdir()
-    assert client.verify(str(folder))['playback'] is True
+    assert client.status()['playback'] is True
     client.configured()
     client.status()
     assert len(asked) == 1                         # the same program is not asked again
@@ -403,23 +420,22 @@ def test_the_clients_facts_are_read_once_per_program(play, tmp_path, monkeypatch
     assert record['stamp'] == client.file_stamp(folder / client.SOURCE_EXE) and record['info']['version'] == '1.0.6'
     # A new program file is asked again.
     (folder / client.SOURCE_EXE).write_bytes(b'MZ newer ' + ' '.join(client.LAUNCH_OPTIONS).encode())
-    stub_info(monkeypatch, version='1.0.7')
-    assert client.verify(str(folder))['version'] == '1.0.7'
+    stub_release(monkeypatch, version='1.0.7')
+    assert client.status()['version'] == '1.0.7'
     # Only the newest few programs are remembered.
     for n in range(6):
-        client.verify(str(fake_client(tmp_path / f'MU{n}')))
+        client.check_folder(fake_client(tmp_path / f'MU{n}'), release=True)
     assert len(json.loads((play / client.INFO_CACHE_FILE).read_text(encoding='utf-8'))) == client._INFO_CACHE_KEEP
 
 
 def test_a_client_too_old_for_nucleus_is_refused(play, tmp_path, monkeypatch):
     folder = fake_client(tmp_path / 'MU')
-    stub_info(monkeypatch, version='1.0.5', fighters_dir=False, no_dialogs=False)
-    result = client.verify(str(folder))
-    assert result['valid'] is False
-    assert result['error'] == ('This Nucleus Unlocked (1.0.5) is too old for SSBM Nucleus: it cannot start each game '
-                               'with its own fighters and without message boxes. Update Nucleus Unlocked and try again.')
-    with pytest.raises(client.ClientError):
-        client.save(str(folder))
+    use_installed_client(monkeypatch, folder)
+    stub_release(monkeypatch, version='1.0.5', fighters_dir=False, no_dialogs=False)
+    with pytest.raises(client.ClientError) as refused:
+        client.check_folder(folder, release=True)
+    assert str(refused.value) == ('This Nucleus Unlocked (1.0.5) is too old for SSBM Nucleus: it cannot start each game '
+                                  'with its own fighters and without message boxes. Update Nucleus Unlocked and try again.')
     assert client.configured() is None
 
 
@@ -431,16 +447,17 @@ def test_a_client_that_cannot_say_what_it_is_is_refused_for_a_while(play, tmp_pa
         calls.append(exe)
         raise client.ClientError('Melee Unlocked did not answer within 10 seconds when asked which version it is.')
     monkeypatch.setattr(client, 'read_info', fails)
-    assert 'did not answer' in client.verify(str(folder))['error']
-    assert 'did not answer' in client.verify(str(folder))['error']
+    for _ in range(2):
+        with pytest.raises(client.ClientError, match='did not answer'):
+            client.check_folder(folder, release=True)
     assert len(calls) == 1                         # not started again on every look
     cache_file = play / client.INFO_CACHE_FILE
     cache = json.loads(cache_file.read_text(encoding='utf-8'))
     for record in cache.values():
         record['readAt'] = '2020-01-01T00:00:00+00:00'
     cache_file.write_text(json.dumps(cache), encoding='utf-8')
-    stub_info(monkeypatch)
-    assert client.verify(str(folder))['valid'] is True
+    stub_release(monkeypatch)
+    assert client.check_folder(folder, release=True) == folder.resolve()
 
 
 class _Ran:
@@ -523,20 +540,18 @@ def test_clean_info_keeps_only_checked_facts():
 
 def test_a_folder_holding_play_data_is_refused(play, tmp_path):
     folder = fake_client(play / 'games' / 'x')
-    assert client.verify(str(folder))['valid'] is False
     outer = fake_client(tmp_path)          # the Play folder is inside this one
-    play.mkdir(parents=True, exist_ok=True)
-    assert client.verify(str(outer))['valid'] is False
+    for overlapping in (folder, outer):
+        with pytest.raises(client.ClientError, match='must be separate'):
+            client.check_folder(overlapping, release=True)
 
 
-def test_the_saved_folder_is_verified_each_time(play, tmp_path):
+def test_the_installation_is_verified_each_time(play, tmp_path, monkeypatch):
     folder = fake_client(tmp_path / 'MU')
-    status = client.save(str(folder))
-    assert status['set'] and status['valid']
+    use_installed_client(monkeypatch, folder)
+    status = client.status()
+    assert status['set'] and status['valid'] and status['source'] == 'managed'
     assert client.configured() == folder.resolve()
     (folder / client.GAME_DLL).unlink()
     assert client.configured() is None
     assert client.status()['valid'] is False
-    with pytest.raises(client.ClientError):
-        client.save(str(tmp_path / 'nothing-here'))
-    assert client.save('')['set'] is False

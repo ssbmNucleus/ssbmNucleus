@@ -11,9 +11,10 @@ from pathlib import Path
 from flask import Blueprint, request, jsonify
 
 import file_retry
-from core import jobs
+from core import jobs, ui_channel
 from core.config import STORAGE_PATH, OUTPUT_PATH
 from shared.ingame.boot import slippi_user_dir
+from shared.ingame.slippi_settings import migrate_slippi_setting, save_slippi_setting, slippi_snapshot
 from core.helpers import convert_windows_to_wsl_path
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,7 @@ def set_dolphin_texture_settings(slippi_path: str, dump_textures: bool = None, h
 
 
 @slippi_bp.route('/api/mex/settings/slippi-path/verify', methods=['POST'])
-def verify_slippi_path():
+def verify_slippi_path(remember=False):
     """Verify that a Slippi Dolphin path is valid."""
     try:
         data = request.json or {}
@@ -185,11 +186,12 @@ def verify_slippi_path():
         slippi_dir = Path(slippi_path)
 
         # Check if directory exists
-        if not slippi_dir.exists():
+        if not slippi_dir.is_dir():
             return jsonify({
                 'success': False,
                 'valid': False,
-                'error': 'Directory does not exist'
+                'error': 'Slippi Dolphin folder not found',
+                'missing': True,
             })
 
         # Check for User folder
@@ -215,11 +217,14 @@ def verify_slippi_path():
         has_dolphin_ini = dolphin_ini.exists()
 
         disable_dolphin_panic_handlers(slippi_path)
+        if remember:
+            save_slippi_setting(slippi_path)
 
         return jsonify({
             'success': True,
             'valid': True,
-            'hasDolphinIni': has_dolphin_ini
+            'hasDolphinIni': has_dolphin_ini,
+            **({'path': slippi_path} if remember else {}),
         })
 
     except Exception as e:
@@ -228,6 +233,34 @@ def verify_slippi_path():
             'success': False,
             'error': str(e)
         }), 500
+
+
+@slippi_bp.route('/api/mex/settings/slippi-path', methods=['GET', 'POST', 'DELETE'])
+def slippi_path_setting():
+    """Read, verify and save, or clear the shared Dolphin folder."""
+    if request.method in ('GET', 'HEAD'):
+        return jsonify(success=True, **slippi_snapshot())
+    refusal = ui_channel.window_refusal(request.headers)
+    if refusal:
+        code, status = refusal
+        return jsonify(success=False, error='Change your Slippi folder from the Nucleus window.', code=code), status
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        if isinstance(data, dict) and 'legacyPath' in data:
+            try:
+                return jsonify(success=True, **migrate_slippi_setting(data['legacyPath']))
+            except ValueError as error:
+                return jsonify(success=False, error=str(error)), 400
+            except OSError:
+                logger.exception('Could not migrate the Slippi Dolphin path')
+                return jsonify(success=False, error='Could not save the Slippi Dolphin path. Try again.'), 500
+        return verify_slippi_path(remember=True)
+    try:
+        save_slippi_setting(None)
+    except OSError:
+        logger.exception('Could not clear the Slippi Dolphin path')
+        return jsonify(success=False, error='Could not clear the Slippi Dolphin path. Try again.'), 500
+    return jsonify(success=True)
 
 
 @slippi_bp.route('/api/mex/texture-pack/stats', methods=['GET'])

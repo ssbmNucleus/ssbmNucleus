@@ -15,7 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
 from core import jobs  # noqa: E402
 from tracker.combos import combo_index  # noqa: E402
 from tracker.stats import deep_stats  # noqa: E402
-from tracker.store import indexer
+from tracker.store import identity, indexer
 
 
 def memory_db():
@@ -81,10 +81,6 @@ class TraversalPruneTests(unittest.TestCase):
             "INSERT INTO games(path, mtime, size, parse_ok) VALUES(?,?,?,1)",
             (r"R:\replays\blocked\old.slp", 1.0, 100))
 
-        def incomplete_walk(_root, onerror=None):
-            yield (r"R:\replays", ["blocked"], [])
-            onerror(PermissionError("blocked subtree"))
-
         class KeepOpen:
             def __getattr__(self, name):
                 if name == "close":
@@ -92,14 +88,14 @@ class TraversalPruneTests(unittest.TestCase):
                 return getattr(conn, name)
 
         with mock.patch.object(indexer, "connect", return_value=KeepOpen()), \
-             mock.patch.object(indexer.os, "walk", side_effect=incomplete_walk):
-            record = jobs.run_inline(indexer.SCAN_KIND,
-                                     lambda job: indexer._scan(job, r"R:\replays"))
+             mock.patch.object(identity, "replay_folders", return_value=[{"path": r"R:\replays"}]), \
+             mock.patch.object(indexer, "_replay_inventory", return_value=({}, ["blocked subtree"], False)):
+            record = jobs.run_inline(indexer.SCAN_KIND, indexer._scan)
 
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM games").fetchone()[0], 1)
         self.assertEqual(record["status"], "done")
         self.assertEqual(record["result"]["removed"], 0)
-        self.assertIn("traversal incomplete", record["result"]["warning"])
+        self.assertIn("blocked subtree", record["result"]["warning"])
         conn.close()
 
 
@@ -117,10 +113,11 @@ class ChangedReplayUploadTests(unittest.TestCase):
             kept.write_bytes(b"two")
 
             def scan():
-                return jobs.run_inline(indexer.SCAN_KIND,
-                                       lambda job: indexer._scan(job, str(replays)))
+                return jobs.run_inline(indexer.SCAN_KIND, indexer._scan)
 
-            with mock.patch.object(indexer, "DB_PATH", Path(folder) / "nucleome.db"),                  mock.patch("tracker.store.scan_pool.run", return_value=({"players": []}, None)):
+            with mock.patch.object(indexer, "DB_PATH", Path(folder) / "nucleome.db"), \
+                 mock.patch.object(identity, "_slippi_replay_folders", return_value=[str(replays)]), \
+                 mock.patch("tracker.store.scan_pool.run", return_value=({"players": []}, None)):
                 scan()
                 conn = indexer.connect()
                 try:
@@ -172,7 +169,7 @@ class ScanJobFailureTests(unittest.TestCase):
             self._wait(start())
 
     def test_replay_scan(self):
-        self._assert_fails_then_frees(indexer.SCAN_KIND, lambda: indexer.start_scan("R:/none"))
+        self._assert_fails_then_frees(indexer.SCAN_KIND, indexer.start_scan)
 
     def test_combo_scan(self):
         self._assert_fails_then_frees(combo_index.SCAN_KIND, combo_index.start_scan)

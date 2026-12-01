@@ -38,9 +38,28 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
   const [resettingVanilla, setResettingVanilla] = useState(false)
   const [replacement, setReplacement] = useState(null)
   const [replacementBusy, setReplacementBusy] = useState(false)
+  // The chosen costume has no portrait, so the backend renders one first (~20 s).
+  const [replacementRenders, setReplacementRenders] = useState(false)
+  // The install's own check (GET /install-portrait): it renders only when the costume
+  // has no portrait in its zip, as a standalone file or as an active alternate.
+  const rendersPortrait = async (zipPath) => {
+    try {
+      const check = await api.get(`/install-portrait?costumePath=${encodeURIComponent(zipPath)}`)
+      return check?.renders === true
+    } catch {
+      return false
+    }
+  }
   const [replacementError, setReplacementError] = useState('')
   const replacementFlight = useRef(false)
   const replacementGeneration = useRef(0)
+  // The fighter on screen NOW, for async work that finishes after a switch.
+  const shownFighter = useRef(selectedFighter?.name)
+  shownFighter.current = selectedFighter?.name
+  const isShownFighter = (name) => {
+    const shown = shownFighter.current
+    return !!shown && (shown === name || (isZeldaSheikName(shown) && isZeldaSheikName(name)))
+  }
 
   const cancelReplacement = () => {
     if (replacementFlight.current) return
@@ -79,6 +98,7 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
     try {
       const paired = costume.pairedNanaId ? storageCostumes.find(c => c.folder === costume.pairedNanaId) : null
       if (costume.pairedNanaId && !paired) throw new Error('The paired Nana costume is missing from the vault')
+      setReplacementRenders(await rendersPortrait(costume.zipPath))
       await api.post(`/replace-vanilla/${encodeURIComponent(replacement.fighter)}/${replacement.index}`, {
         version: replacement.version, costumePath: costume.zipPath, pairedCostumePath: paired?.zipPath,
       })
@@ -91,6 +111,7 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
     } finally {
       replacementFlight.current = false
       setReplacementBusy(false)
+      setReplacementRenders(false)
     }
   }
   const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 })
@@ -131,10 +152,13 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
   }, [selectedFighter])
 
   // Fetch BOTH Zelda and Sheik costume lists + team colors for the combined view.
+  // Like fetchMexCostumes, it drops what it fetched when Zelda/Sheik is no longer
+  // on screen by the time it arrives.
   const fetchPair = async (showLoading = false) => {
     if (showLoading) {
       setLoadingFighter(true)
     }
+    let stale = false
     try {
       const fetchOne = async (name, path, fallback) => {
         try {
@@ -155,6 +179,8 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
         fetchOne('Zelda', 'team-colors', EMPTY_TEAM),
         fetchOne('Sheik', 'team-colors', EMPTY_TEAM)
       ])
+      stale = !isShownFighter('Zelda')
+      if (stale) return
       setPairCostumes({ Zelda: zc.costumes || [], Sheik: sc.costumes || [] })
       setPairTeamColors({
         Zelda: { red: zt.red ?? null, blue: zt.blue ?? null, green: zt.green ?? null },
@@ -162,9 +188,11 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
       })
     } catch (err) {
       console.error('Failed to fetch Zelda/Sheik pair:', err)
-      setPairCostumes({ Zelda: [], Sheik: [] })
+      stale = !isShownFighter('Zelda')
+      if (!stale) setPairCostumes({ Zelda: [], Sheik: [] })
     } finally {
-      if (showLoading) {
+      // A stale fetch leaves the loading state to the fetch for the fighter now shown.
+      if (showLoading && (!stale || !shownFighter.current)) {
         setLoadingFighter(false)
         setTimeout(() => setDataReady(true), 50)
       }
@@ -224,18 +252,24 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
     }
   }
 
+  // A list that arrives after the user moved to another fighter (a Replace can
+  // take ~20 s while it renders a portrait) is dropped: it is not this panel's.
   const fetchMexCostumes = async (fighterName, showLoading = false) => {
     if (showLoading) {
       setLoadingFighter(true)
     }
+    let stale = false
     try {
       const data = await api.get(`/fighters/${encodeURIComponent(fighterName)}/costumes`)
-      setMexCostumes(data.costumes || [])
+      stale = !isShownFighter(fighterName)
+      if (!stale) setMexCostumes(data.costumes || [])
     } catch (err) {
       console.error('Failed to fetch MEX costumes:', err)
-      if (!err.data) setMexCostumes([])  // envelope errors keep the last good list
+      stale = !isShownFighter(fighterName)
+      if (!stale && !err.data) setMexCostumes([])  // envelope errors keep the last good list
     } finally {
-      if (showLoading) {
+      // A stale fetch leaves the loading state to the fetch for the fighter now shown.
+      if (showLoading && (!stale || !shownFighter.current)) {
         setLoadingFighter(false)
         // Small delay to let React render, then trigger cascade
         setTimeout(() => setDataReady(true), 50)
@@ -536,7 +570,7 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
       alert(`Batch remove completed:\n${successCount} removed, ${failCount} failed`)
     } else {
       playSound('boop')
-      console.log(`âœ“ Successfully removed ${successCount} costume(s)`)
+      console.log(`✓ Successfully removed ${successCount} costume(s)`)
     }
   }
 
@@ -731,7 +765,7 @@ export default function useCostumes({ fighters, storageCostumes, selectedFighter
   }
 
   return {
-    replacement, replacementBusy, replacementError, beginReplacement, cancelReplacement, replaceWithCostume,
+    replacement, replacementBusy, replacementRenders, replacementError, beginReplacement, cancelReplacement, replaceWithCostume,
     mexCostumes,
     refreshMexCostumes,
     loadingFighter,

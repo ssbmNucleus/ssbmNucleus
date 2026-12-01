@@ -9,12 +9,10 @@ the fix: the export's job record (core/jobs.py) is consulted before the copy,
 a verification step so a dead build can't finish as done, and clear errors
 (plus one retry) around the destination write.
 """
-from tests.paths import REPO
 import inspect
 import io
 import shutil
 import threading
-import uuid
 from pathlib import Path
 
 import pytest
@@ -403,22 +401,14 @@ class FakeProcess:
 
 
 @pytest.fixture
-def mex(monkeypatch):
+def mex(tmp_path):
     from mexcli import project
-    parent = REPO / 'app' / 'scratch' / 'mexcli-project-tests'
-    parent.mkdir(parents=True, exist_ok=True)
-    child = parent / str(uuid.uuid4())
-    child.mkdir()
-    try:
-        cli = child / 'mexcli.exe'
-        cli.write_bytes(b'')
-        proj = child / 'proj.mexproj'
-        proj.write_text('{}')
-        yield project, project.MexManager(str(cli), str(proj))
-    finally:
-        resolved = child.resolve()
-        if resolved.parent == parent.resolve() and resolved.name:
-            shutil.rmtree(resolved, ignore_errors=True)
+    # The test's own folder, not the checkout's app/scratch (issue 70).
+    cli = tmp_path / 'mexcli.exe'
+    cli.write_bytes(b'')
+    proj = tmp_path / 'proj.mexproj'
+    proj.write_text('{}')
+    return project, project.MexManager(str(cli), str(proj))
 
 
 def test_mexcli_project_error_json_with_exit_zero_raises(mex, monkeypatch):

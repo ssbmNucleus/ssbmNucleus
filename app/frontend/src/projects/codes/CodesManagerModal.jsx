@@ -22,6 +22,7 @@
  * rewrites codes.ini and recompiles codes.gct via `mexcli sync-codes`.
  * DiscUsageIndicator conventions: plain fetch, local busy state, no stores.
  */
+import { readSlippiPath } from '../../shared/config/gamePaths'
 import { useEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
@@ -85,7 +86,7 @@ export default function CodesManagerModal({ show, onClose }) {
     setMessage('')
     setDirty(false)
     try {
-      const slippiPath = localStorage.getItem('slippi_dolphin_path') || ''
+      const slippiPath = readSlippiPath() || ''
       const [proj, vault, dolphinRes, nucleusRes] = await Promise.all([
         // a project-codes failure is reported but must not block the vault/dolphin lists
         api.get('/codes/project').catch((err) => ({ error: err.message || 'Failed to read project codes' })),

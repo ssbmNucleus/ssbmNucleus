@@ -451,11 +451,22 @@ class MexManager:
                 logger.warning(f"{name} now has {missing} more costume(s) than {partner}, and the vanilla "
                                f"{vanilla_file} needed to pair them is unavailable")
                 continue
+            # The pad carries the vanilla portrait too: without one MexCLI saves it
+            # as `csp: null` and the export shows Mario's first portrait (issue 71).
+            try:
+                from core.active_portrait import slot_portrait
+                portrait = slot_portrait(partner, Path(vanilla_file).stem[4:6])
+            except Exception:  # noqa: BLE001 - padding must never fail the import itself
+                portrait = None
+            if portrait is None:
+                logger.warning(f"No vanilla portrait for the {partner} pad {vanilla_file}")
             fd, pad_zip = tempfile.mkstemp(suffix=".zip", prefix="nucleus_paired_")
             os.close(fd)
             try:
                 with zipfile.ZipFile(pad_zip, "w", zipfile.ZIP_DEFLATED) as archive:
                     archive.write(source, vanilla_file)
+                    if portrait is not None:
+                        archive.writestr("csp.png", portrait)
                 for _ in range(missing):
                     self._run_command("import-costume", str(self.project_path), partner, pad_zip)
                     added.append({'fighter': partner, 'costume': vanilla_file, 'pairs_with': name})
