@@ -59,11 +59,10 @@ import sys
 
 # reuse the verified GX decoders from plss_ball_probe / texture_recolor
 _HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
-sys.path.insert(0, os.path.dirname(os.path.dirname(_HERE)))  # backend/ for the shared.rendering imports
+if not __package__:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(_HERE)))
 
-from datprobe import gx_image_size  # noqa: E402  (shared/rendering is on path via _HERE)
+from shared.rendering.datprobe import gx_image_size  # noqa: E402
 from shared.rendering.gx_texels import dominant_hue  # noqa: E402  (backend/ is on path too)
 
 DATA_START = 0x20
@@ -117,7 +116,7 @@ class _Tlut:
 def decode_texgroup_image(data, img, tlut=None):
     """Decode one HSD_PSTexGroup image via datprobe's proven decoder.
     Returns [h][w] RGBA rows."""
-    from datprobe import decode_image as _dp_decode
+    from shared.rendering.datprobe import decode_image as _dp_decode
     return _dp_decode(img, tlut)
 
 
@@ -331,7 +330,7 @@ def print_table(report):
 
 
 def export_pngs(path, out_dir, groups, data, want_groups=None):
-    from datprobe import save_png
+    from shared.rendering.datprobe import save_png
     os.makedirs(out_dir, exist_ok=True)
     base = os.path.splitext(os.path.basename(path))[0]
     n = 0

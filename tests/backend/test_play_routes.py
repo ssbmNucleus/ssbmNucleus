@@ -3,8 +3,13 @@ that starts a program or changes the shelf, ids that are only looked up, covers,
 from tests.paths import BACKEND
 from concurrent.futures import ThreadPoolExecutor
 import errno
+from hashlib import sha256
+import hmac
 import io
+import json
 import os
+import secrets
+import socket
 from pathlib import Path
 import sys
 import threading
@@ -48,10 +53,10 @@ def web(play):
 
 
 def _entry(name='Test game', **fields):
-    entry_id, folder = shelf.reserve()
-    (folder / shelf.DISC_FILE).write_bytes(b'disc')
-    return shelf.add({'id': entry_id, 'name': name, 'disc': {'kind': 'owned'},
-                      'targets': {'mu': {'available': True}}, 'engine': 'source', **fields})
+    entry_id, _ = shelf.reserve()
+    return shelf.add({'id': entry_id, 'name': name, 'disc': {'kind': 'retail'},
+                      'origin': {'kind': 'project'}, 'projectKey': entry_id,
+                      'targets': {'mu': {'available': True}}, **fields})
 
 
 def test_the_shelf(web):
@@ -64,6 +69,480 @@ def test_the_shelf(web):
     assert data['running'] is None
     expected_support = None if sys.platform == 'linux' else sys.platform == 'win32'
     assert data['platform']['supported'] is expected_support
+
+
+def _portrait_png(color, size=(544, 752)):
+    from PIL import Image
+
+    data = io.BytesIO()
+    Image.new('RGBA', size, color).save(data, format='PNG')
+    return data.getvalue()
+
+
+def _installed_skin(root, *, on_disc=None, legacy=False):
+    dat = b'installed fox model'
+    model = root / 'assets' / 'forest-fox' / 'costume.dat'
+    model.parent.mkdir(parents=True)
+    model.write_bytes(dat)
+    before = _portrait_png('green', (136, 188))
+    old = model.parent / 'companions/csp.png'
+    old.parent.mkdir()
+    old.write_bytes(before)
+    row = {
+        'id': 'forest-fox', 'name': 'Forest Fox', 'kind': 'character_costume',
+        'target_path': 'PlFxGr.dat', 'costume': 'Green', 'sha256': sha256(dat).hexdigest(),
+        'stored_path': model.relative_to(root).as_posix(), 'companions': [
+            {'kind': 'csp', 'sha256': sha256(before).hexdigest(), 'stored_path': old.relative_to(root).as_posix()},
+            {'kind': 'stock', 'stored_path': 'stock.png', 'sha256': '0' * 64},
+        ],
+    }
+    if on_disc is not None:
+        on_disc.write_bytes(b'header' + dat + b'end')
+        row.update(source={'kind': 'disc'}, disc={'path': str(on_disc), 'offset': 6, 'length': len(dat)})
+        model.unlink()
+    state = {
+        'schema_version': 1,
+        'catalog': {'schema_version': 1, 'assets': [row, {'kind': 'stage_skin', 'id': 'stage'}]},
+        'profile': {'schema_version': 1, 'enabled': True, 'selections': {'PlFxGr.dat': 'forest-fox'}, 'generation': 7},
+        'disc_scans': [{'path': 'fixture.iso'}],
+    }
+    shelf.write_json(root / 'catalog.json', state['catalog'])
+    shelf.write_json(root / 'profile.json', state['profile'])
+    if not legacy:
+        shelf.write_json(root / 'state.json', state)
+    return state, before
+
+
+def _portrait_auth(token, route):
+    nonce = secrets.token_hex(32)
+    signed = hmac.digest(token.encode(), f'request\n{nonce}\n{route}'.encode(), 'sha256').hex()
+    return {'X-Nucleus-Portrait-Token': signed, 'X-Nucleus-Portrait-Nonce': nonce}
+
+
+def test_game_portrait_link_is_scoped_to_one_loopback_launch(play, tmp_path, monkeypatch):
+    from play import costume_portraits, portrait_link
+
+    root = play / 'CosmeticMods'
+    state, before = _installed_skin(root)
+    library = tmp_path / 'poses'
+    fox = library / 'Fox'
+    fox.mkdir(parents=True)
+    for pose in ('Standing', 'Dash', 'Dash__viewer'):
+        (fox / f'{pose}.yml').write_text('frame: 1', encoding='utf-8')
+    monkeypatch.setattr(costume_portraits, 'poses_root', lambda: library)
+    vault = tmp_path / 'storage/Fox/original.png'
+    vault.parent.mkdir(parents=True)
+    vault.write_bytes(before)
+    skin = state['catalog']['assets'][0]
+    model_hash = skin['sha256']
+    preview = _portrait_png('blue')
+    rendered = []
+
+    def render(model, character, pose, *, paired_dat, pose_path=None):
+        assert model.read_bytes() == b'installed fox model'
+        assert character == 'Fox'
+        assert paired_dat is None
+        if pose:
+            assert pose_path != fox / 'Dash.yml' and pose_path.read_bytes() == b'frame: 1'
+        rendered.append(pose)
+        return preview, pose or 'Default'
+
+    monkeypatch.setattr(costume_portraits, 'render_model_preview', render)
+    token = 'a' * 64
+
+    def auth(route):
+        return _portrait_auth(token, route)
+
+    web = portrait_link._application('retail', token, threading.Event()).test_client()
+    listing, retake = '/poses/forest-fox', '/retake/forest-fox'
+    local = {'base_url': 'http://127.0.0.1:5001'}
+    payload = {'modelHash': model_hash, 'pose': 'Dash'}
+    assert web.get(listing, **local).status_code == 401
+    assert web.post(retake, json=payload, **local).status_code == 401
+    assert web.get(listing, headers=auth(listing), **local,
+                   environ_overrides={'REMOTE_ADDR': '192.0.2.1'}).status_code == 403
+    assert web.post(retake, headers=auth(retake), json=payload, **local,
+                    environ_overrides={'REMOTE_ADDR': '192.0.2.1'}).status_code == 403
+    assert web.get(listing, headers=auth(listing), base_url='http://example.invalid').status_code == 403
+    assert web.get(listing, headers={**auth(listing), 'Origin': 'https://example.invalid'}, **local).status_code == 403
+    assert web.get('/api/play/shelf', headers=auth('/api/play/shelf'), **local).status_code == 404
+    assert web.get('/poses/unknown', headers=auth('/poses/unknown'), **local).status_code == 404
+    assert web.post('/retake/unknown', headers=auth('/retake/unknown'), json=payload, **local).status_code == 404
+    headers = auth(listing)
+    listed = web.get(listing, headers=headers, **local)
+    nonce = headers['X-Nucleus-Portrait-Nonce']
+    proof = hmac.digest(token.encode(), f'response\n{nonce}\n{listing}'.encode(), 'sha256').hex()
+    assert listed.headers['X-Nucleus-Portrait-Proof'] == proof
+    assert listed.headers['Cache-Control'] == 'no-store'
+    assert web.get(listing, headers=auth(listing), **local).headers['X-Nucleus-Portrait-Proof'] != proof
+    wrong_route = web.get('/poses/unknown', headers=headers, **local)
+    assert wrong_route.status_code == 401 and 'X-Nucleus-Portrait-Proof' not in wrong_route.headers
+    assert web.get(listing, headers={'X-Nucleus-Portrait-Token': token}, **local).status_code == 401
+    assert listed.json == {
+        'poses': [None, 'Dash', 'Standing'], 'modelHash': model_hash,
+    }
+    for pose in ('unknown', 'Dash__viewer', '../Dash'):
+        assert web.post(retake, headers=auth(retake), json={**payload, 'pose': pose}, **local).status_code == 404
+    assert web.post(retake, headers=auth(retake), json={**payload, 'modelHash': 'changed'}, **local).status_code == 409
+    assert rendered == []
+    response = web.post(retake, headers=auth(retake), json=payload, **local)
+    assert response.status_code == 200 and response.mimetype == 'image/png'
+    from PIL import Image
+
+    with Image.open(io.BytesIO(response.data)) as image:
+        assert image.size == (136, 188)
+        assert image.getpixel((20, 20)) == (0, 0, 255, 255)
+    assert web.post(retake, headers=auth(retake), json={**payload, 'pose': None}, **local).status_code == 200
+    (fox / 'Dash.yml').unlink()
+    assert web.post(retake, headers=auth(retake), json=payload, **local).status_code == 404
+    assert rendered == ['Dash', None]
+    assert vault.read_bytes() == before
+    assert shelf.read_json(root / 'state.json', {}) == state  # The live game publishes the prepared PNG.
+
+
+def test_game_portrait_session_closes_and_rotates_credentials(play):
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, ProxyHandler, build_opener
+
+    from play import portrait_link
+
+    opener = build_opener(ProxyHandler({}))
+    with portrait_link.open_session('retail') as first:
+        url = f"http://127.0.0.1:{first[portrait_link.PORT_ENV]}/poses/unknown"
+        request = Request(url, headers=_portrait_auth(first[portrait_link.TOKEN_ENV], '/poses/unknown'))
+        with pytest.raises(HTTPError) as error:
+            opener.open(request, timeout=2)
+        assert error.value.code == 404
+    with pytest.raises(URLError):
+        opener.open(request, timeout=2)
+    with portrait_link.open_session('retail') as second:
+        assert second[portrait_link.TOKEN_ENV] != first[portrait_link.TOKEN_ENV]
+
+
+def test_game_portrait_listener_caps_workers_and_times_out_slow_headers(play, monkeypatch):
+    from contextlib import ExitStack
+    from play import portrait_link
+
+    released_slot = threading.Event()
+    handle = portrait_link._PortraitServer.process_request_thread
+
+    def handle_and_signal(server, connection, address):
+        handle(server, connection, address)
+        released_slot.set()
+
+    monkeypatch.setattr(portrait_link, 'READ_DEADLINE', 0.7)
+    monkeypatch.setattr(portrait_link._PortraitServer, 'process_request_thread', handle_and_signal)
+    with portrait_link.open_session('retail') as credentials, ExitStack() as sockets:
+        address = ('127.0.0.1', int(credentials[portrait_link.PORT_ENV]))
+        held = [sockets.enter_context(socket.create_connection(address, timeout=2))
+                for _ in range(portrait_link.MAX_CONNECTIONS)]
+        for connection in held:
+            connection.sendall(b'GET /poses/unknown HTTP/1.1\r\n')
+        overflow = sockets.enter_context(socket.create_connection(address, timeout=0.4))
+        try:
+            assert overflow.recv(1) == b''
+        except ConnectionResetError:
+            pass
+        stop = threading.Event()
+
+        def trickle():
+            while not stop.wait(0.08):
+                try:
+                    held[0].sendall(b'X')
+                except OSError:
+                    return
+
+        # Continuous input keeps an idle timeout from expiring.
+        sender = threading.Thread(target=trickle)
+        sender.start()
+        try:
+            held[0].settimeout(3)
+            with held[0].makefile('rb') as response:
+                response.read()
+        finally:
+            stop.set()
+            sender.join()
+        assert released_slot.wait(timeout=2)
+        with socket.create_connection(address, timeout=2) as released:
+            released.sendall(b'GET /poses/unknown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+            assert b' 401 ' in released.recv(1024)
+
+
+def test_game_portrait_connection_accepted_before_revocation_is_refused(play, monkeypatch):
+    from play import portrait_link
+
+    accepted = threading.Event()
+    handler = portrait_link._PortraitServer.process_request_thread
+
+    def signal_accept(server, connection, address):
+        accepted.set()
+        handler(server, connection, address)
+
+    monkeypatch.setattr(portrait_link._PortraitServer, 'process_request_thread', signal_accept)
+    with portrait_link.open_session('retail') as credentials:
+        port = int(credentials[portrait_link.PORT_ENV])
+        connection = socket.create_connection(('127.0.0.1', port), timeout=2)
+        assert accepted.wait(timeout=1)
+    with connection:
+        route = '/poses/unknown'
+        headers = _portrait_auth(credentials[portrait_link.TOKEN_ENV], route)
+        lines = [f'GET {route} HTTP/1.1', f'Host: 127.0.0.1:{port}']
+        connection.sendall(('\r\n'.join(lines + [f'{k}: {v}' for k, v in headers.items()]) +
+                            '\r\n\r\n').encode())
+        with connection.makefile('rb') as stream:
+            response = stream.read()
+        assert b' 401 ' in response and b'X-Nucleus-Portrait-Proof:' not in response
+
+
+@pytest.mark.parametrize('swap_before_open', [True, False])
+def test_game_portrait_uses_one_safe_pose_read(play, tmp_path, monkeypatch, swap_before_open):
+    from play import costume_portraits, portrait_link
+
+    state, _ = _installed_skin(play / 'CosmeticMods')
+    library = tmp_path / 'library'
+    fox = library / 'Fox'
+    fox.mkdir(parents=True)
+    original = fox / 'Dash.yml'
+    original.write_bytes(b'frame: 1')
+    outside = tmp_path / 'outside.yml'
+    outside.write_bytes(b'frame: 999')
+    link = fox / 'swap'
+    try:
+        link.symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f'Symlinks unavailable: {error}')
+    monkeypatch.setattr(costume_portraits, 'poses_root', lambda: library)
+
+    if swap_before_open:
+        open_file = os.open
+
+        def swap_then_open(path, *args, **kwargs):
+            if path == original or path == original.name:
+                link.replace(original)
+            return open_file(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, 'open', swap_then_open)
+
+    def render(model, character, pose, *, paired_dat, pose_path):
+        assert not swap_before_open, 'the swapped file must never reach the renderer'
+        link.replace(original)
+        assert pose_path.read_bytes() == b'frame: 1'
+        return _portrait_png('blue'), pose
+
+    monkeypatch.setattr(costume_portraits, 'render_model_preview', render)
+    token = 'd' * 64
+    web = portrait_link._application('retail', token, threading.Event()).test_client()
+    route = '/retake/forest-fox'
+    response = web.post(route, base_url='http://127.0.0.1:5001', headers=_portrait_auth(token, route),
+                        json={'pose': 'Dash', 'modelHash': state['catalog']['assets'][0]['sha256']})
+    assert response.status_code == (404 if swap_before_open else 200)
+
+
+def test_game_portrait_checks_pose_directory_during_open(play, tmp_path, monkeypatch):
+    from play import costume_portraits
+
+    state, _ = _installed_skin(play / 'CosmeticMods')
+    library = tmp_path / 'library'
+    fox = library / 'Fox'
+    fox.mkdir(parents=True)
+    original = fox / 'Dash.yml'
+    original.write_bytes(b'frame: 1')
+    outside = tmp_path / 'other'
+    outside.mkdir()
+    (outside / original.name).write_bytes(b'frame: 999')
+    link = library / 'swap'
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f'Symlinks unavailable: {error}')
+    monkeypatch.setattr(costume_portraits, 'poses_root', lambda: library)
+    before = Path.lstat
+    open_file = os.open
+    saved = library / 'saved'
+
+    def swap_then_stat(path):
+        if path == original:
+            fox.rename(saved)
+            link.rename(fox)
+        return before(path)
+
+    def open_then_restore(path, *args, **kwargs):
+        descriptor = open_file(path, *args, **kwargs)
+        if path == original:
+            # Windows can follow the link. Restore the directory before
+            # validation, so only inspecting the opened handle can reject it.
+            fox.rename(link)
+            saved.rename(fox)
+        return descriptor
+
+    catalog = costume_portraits.Catalog('retail')
+    monkeypatch.setattr(Path, 'lstat', swap_then_stat)
+    monkeypatch.setattr(os, 'open', open_then_restore)
+    with pytest.raises(FileNotFoundError):
+        catalog._read_pose(state['catalog']['assets'][0], 'Dash')
+
+
+def test_game_portrait_paired_climbers_offer_only_default(play, tmp_path, monkeypatch):
+    from play import costume_portraits, portrait_link
+
+    root = play / 'CosmeticMods'
+    state, _ = _installed_skin(root)
+    popo = state['catalog']['assets'][0]
+    popo.update(target_path='PlPpNr.dat', partner='nana')
+    state['catalog']['assets'].append({**popo, 'id': 'nana', 'target_path': 'PlNnNr.dat', 'partner': popo['id']})
+    shelf.write_json(root / 'state.json', state)
+    library = tmp_path / 'library'
+    folder = library / costume_portraits.pose_character_key('Ice Climbers')
+    folder.mkdir(parents=True)
+    (folder / 'Dash.yml').write_bytes(b'frame: 1')
+    monkeypatch.setattr(costume_portraits, 'poses_root', lambda: library)
+    token = 'c' * 64
+    web = portrait_link._application('retail', token, threading.Event()).test_client()
+    listing, retake = '/poses/forest-fox', '/retake/forest-fox'
+    local = {'base_url': 'http://127.0.0.1:5001'}
+    assert web.get(listing, headers=_portrait_auth(token, listing), **local).json['poses'] == [None]
+    assert web.post(retake, headers=_portrait_auth(token, retake), **local,
+                    json={'modelHash': popo['sha256'], 'pose': 'Dash'}).status_code == 404
+
+
+def test_unlocked_retake_publishes_the_reviewed_portrait_in_the_client_catalog(web, play, tmp_path, monkeypatch):
+    root = play / 'CosmeticMods'
+    state, before = _installed_skin(root)
+    base = '/api/play/shelf/retail/skins'
+    reply = web.get(base)
+    assert reply.status_code == 200
+    assert reply.json['skins'] == [{
+        'id': 'forest-fox', 'name': 'Forest Fox', 'character': 'Fox', 'slot': 'Green',
+        'active': True, 'portrait': sha256(before).hexdigest(), 'poseName': None,
+    }]
+    from PIL import Image
+    from play import costume_portraits, project
+
+    monkeypatch.setattr(project, '_client_process_running', lambda: False)
+    library = tmp_path / 'poses'
+    (library / 'Fox').mkdir(parents=True)
+    (library / 'Fox/Turn.yml').write_bytes(b'frame: 2')
+    monkeypatch.setattr(costume_portraits, 'poses_root', lambda: library)
+    rendered = _portrait_png('orange')
+
+    def render(path, character, pose, **options):
+        assert path.name == 'PlFxGr.dat' and path.read_bytes() == b'installed fox model'
+        assert character == 'Fox' and pose == 'Turn'
+        return rendered, pose
+
+    monkeypatch.setattr(costume_portraits, 'render_model_preview', render)
+    path = base + '/forest-fox/portrait'
+    assert web.get(path).data == before
+    assert web.post(path, json={'poseName': 'Turn'}).status_code == 403
+    preview = web.post(path, json={'poseName': 'Turn'}, headers=WINDOW)
+    assert preview.status_code == 200 and preview.json['poseName'] == 'Turn'
+    assert json.loads((root / 'state.json').read_text()) == state
+    keep = {'action': 'apply', 'poseName': 'Turn', 'imageData': preview.json['dataUri'],
+            'revision': preview.json['revision']}
+
+    def locked_catalog(*args, **kwargs):
+        raise PermissionError('fixture state.json is locked')
+
+    with monkeypatch.context() as failed_write:
+        failed_write.setattr(shelf, 'write_json', locked_catalog)
+        assert web.post(path, json=keep, headers=WINDOW).status_code == 500
+        assert web.get(path).data == before
+        assert json.loads((root / 'state.json').read_text()) == state
+
+    kept = web.post(path, json=keep, headers=WINDOW)
+    assert kept.status_code == 200
+    written = json.loads((root / 'state.json').read_text())
+    assert written['profile'] == {**state['profile'], 'generation': 8}
+    assert written['disc_scans'] == state['disc_scans']
+    row = written['catalog']['assets'][0]
+    old_row = state['catalog']['assets'][0]
+    assert {**row, 'companions': old_row['companions']} == old_row
+    assert row['companions'][1:] == old_row['companions'][1:]
+    portrait = row['companions'][0]
+    png = (root / portrait['stored_path']).read_bytes()
+    assert sha256(png).hexdigest() == portrait['sha256'] == kept.json['portrait']
+    assert portrait['stored_path'].endswith(f"csp-{portrait['sha256'][:16]}.png")
+    with Image.open(io.BytesIO(png)) as image:
+        assert image.size == (136, 188) and image.getpixel((25, 25)) == (255, 165, 0, 255)
+    assert web.get(path).data == png
+    assert web.get(base).json['skins'][0]['poseName'] == 'Turn'
+    assert web.post(path, json=keep, headers=WINDOW).status_code == 409
+    assert json.loads((root / 'catalog.json').read_text()) == written['catalog']
+
+
+def test_retired_disc_cards_and_skins_are_hidden_and_preserved(web, play):
+    active = _entry(name='Exported project')
+    disc_rows = []
+    for origin, how in (('export', 'linked'), ('export', 'copied'), ('patch', 'built'), ('bundle', 'built')):
+        entry_id, folder = shelf.reserve()
+        (folder / 'disc.iso').write_bytes(b'fixture disc')
+        disc_rows.append({'id': entry_id, 'name': f'{origin} {how}', 'origin': {'kind': origin},
+                          'disc': {'kind': 'owned', 'how': how}, 'engine': 'compat',
+                          'targets': {'mu': {'available': True}, 'dolphin': {'available': True}}})
+    manifest = play / shelf.SHELF_FILE
+    stored = json.loads(manifest.read_text(encoding='utf-8'))
+    stored['entries'].extend(disc_rows)
+    shelf.write_json(manifest, stored)
+    manifest_before = manifest.read_bytes()
+
+    root = shelf.project_profile(active) / 'CosmeticMods'
+    source = play / 'old-costume-pack.iso'
+    state, portrait = _installed_skin(root)
+    state['catalog']['assets'].append({
+        'id': 'disc-fox', 'name': 'Disc Fox', 'kind': 'character_costume', 'target_path': 'PlFxNr.dat',
+        'source': {'kind': 'disc'}, 'disc': {'path': str(source), 'offset': 6, 'length': 4},
+    })
+    source.write_bytes(b'fixture disc skin')
+    shelf.write_json(root / 'state.json', state)
+    catalog_before = (root / 'state.json').read_bytes()
+
+    reply = web.get('/api/play/shelf')
+    assert reply.status_code == 200
+    assert [row['id'] for row in reply.json['entries']] == ['retail', 'vanilla', active['id']]
+    assert manifest.read_bytes() == manifest_before
+    for row in disc_rows:
+        entry_id = row['id']
+        assert web.post(f'/api/play/launch/{entry_id}', headers=WINDOW).status_code == 404
+        assert web.delete(f'/api/play/shelf/{entry_id}', headers=WINDOW).status_code == 404
+        shelf.discard(entry_id)  # Interrupted job cleanup also leaves the old files alone.
+        assert (play / 'games' / entry_id / 'disc.iso').read_bytes() == b'fixture disc'
+
+    base = f"/api/play/shelf/{active['id']}/skins"
+    assert [row['id'] for row in web.get(base).json['skins']] == ['forest-fox']
+    assert web.get(base + '/forest-fox/portrait').data == portrait
+    path = base + '/disc-fox/portrait'
+    assert web.get(path).status_code == 404
+    assert web.post(path, json={'action': 'model'}, headers=WINDOW).status_code == 404
+    assert (root / 'state.json').read_bytes() == catalog_before
+    assert source.read_bytes() == b'fixture disc skin'
+
+    assert web.patch(f"/api/play/shelf/{active['id']}", json={'name': 'Renamed'}, headers=WINDOW).status_code == 200
+    assert json.loads(manifest.read_text(encoding='utf-8'))['entries'][1:] == disc_rows
+
+
+@pytest.mark.parametrize('source', ['artifactId', 'patchId', 'bundleId'])
+def test_shelf_add_refuses_retired_disc_sources_in_json_and_multipart(web, play, source):
+    url = '/api/play/shelf/add'
+    assert web.post(url, json={source: 'test'}, headers=WINDOW).status_code == 400
+    assert web.post(url, json={'project': 'current', source: 'test'}, headers=WINDOW).status_code == 400
+    assert web.post(url, data={'project': 'current', source: 'test'},
+                    content_type='multipart/form-data', headers=WINDOW).status_code == 400
+    assert not (play / shelf.SHELF_FILE).exists()
+
+
+def test_project_export_route_accepts_a_chosen_cover(web, monkeypatch):
+    from PIL import Image
+    from play import project
+
+    calls = []
+    monkeypatch.setattr(project, 'start', lambda **fields: calls.append(fields) or 'export-job')
+    png = _portrait_png('green', (64, 32))
+    reply = web.post('/api/play/shelf/add', headers=WINDOW, content_type='multipart/form-data',
+                     data={'project': 'current', 'name': 'Project', 'cover': (io.BytesIO(png), 'cover.png')})
+    assert reply.json == {'success': True, 'job_id': 'export-job'}
+    assert calls[0]['name'] == 'Project'
+    with Image.open(io.BytesIO(calls[0]['cover'])) as image:
+        assert image.format == 'PNG' and image.size == (64, 32)
 
 
 def test_the_shelf_names_a_recorded_disc_that_is_gone(web, monkeypatch, tmp_path):
@@ -615,7 +1094,7 @@ def test_launching_says_what_is_missing(web, monkeypatch, tmp_path):
     assert web.post('/api/play/launch/retail', json={'target': 'wii'}, headers=WINDOW).status_code == 400
     monkeypatch.setattr(client, 'supported', lambda: False)
     reply = web.post('/api/play/launch/retail', json={}, headers=WINDOW)
-    assert reply.status_code == 400 and reply.get_json()['error'] == 'Nucleus Unlocked runs on Windows and Linux only for now.'
+    assert reply.status_code == 400 and reply.get_json()['error'] == client.UNSUPPORTED
 
 
 def test_launching_starts_the_verified_game(web, monkeypatch, tmp_path):
@@ -812,9 +1291,19 @@ def _replay(tmp_path, name='Game_20261122T235023.slp'):
     return path
 
 
-def test_watching_a_tracker_replay_in_melee_unlocked(web, monkeypatch, tmp_path, indexed):
+@pytest.mark.parametrize('supports_speed, speed, expected_speed', [
+    (True, '0.2', '0.2'),
+    (True, 1.0, '1'),
+    (True, None, None),
+    (False, '0.2', None),
+], ids=['selected-speed', 'numeric-speed', 'default-speed', 'older-client'])
+def test_watching_a_tracker_replay_in_melee_unlocked(web, monkeypatch, tmp_path, indexed,
+                                                   supports_speed, speed, expected_speed):
     monkeypatch.setattr(client, 'supported', lambda: True)
     folder = fake_client(tmp_path / 'MU').resolve()
+    if not supports_speed:
+        exe = client.executable(folder)
+        exe.write_bytes(exe.read_bytes().replace(b'--replay-speed', b''))
     use_installed_client(monkeypatch, folder)
     status = web.get('/api/play/replay').get_json()
     assert status['available'] is False and 'SysPlayback' in status['reason']
@@ -824,7 +1313,10 @@ def test_watching_a_tracker_replay_in_melee_unlocked(web, monkeypatch, tmp_path,
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
     monkeypatch.setattr(launch, 'check_retail_iso', lambda iso: None)
-    assert web.get('/api/play/replay').get_json() == {'success': True, 'available': True, 'reason': None}
+    assert web.get('/api/play/replay').get_json() == {
+        'success': True, 'available': True, 'reason': None,
+        'replay_speeds': ['1', '0.5', '0.25', '0.2', '0.1'] if supports_speed else [],
+    }
 
     replay = _replay(tmp_path)
     indexed.paths.add(str(replay))
@@ -841,7 +1333,10 @@ def test_watching_a_tracker_replay_in_melee_unlocked(web, monkeypatch, tmp_path,
             return 4                         # the viewer was closed
     monkeypatch.setattr(launch, 'start', lambda command: started.append(command) or Done())
     monkeypatch.setattr(launch, 'find_successor', lambda *a: None)
-    reply = web.post('/api/play/replay', json={'path': str(replay)}, headers=WINDOW)
+    body = {'path': str(replay)}
+    if speed is not None:
+        body['speed'] = speed
+    reply = web.post('/api/play/replay', json=body, headers=WINDOW)
     assert reply.status_code == 200, reply.get_json()
     job_id = reply.get_json()['job_id']
     deadline = time.time() + 10
@@ -855,12 +1350,29 @@ def test_watching_a_tracker_replay_in_melee_unlocked(web, monkeypatch, tmp_path,
     args = command.args
     assert args[0] == str(folder / 'melee_source.exe') and command.replay is True
     assert args[args.index('--replay') + 1] == str(replay)
+    assert args[args.index('--iso') + 1] == str(iso)
+    assert not any(arg.startswith('--mod-') for arg in args)
     assert args[args.index('--sys-dir') + 1] == str(folder / 'SysPlayback')
     assert args[args.index('--replay-dir') + 1] == str(work / 'Replays')
     assert args[args.index('--fighters-dir') + 1] == 'none' and '--no-dialogs' in args
+    if expected_speed is None:
+        assert '--replay-speed' not in args
+    else:
+        assert args[args.index('--replay-speed') + 1] == expected_speed
     assert indexed.checked == [str(replay)] and indexed.closed == 1
     assert sorted(p.name for p in (work / 'Replays').iterdir()) == ['notes.txt']    # old recordings cleared
     assert launch.running_entry() is None
+
+
+@pytest.mark.parametrize('speed', [0, 0.3, 2, '0.2x', '--hidden', True, None, ['0.2']])
+def test_invalid_replay_speed_is_refused_before_launch(web, monkeypatch, speed):
+    def unexpected_launch(*args, **kwargs):
+        pytest.fail('Invalid speed reached the launcher')
+
+    monkeypatch.setattr(launch, 'watch_replay', unexpected_launch)
+    reply = web.post('/api/play/replay', json={'path': 'Game.slp', 'speed': speed}, headers=WINDOW)
+    assert reply.status_code == 400
+    assert reply.get_json()['error'] == 'Choose a supported replay speed.'
 
 
 def test_only_an_indexed_local_replay_is_watched(web, monkeypatch, tmp_path, indexed):

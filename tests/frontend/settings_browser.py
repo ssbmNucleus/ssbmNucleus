@@ -1,7 +1,7 @@
 """Exercise the built desktop renderer with a fake Electron bridge and loopback fixtures.
 
 Run against a build with VITE_PLAY_PREVIEW=1 and VITE_ASSISTANT_PREVIEW=1:
-    python tests/frontend/settings_browser.py <bundle-directory> [--picture <output.png>]
+    python tests/frontend/settings_browser.py <bundle-directory> [--picture <output.png>] [--ai-picture <output.png>]
 """
 import argparse
 import functools
@@ -80,7 +80,7 @@ ACTIONS = {
 }
 
 
-def run(browser, origin, picture):
+def run(browser, origin, picture, ai_picture=None):
     context = browser.new_context(viewport={'width': 1240, 'height': 1060}, reduced_motion='reduce')
     context.add_init_script("""(() => {
       localStorage.setItem('nucleus_app_mode', localStorage.getItem('nucleus_app_mode') || 'nucleus')
@@ -598,9 +598,13 @@ def run(browser, origin, picture):
     assert_destination('general')
 
     mode_menu.get_by_role('button', name='Tracker', exact=True).click()
-    for label in ['Combo Video', 'AI']:  # Tracker's unreleased coach and Combo Video
-        expect(header.get_by_role('button', name=label, exact=True)).to_have_count(0)
-    header.get_by_role('button', name='Tournaments', exact=True).click()
+    expect(header.get_by_role('button', name='Combo Video', exact=True)).to_be_visible()
+    header.get_by_role('button', name='AI', exact=True).click()
+    expect(page.get_by_role('heading', name='Ask about your replays and stats')).to_be_visible()
+    expect(page.get_by_role('button', name='Link Patreon', exact=True)).to_be_visible()
+    if ai_picture:
+        page.screenshot(path=str(ai_picture), animations='disabled')
+    header.get_by_role('button', name='Lucky Stats', exact=True).click()
     page.get_by_role('button', name='Link start.gg', exact=True).click()
     assert_destination('tournaments')
     header.get_by_role('button', name='Replays', exact=True).click()
@@ -854,6 +858,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bundle', type=Path)
     parser.add_argument('--picture', type=Path)
+    parser.add_argument('--ai-picture', type=Path)
     parser.add_argument('--games-picture', type=Path)
     parser.add_argument('--crash-picture', type=Path)
     parser.add_argument('--channel', default='chrome')
@@ -864,7 +869,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = playwright.chromium.launch(channel=args.channel, args=['--disable-background-networking'])
         try:
-            run(browser, f'http://127.0.0.1:{server.server_port}', args.picture)
+            run(browser, f'http://127.0.0.1:{server.server_port}', args.picture, args.ai_picture)
             run_play_compatibility(browser, f'http://127.0.0.1:{server.server_port}',
                                    args.games_picture, args.crash_picture)
         finally:

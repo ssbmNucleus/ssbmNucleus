@@ -321,6 +321,22 @@ def _menu_ref_derivations():
     return {t for t in threading.enumerate() if t.name == 'menu-refs-derive'}
 
 
+@pytest.fixture
+def isolated_viewer_folders():
+    """Both viewer creation and cleanup must see the same folder registry."""
+    from core.viewer_tools import viewer_folders, viewer_folders_lock
+
+    with viewer_folders_lock:
+        previous = viewer_folders.copy()
+        viewer_folders.clear()
+    try:
+        yield
+    finally:
+        with viewer_folders_lock:
+            viewer_folders.clear()
+            viewer_folders.update(previous)
+
+
 @pytest.fixture(autouse=True)
 def open_project_is_per_test(monkeypatch):
     """The open project (core.state) is a module global. Tests that opened one
@@ -436,10 +452,12 @@ def no_real_slippi_account(monkeypatch):
     """play.accounts looks for the Slippi Launcher's user.json, which on a developer's machine is
     their real account file and holds its play key. No test reads it or copies it into a temp
     folder: every test starts with no Slippi Launcher file, and one that needs an account points
-    `launcher_user_file` at a made-up file of its own.
+    `launcher_user_files` at made-up files of its own.
     """
     from play import accounts
-    monkeypatch.setattr(accounts, 'launcher_user_file', lambda: None)
+    launcher_user_files = accounts.launcher_user_files
+    monkeypatch.setattr(accounts, 'launcher_user_files', lambda: [])
+    return launcher_user_files
 
 
 @pytest.fixture(autouse=True)
@@ -609,7 +627,7 @@ def dual_backend(request, tmp_path, monkeypatch):
 #: test_play_linux.py hands each rule its platform instead, and is not one of them.
 _WINDOWS_CLIENT_TESTS = frozenset({
     'test_play_adding', 'test_play_client_feed', 'test_play_launch', 'test_play_managed', 'test_play_routes',
-    'test_play_routing', 'test_play_shelf',
+    'test_play_shelf',
 })
 
 

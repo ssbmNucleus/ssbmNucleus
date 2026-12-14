@@ -21,11 +21,11 @@ on wide fan-outs.
 """
 import json
 import os
+from pathlib import Path
 
 import modal
 
-# analyzer_v2.py sits next to this script (tools/rank-baselines/).
-HERE = os.path.dirname(os.path.abspath(__file__))
+ANALYZER = Path(__file__).resolve().parents[2] / "app/backend/tracker/stats/analyzer.py"
 
 HF_API = "https://huggingface.co/api/datasets/erickfm/melee-ranked-replays/tree/main/"
 HF_DL = "https://huggingface.co/datasets/erickfm/melee-ranked-replays/resolve/main/"
@@ -42,7 +42,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install("peppi-py", "huggingface_hub", "hf_transfer")
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
-    .add_local_file(os.path.join(HERE, "analyzer_v2.py"), "/root/analyzer_v2.py")
+    .add_local_file(str(ANALYZER), "/root/analyzer_v2.py")
 )
 
 rows_vol = modal.Volume.from_name("melee-mine-rows", create_if_missing=True)

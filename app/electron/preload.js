@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('electron', {
   backendPort,
   backendToken,
   uiApprovalKey,
+  playEnabled: rendererSecrets?.playEnabled,
 
   /**
    * Get diagnostics about the bundled backend (startup error, recent stdout/stderr).

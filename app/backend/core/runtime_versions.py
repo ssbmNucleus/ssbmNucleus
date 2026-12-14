@@ -7,9 +7,8 @@ WINDOWS_PYTHON_MIN = (3, 13, 17)
 # cache, since Ubuntu's 3.12.3 lacks it) freeze 3.12. 3.12.15 and 3.13.17 carry
 # the zipfile decompression bound (CVE-2026-15310) and the other October fixes.
 UNIX_PYTHON_MIN = {(3, 12): (3, 12, 15), (3, 13): (3, 13, 17)}
-# 44.10.2: Node 24.22.2 (Node2Shell, CVE-2026-111497, fixed in 24.22.1). 44.11.5: the
-# Chromium, V8, ANGLE, Dawn, Skia, PDFium, FFmpeg and WebRTC backports of 2026-11-10 to 11-19.
-ELECTRON_MIN = (44, 11, 5)
+# Validate the Electron series shipped by the app and reject older patches.
+ELECTRON_MIN = (45, 7, 0)
 
 
 def check_windows_python(version=None, platform=None):
@@ -34,8 +33,10 @@ def check_unix_python(version=None, platform=None):
 
 
 def check_electron(version):
+    major = ELECTRON_MIN[0]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise RuntimeError(f"A stable Electron 44.x runtime is required; got {version!r}")
+        raise RuntimeError(f"A stable Electron {major}.x runtime is required; got {version!r}")
     parts = tuple(map(int, version.split(".")))
-    if parts[0] != 44 or parts < ELECTRON_MIN:
-        raise RuntimeError(f"Electron 44.11.5 or newer 44.x is required; got {version}")
+    if parts[0] != major or parts < ELECTRON_MIN:
+        minimum = '.'.join(map(str, ELECTRON_MIN))
+        raise RuntimeError(f"Electron {minimum} or newer {major}.x is required; got {version}")

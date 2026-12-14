@@ -6,13 +6,16 @@
 import io
 import logging
 import re
+import zipfile
 from pathlib import Path, PureWindowsPath
+from urllib.parse import quote
 
 import pytest
 
 from tests.paths import BACKEND
 
 from core.log_redaction import SecretQueryFilter, redact_log_text, redact_query_secrets, redact_report_note
+from shared.diagnostics import bug_report
 
 LINE = ('127.0.0.1 - - [19/Nov/2026 15:23:18] "GET /api/assistant/files/45e43432?preview=1&_nucleus_token='
         'Zk3-9_qPw HTTP/1.1" 200 -')
@@ -87,3 +90,28 @@ def test_app_puts_the_filter_on_both_of_its_log_handlers():
     source = (BACKEND / 'app.py').read_text(encoding='utf-8')
     assert re.search(r'for _handler in LOG_HANDLERS:\s+_handler\.addFilter\(SecretQueryFilter\(\)\)', source)
     assert re.search(r'basicConfig\(.*?handlers=LOG_HANDLERS\s*\)', source, re.S)
+
+
+def test_lucky_stats_keys_are_redacted_in_live_logs_and_bug_report_zip(tmp_path, monkeypatch):
+    key = 'l7_fake._~+/-fixture=='
+    line = f'GET /api/nucleome/luckystats/players?q={quote(key, safe="")} HTTP/1.1'
+    record = logging.LogRecord('werkzeug', logging.INFO, '', 1, '%s', (line,), None)
+    assert SecretQueryFilter().filter(record)
+    assert record.getMessage() == 'GET /api/nucleome/luckystats/players?q=l7_*** HTTP/1.1'
+    assert redact_log_text(f'Copied {key}') == 'Copied l7_***'
+    assert redact_report_note(f'Pasted {key}') == 'Pasted l7_***'
+
+    (tmp_path / 'mex_api_test.log').write_text(f'Copied {key}\n{line}\n', encoding='utf-8')
+    monkeypatch.setattr(bug_report, 'LOGS_PATH', tmp_path)
+    bundle, added, _, _ = bug_report._build_logs_zip(budget_bytes=65536, submitted='2026-12-01T00:00:00Z')
+    assert added == 1
+    with zipfile.ZipFile(bundle) as archive:
+        text = archive.read('logs/mex_api_test.log').decode('utf-8')
+    assert text == f'Copied l7_***\n{record.getMessage()}\n'
+
+
+def test_portrait_credentials_are_redacted_in_text_and_json():
+    secret = 'a' * 64
+    assert redact_log_text(f'X-Nucleus-Portrait-Token: {secret}') == 'X-Nucleus-Portrait-Token: ***'
+    assert redact_log_text(f'{{"X-Nucleus-Portrait-Proof": "{secret}"}}') == '{"X-Nucleus-Portrait-Proof": "***"}'
+    assert redact_log_text(f'NUCLEUS_PORTRAIT_TOKEN={secret}') == 'NUCLEUS_PORTRAIT_TOKEN=***'

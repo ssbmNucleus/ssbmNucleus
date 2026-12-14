@@ -22,7 +22,7 @@ Click a card to open the editor. Click the name to rename it. Every change appli
 
 ![The edit costume dialog](../img/04-edit-costume.png)
 
-- **Portrait** and **stock icon**: replace with your own image or have Nucleus generate one. Stock icons come in two styles, a recolour of the vanilla pixel icon or a 3D render of the model's head. Hover either image for **Export**.
+- **Portrait** and **stock icon**: replace with your own image or have Nucleus generate one. Stock icons come in two styles, a recolour of the vanilla pixel icon (in the costume's main colour, the way Melee's own alt icons are) or a 3D render of the model's head; skins whose head is reshaped get the 3D head automatically. Hover either image for **Export**.
 - **Slippi safety**: retest or override. See [Slippi safety](07-slippi.md).
 - **View 3D Model**, including in motion with the character's real animations.
 - **Test in Game**: play the skin on Battlefield in a temporary ISO. See [Test in game](05-install-tab.md).
@@ -61,13 +61,19 @@ Drop the ZIP into the Vault to import the skins. If the Vault already has an ide
 
 **Create New Mod** on a character's page. Start from any skin or a vanilla costume.
 
+To change the shape of a saved skin, click its pencil and choose **Edit model** beside **Edit Textures**. Select a part on the model or in the list. Hide it, move it with the X, Y and Z sliders, or adjust **Scale**. To swap it, choose another Vault skin of the same fighter and check **Use matching part**. The parts must have compatible models and textures.
+
+**Save as new skin** keeps the original. Saving model edits requires Blender from **Settings → Nucleus → AI → Model import tools**. For Ice Climbers, choose Popo or Nana. Each save copies both climbers. To edit the second climber, open the new copy.
+
 - **Recolour** with the palette: it groups the costume's colours and shifts each group's hue while keeping the shading. **Materials** edits material colours, opacity and shininess.
 - **Paint** on any texture with pencil, eraser, bucket and a **replace** tool that swaps every pixel of one colour across the texture. Select an area to keep tools inside it. Or export a texture as PNG, edit it elsewhere, and import it back.
 - **Layers** with opacity and blend modes, kept for the editing session and flattened on save.
 - **Reference** holds a picture you are matching; click it to eyedrop a colour or pull out its palette.
 - **Preview** on the real 3D model, in motion. Picking a texture flashes it on the model so you can see what it paints.
 
-Saving makes a new skin in your Vault with its own portrait and stock icon. Ice Climbers show Popo and Nana together, each with their own texture set.
+After **Edit Textures**, click **Save**. Enter a name and press Enter for **Save as new skin**, the default. **Save over this skin** keeps the original name, slot, order and sound pack. It updates the main portrait and stock icon when available. Install the skin again to update an existing project.
+
+To go back one save, choose **Undo last save** right away or reopen **Edit Textures → Save** and choose it there. **Restore previous skin** closes the editor and discards unsaved edits. Vanilla, bundled or read-only skins only offer a new copy. Ice Climbers save together. If Nana is shared with another skin, save the pair as a copy.
 
 ![The Skin Creator](../img/04-skin-creator.png)
 
@@ -121,9 +127,13 @@ Skins for the 23 stages outside the tournament six live here and import like any
 
 ### Custom stages and custom characters
 
-Whole new stages and fighters (Sonic, Wolf, Giga Bowser and friends) get their own slot on the select screen. Their pages are behind the **Custom** card on the Characters and Stages grids. Giga Bowser is built in; click his greyed-out card once to set him up.
+Whole new stages and fighters (Sonic, Wolf, Giga Bowser and friends) get their own slot on the select screen. Choose **Custom Characters** on the Characters grid or **Custom** on the Stages grid. Giga Bowser is built in; click his greyed-out card once to set him up.
 
 ![Custom characters](../img/04-custom-characters.png)
+
+Click the **pencil** on a saved custom fighter to open **Character Creator**. In **Moves & hitboxes**, pick a move, its part and a hit. Edit damage, angle, knockback, size or offsets, then choose **Review changes**. **Save over this fighter** makes one automatic backup. Use **Save & share → Undo last save** to restore it, or choose **Save as new fighter** when reviewing to keep both versions. Saving only changes the Vault. Install the edited fighter again to update a project.
+
+**Save & share** downloads one ZIP with the fighter, costumes, portraits and stock icons. Import it into another Vault with **Import**. The pencil needs a complete fighter with readable move data. Skin ZIPs only change appearance. The five pages marked **View only** show the stored files, cues and artwork.
 
 **New Climbers** builds an Ice Climbers-style pair from any two fighters: pick a **Leader** and a **Partner** and click **Create Pair**. You control the leader and the partner follows. Combinations the game can't handle are dimmed with the reason. The pair is an ordinary custom character from then on.
 
@@ -147,7 +157,7 @@ Hover a card to rename, swap its preview, export or delete. Icon grids, pause sc
 
 ## Patches
 
-Patches are whole builds stored as small `.xdelta` files. Import one someone shared, or **New Patch** makes one from a modded ISO you have. **Play** builds and launches it; **Export ISO** saves it. To add your own skins on top of a patch, start a build from it; see [Building your game](05-install-tab.md).
+Patches are whole builds stored as small `.xdelta` files. Import one someone shared, or **New Patch** makes one from a modded ISO you have. **Play** builds it and opens Slippi Dolphin. **Export ISO** saves it. To add your own skins on top of a patch, start a build from it; see [Building your game](05-install-tab.md).
 
 ![The Patches page](../img/04-patches-grid.png)
 
@@ -158,6 +168,10 @@ Patches are whole builds stored as small `.xdelta` files. Import one someone sha
 Every character's page has **Sounds**. Make a sound pack, preview any of the character's sounds, replace one with your own audio file, and install the pack into a build.
 
 ![The sound pack browser](../img/04-sound-packs.png)
+
+To change one skin for Unlocked, open the skin and choose **Sound pack**. Pick a Vault pack, a fighter `.ssm`, or a ZIP containing one `.ssm`. Search voices and effects by move, sound name or ID. Play **Vanilla** and **Pack** side by side. Use **Replace** or **Remove** to change the copy on the skin. Changes save immediately to that skin.
+
+Install the skin or replace its slot in your project after each change, then use **Add Unlocked Game**. The attachment travels with the skin ZIP and Vault backup. Nucleus-built ISOs ignore it.
 
 ## Backing up
 

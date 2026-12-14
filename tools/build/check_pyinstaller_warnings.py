@@ -64,6 +64,8 @@ WINDOWS_ONLY_MODULES = {
 
 PROJECT_IMPORT_MODULES = LOOSE_RUNTIME_MODULES | {
     "app",
+    "randall.coach",
+    "randall.routes.coach",
 }
 
 # The packages the old flat layout named one by one, at their 2026-10-03 homes
@@ -105,7 +107,7 @@ def _attribute_of_present_module(name: str, missing: set[str]) -> bool:
     module that is there, not a missing dependency. Only when that module
     itself is not missing, and never under Nucleus's own packages."""
     parent = name.rpartition(".")[0]
-    return (bool(parent) and name.split(".")[0] not in PROJECT_TOP_LEVEL
+    return (bool(parent) and name not in PROJECT_IMPORT_MODULES and name.split(".")[0] not in PROJECT_TOP_LEVEL
             and not name.startswith(PROJECT_IMPORT_PREFIXES) and parent not in missing)
 
 

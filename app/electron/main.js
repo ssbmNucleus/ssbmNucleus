@@ -93,7 +93,8 @@ if (process.platform === 'win32') app.setAppUserModelId('com.ssbm.nucleus');
 // nucleOME itself (NUCLEUS_NUCLEOME) shipped in 0.7.0, the cloud Vault
 // (NUCLEUS_VAULT — phone pairing + replay push, the Patreon offer) shipped
 // in 0.7.2, and the assistant (NUCLEUS_ASSISTANT — Randall's chat and the app
-// MCP) shipped in 0.9.0; all three are deliberately absent: the blueprints
+// MCP) shipped in 0.9.0. Tracker's Randall coach (NUCLEUS_RANDALL) ships in 0.11.0.
+// Their switches are absent from this list: the blueprints
 // default to enabled, and premium surfaces still require Patreon entitlement.
 // To hold the assistant back for a build again, put NUCLEUS_ASSISTANT back in
 // this list AND set packaged_off=True for it in backend/core/gates.py; the
@@ -108,21 +109,26 @@ function packagedPreviewFeatures(value) {
   return new Set(list.filter((f) => typeof f === 'string' && f.trim()).map((f) => f.trim().toLowerCase()));
 }
 
+function macPlayError(arch, translated, version) {
+  if (translated) {
+    return 'Nucleus Unlocked is unavailable under Rosetta. Open the Apple silicon version of SSBM Nucleus natively.';
+  }
+  if (arch !== 'arm64') return 'Nucleus Unlocked requires an Apple silicon Mac.';
+  const major = version.split('.')[0];
+  if (!/^\d+$/.test(major) || Number(major) < 15) return 'Nucleus Unlocked requires macOS 15 or later.';
+  return null;
+}
+
+const macPlayBlock = process.platform === 'darwin'
+  ? macPlayError(process.arch, app.runningUnderARM64Translation, process.getSystemVersion())
+  : null;
+
 // backendEnvironment() is the backend child's environment; runtime/backend.js
 // calls it at spawn time.
 function backendEnvironment() {
   const PACKAGED_OFF_GATES = [
-    // The Combo Video maker did not ship with nucleOME (unfinished; later
-    // update). 404s /api/nucleome/combo-video; the viewer half is
-    // COMBO_VIDEO_ENABLED in frontend/src/shared/config/features.js.
-    'NUCLEUS_COMBO_VIDEO',
-    // Randall (the coach/Analyst) is held back for now. 404s
-    // /api/nucleome/coach/*; the viewer half is RANDALL_ENABLED in
-    // frontend/src/shared/config/features.js (tab hidden, CoachPage chunk elided).
-    'NUCLEUS_RANDALL',
-    // Unlocked ships in Windows stable builds since 0.10.0 and in Linux stable
-    // builds since 0.10.1. build.bat and build-linux.sh write releaseFeatures=play
-    // from the gate in backend/core/gates.py (macOS builds write none). A local Play
+    // The platform build scripts write releaseFeatures=play for supported stable
+    // builds from the gate in backend/core/gates.py. A local Play
     // test build opens it through previewFeatures=play. With the gate closed,
     // /api/play/* returns 404 and the frontend omits Unlocked from the mode cycle.
     'NUCLEUS_PLAY',
@@ -138,7 +144,7 @@ function backendEnvironment() {
     // approval endpoint refuses to mint an authorization at all.
     'NUCLEUS_BUILD_COMMIT',
     // The three write paths behind the assistant. Every package opens the
-    // assistant SURFACE (since 0.9.0; the coach stays off); these stay '0' in
+    // assistant SURFACE (since 0.9.0); these stay '0' in
     // every package, preview included, so nothing it does can commit into a
     // managed build, overwrite the file someone boots, or send a wish off
     // the machine. See docs/dev/PREVIEW-0.9.0.md.
@@ -160,9 +166,7 @@ function backendEnvironment() {
     // that entry changes nothing); Play for a local Play test build, which
     // build.bat packages only with a prerelease version. Mirrors
     // backend/core/gates.py PREVIEW_OPENS; test_preview_policy.py keeps them equal.
-    // releaseFeatures is the stable half: build.bat and build-linux.sh write it
-    // from gates.py release_features() (Play on Windows since 0.10.0, on Linux
-    // since 0.10.1; never on macOS).
+    // releaseFeatures is the stable half, written from gates.py release_features().
     const PREVIEW_OPENS = {
       NUCLEUS_ASSISTANT: 'assistant',
       NUCLEUS_PLAY: 'play',
@@ -171,8 +175,7 @@ function backendEnvironment() {
     const previewFeatures = packagedPreviewFeatures(packaged.previewFeatures);
     const releaseFeatures = packagedPreviewFeatures(packaged.releaseFeatures);
     for (const gate of PACKAGED_OFF_GATES) {
-      // Everything else stays shut: the Tracker coach (NUCLEUS_RANDALL) and the
-      // write paths are off in every package, preview included.
+      // Gates without a manifest opt-in, including the write paths, stay shut.
       const feature = PREVIEW_OPENS[gate];
       backendEnv[gate] = previewFeatures.has(feature) || releaseFeatures.has(feature) ? '1' : '0';
     }
@@ -186,6 +189,7 @@ function backendEnvironment() {
     }
   }
 
+  if (macPlayBlock) backendEnv.NUCLEUS_PLAY = '0';
   return backendEnv;
 }
 
@@ -223,7 +227,8 @@ app.whenReady().then(() => removeSlippiLoginItem({ app, isDev }));
 
 // --- viewer, nucleus:// links, the window ------------------------------------
 const viewerHost = createViewerHost({ ctx });
-const protocol = createNucleusProtocol({ app, ctx, isDev, iconPath });
+const protocol = createNucleusProtocol({ app, ctx, isDev, iconPath,
+  isolatedUserData: Boolean(process.env.NUCLEUS_USERDATA_DIR) });
 const windowShell = createWindowShell({
   BrowserWindow, Menu, screen, ctx, isDev, appRoot,
   preloadPath: path.join(__dirname, 'preload.js'),
@@ -246,7 +251,7 @@ ipcMain.on('renderer:secrets', (event) => {
     event.returnValue = null;
     return;
   }
-  event.returnValue = { backendToken, uiApprovalKey };
+  event.returnValue = { backendToken, uiApprovalKey, playEnabled: backendEnvironment().NUCLEUS_PLAY !== '0' };
 });
 registerSystemIpc({ handleTrustedIpc, app, backend, clipboard, nativeImage, ClipboardItem, appRoot });
 registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links });
@@ -309,6 +314,9 @@ app.whenReady().then(async () => {
   await windowShell.createWindow();
   storageHost.closeProgress();
   storageStartup = false;
+  if (macPlayBlock && app.runningUnderARM64Translation) {
+    void dialog.showMessageBox(ctx.mainWindow, { type: 'info', message: macPlayBlock });
+  }
 
   // Passive update check: a dot on the Settings tab + a one-time banner tell
   // the user a release dropped without them clicking "Check for Updates".

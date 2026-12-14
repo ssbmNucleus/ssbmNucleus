@@ -60,10 +60,16 @@ _GENERIC_ACCOUNT_NAMES = frozenset({
 _SECRET_QUERY_RE = re.compile(
     r'([?&;](?:[A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|sig|signature|auth|jwt|credential)s?|code)=)'
     r'[^&;\s"\'#<>]+', re.IGNORECASE)
+LUCKY_STATS_KEY = re.compile(r'l7_[A-Za-z0-9._~+/-]{1,500}={0,2}')
+# Request logs can contain the URL-encoded form of a key pasted into a search.
+_LUCKY_STATS_RE = re.compile(r'(l7_)(?:[A-Za-z0-9._~+/-]|%[0-9a-fA-F]{2})+(?:=|%3[dD]){0,2}')
 _TOKEN_RES = (
+    _LUCKY_STATS_RE,
     re.compile(r'(token=)[^&\s"\']+', re.IGNORECASE),
     _SECRET_QUERY_RE,
     re.compile(r'(Bearer\s+)[A-Za-z0-9._+/=-]{8,}'),
+    re.compile(r'((?:X-Nucleus-Portrait-(?:Token|Proof)|NUCLEUS_PORTRAIT_TOKEN)["\']?\s*[:=]\s*["\']?)'
+               r'[^\s"\',;}\]]+', re.IGNORECASE),
     re.compile(r'("(?:access_token|refresh_token|device_token|token|api_key|apikey)"\s*:\s*")[^"]+',
                re.IGNORECASE),
     # Vault pairing tokens: the pair URL's #t= fragment (charset as the phone
@@ -130,7 +136,7 @@ def redact_query_secrets(text: str) -> str:
 
 
 class SecretQueryFilter(logging.Filter):
-    """A handler filter that blanks secret query-string values in every record
+    """A handler filter that blanks secrets in query strings and bare Lucky Stats keys in every record
     it writes (werkzeug's request lines among them). Installed on each of
     app.py's root handlers: a logger's own filters skip the records its
     children propagate."""
@@ -141,6 +147,7 @@ class SecretQueryFilter(logging.Filter):
         except Exception:       # a record that cannot be formatted is the handler's to report
             return True
         cleaned = redact_query_secrets(message)
+        cleaned = _LUCKY_STATS_RE.sub(r'\1***', cleaned)
         if cleaned != message:
             record.msg, record.args = cleaned, None
         return True

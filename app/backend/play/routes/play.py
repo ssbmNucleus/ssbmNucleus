@@ -28,22 +28,18 @@ POST   /api/play/launch/<id>           {target, slippiPath}: start a play_launch
 GET    /api/play/audio                 the game's volume and music mute state
 PATCH  /api/play/audio                 {volume?, music_muted?}: save audio preferences for the game
 POST   /api/play/settings-window       open the game's own settings window (a play_launch job)
-GET    /api/play/replay                whether a Tracker replay can be watched in Melee Unlocked now
-POST   /api/play/replay                {path}: watch a Tracker replay there (same launch check)
+GET    /api/play/replay                replay availability and supported speed choices
+POST   /api/play/replay                {path, speed?}: watch an indexed Tracker replay (same launch check)
 POST   /api/play/reveal                open the games' data folder (one folder per game: saves, log, crash files)
 GET    /api/play/crash-report/<job>    what a report of that crash (an ended play_launch job) would send,
                                        and whether it was sent already. Sends nothing
 POST   /api/play/crash-report/<job>    {appVersion}: send it to the developer through the app's report
                                        pipeline (play/crash_report.py), once per crash
 GET    /api/play/report                preview a card's last session, or the last game played
-POST   /api/play/shelf/add             {project | patchId | bundleId, name, description, replace}:
-                                       put the current project or a Vault patch or bundle on the shelf
-                                       (a shelf_add job, play/adding.py); multipart with a `cover`
-                                       picture when one was chosen. 409 code already_on_shelf when
-                                       an added game has that name; `replace` (its id) replaces it
-PATCH  /api/play/shelf/<id>          {name, description, engine}: rename or describe an added game,
-                                     or choose its engine ('auto', 'source', 'compat')
-DELETE /api/play/shelf/<id>            remove an added game, its disc and its saves
+POST   /api/play/shelf/add             {project: "current", name, description}: export the open project
+                                       to the shelf (a shelf_add job), with an optional multipart cover
+PATCH  /api/play/shelf/<id>            {name, description}: rename or describe an exported project
+DELETE /api/play/shelf/<id>            remove an exported project game and its saves
 GET    /api/play/shelf/<id>/cover      an added game's cover (PNG); for the built-in Vanilla, the banner of
                                        the user's own disc (adding.disc_banner)
 POST   /api/play/shelf/<id>/cover      multipart `cover`: a new cover, decoded and kept as PNG
@@ -60,10 +56,11 @@ import subprocess
 import sys
 
 from flask import Blueprint, jsonify, request, send_file
+from io import BytesIO
 
 from core import jobs, ui_channel
 from core.child_env import child_environment
-from play import accounts, adding, client, crash_report, launch, managed, project, report, routing, shelf
+from play import accounts, adding, client, costume_portraits, crash_report, launch, managed, project, report, shelf
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +100,8 @@ def _retail_iso():
 
 @play_bp.route('/api/play/shelf', methods=['GET'])
 def get_shelf():
-    folder = client.configured()
     try:
-        entries = [routing.with_engine(shelf.public(e), e, folder) for e in shelf.entries()]
+        entries = [shelf.public(entry) for entry in shelf.entries()]
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
     for entry in entries:
@@ -313,7 +309,7 @@ def settings_window():
 @play_bp.route('/api/play/replay', methods=['GET'])
 def replay_status():
     if not client.supported():
-        return jsonify({'success': True, 'available': False, 'reason': client.UNSUPPORTED})
+        return jsonify({'success': True, 'available': False, 'reason': client.unsupported_reason()})
     return jsonify({'success': True, **launch.replay_status()})
 
 
@@ -322,8 +318,17 @@ def watch_replay():
     refused = _window_only()
     if refused:
         return refused
+    body = _body()
+    extra_args = ()
+    if 'speed' in body:
+        speed = body['speed']
+        choice = None if isinstance(speed, bool) else next(
+            (value for value in launch.REPLAY_SPEEDS if speed in (value, float(value))), None)
+        if choice is None:
+            return _error('Choose a supported replay speed.')
+        extra_args = (client.REPLAY_SPEED_OPTION, choice)
     try:
-        return jsonify({'success': True, 'job_id': launch.watch_replay(_body().get('path'))})
+        return jsonify({'success': True, 'job_id': launch.watch_replay(body.get('path'), extra_args=extra_args)})
     except managed.UpdateRequired as e:
         return _error(f'{e} Open Unlocked, then Games, to update the client.',
                       409, code='client_update_required', offer=e.offer, verifiedAt=e.verified_at, verdictAt=e.at)
@@ -390,7 +395,7 @@ def game_report_preview():
         return _error(str(e), e.status)
 
 
-_ADD_FIELDS = ('artifactId', 'patchId', 'bundleId', 'name', 'description', 'replace', 'project', 'kitPath', 'gccBin')
+_ADD_FIELDS = {'project', 'name', 'description', 'kitPath', 'gccBin'}
 _TOO_LARGE = f'That picture is too large. The limit is {shelf.MAX_COVER_BYTES // (1024 * 1024)} MB.'
 
 
@@ -402,7 +407,7 @@ def _add_request():
         return _body(), None
     if (request.content_length or 0) > shelf.MAX_COVER_BYTES + 64 * 1024:
         raise shelf.ShelfError(_TOO_LARGE, 413)
-    fields = {key: request.form.get(key) for key in _ADD_FIELDS if request.form.get(key) is not None}
+    fields = request.form.to_dict()
     upload = request.files.get('cover')
     if upload is None:
         return fields, None
@@ -418,28 +423,18 @@ def add_entry():
         body, cover = _add_request()
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
-    sources = [key for key in ('patchId', 'bundleId', 'project') if body.get(key) is not None]
-    # artifactId was Add Mod Disc (removed); refuse it even beside a supported source.
-    if body.get('artifactId') is not None or len(sources) != 1:
-        return _error('Say which project, Vault patch or Vault bundle to add.')
-    common = {'name': body.get('name'), 'description': body.get('description'), 'cover': cover,
-              'replace': body.get('replace')}
+    if body.get('project') != 'current' or body.keys() - _ADD_FIELDS:
+        return _error('Choose the open project from its Export screen.')
     try:
-        if sources[0] == 'project':
-            if body['project'] != 'current':
-                return _error('Choose the open project from its Export screen.')
-            job_id = project.start(name=common['name'], description=common['description'], cover=cover,
-                                   kit=body.get('kitPath'), gcc=body.get('gccBin'))
-        else:
-            job_id = adding.start_from_vault('patch' if sources[0] == 'patchId' else 'bundle', body[sources[0]],
-                                             **common)
+        job_id = project.start(name=body.get('name'), description=body.get('description'), cover=cover,
+                               kit=body.get('kitPath'), gcc=body.get('gccBin'))
         return jsonify({'success': True, 'job_id': job_id})
     except jobs.JobBusy as busy:
         return _error('A game is already being added to the shelf. Wait for it to finish.', 409, job_id=busy.job_id)
     except launch.PlayError as e:
         return _error(str(e), e.status)
     except shelf.ShelfError as e:
-        return _error(str(e), e.status, **e.details())
+        return _error(str(e), e.status)
 
 
 @play_bp.route('/api/play/shelf/<entry_id>', methods=['PATCH'])
@@ -448,11 +443,11 @@ def change_entry(entry_id):
     if refused:
         return refused
     body = _body()
+    if body.keys() - {'name', 'description'}:
+        return _error('Send a name or description to change this game.')
     try:
-        entry = shelf.update(entry_id, name=body.get('name'), description=body.get('description'),
-                             engine_choice=body.get('engine'))
-        return jsonify({'success': True, 'entry': routing.with_engine(shelf.public(entry), entry,
-                                                                      client.configured())})
+        entry = shelf.update(entry_id, name=body.get('name'), description=body.get('description'))
+        return jsonify({'success': True, 'entry': shelf.public(entry)})
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
 
@@ -483,6 +478,46 @@ def get_cover(entry_id):
     response = send_file(path, mimetype='image/png', max_age=0)
     response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
+
+
+@play_bp.route('/api/play/shelf/<entry_id>/skins', methods=['GET'])
+def installed_skins(entry_id):
+    try:
+        return jsonify(success=True, skins=costume_portraits.Catalog(entry_id).list_skins())
+    except shelf.ShelfError as exc:
+        return _error(str(exc), exc.status)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        logger.warning('Could not read the Unlocked skin catalog', exc_info=True)
+        return _error('Could not read the Unlocked Mods catalog.', 422)
+
+
+@play_bp.route('/api/play/shelf/<entry_id>/skins/<skin_id>/portrait', methods=['GET', 'POST'])
+def installed_skin_portrait(entry_id, skin_id):
+    if request.method == 'POST':
+        refused = _window_only()
+        if refused:
+            return refused
+        if (request.content_length or 0) > costume_portraits.MAX_PREVIEW + 4096:
+            return _error('The portrait preview is too large.', 413)
+    try:
+        if request.method == 'POST':
+            return jsonify(success=True, **costume_portraits.retake(entry_id, skin_id, _body()))
+        catalog = costume_portraits.Catalog(entry_id)
+        png = catalog.portrait_bytes(catalog.skin(skin_id))
+        response = send_file(BytesIO(png), mimetype='image/png', max_age=0)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+    except (shelf.ShelfError, launch.PlayError) as exc:
+        return _error(str(exc), exc.status)
+    except FileNotFoundError:
+        return _error('The installed skin file or portrait is missing.', 404)
+    except ValueError as exc:
+        return _error(str(exc), 422)
+    except RuntimeError as exc:
+        return _error(str(exc), 500)
+    except (OSError, KeyError, TypeError, AttributeError):
+        logger.warning('Unlocked portrait operation failed', exc_info=True)
+        return _error('Could not read or save this Unlocked skin’s portrait.', 500)
 
 
 @play_bp.route('/api/play/shelf/<entry_id>/cover', methods=['POST'])

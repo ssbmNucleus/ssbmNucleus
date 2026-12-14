@@ -3,7 +3,7 @@
 
 import json
 
-from . import tools
+from . import store, tools
 from .tasks import content_hash, stage_journal
 
 
@@ -103,7 +103,7 @@ def _execute_tool(run, prepared, grant, options):
                 # The same effect, already done. Hand back what it produced and
                 # tell the caller it is a REPLAY: charging its cost again showed
                 # one $0.04 image as $0.08 spent.
-                return previous, True
+                return _replayed(run, prepared, previous), True
             return {'error': 'That exact action is already in progress or was not recorded as '
                              'finished. It was not run a second time.'}, False
         result = traced()
@@ -112,6 +112,33 @@ def _execute_tool(run, prepared, grant, options):
         else:
             claim.complete(_effect_receipt(result))
         return result, False
+
+
+REPLAYED = ('This exact call already ran earlier in this request, so it was not run again; this is what it '
+            'produced then. To change the result, change the arguments.')
+
+
+def _replayed(run, prepared, recorded):
+    """What a repeated effectful call answers: the earlier call's own result.
+
+    The journal keeps only an identity summary of an effect (_effect_receipt: a list becomes "1 item(s)", a nested
+    object its hash). Handed back AS the tool's result, that summary went into the chat's receipt and to the window,
+    which read `files: "1 item(s)"` as a list and blanked (issue 110: a Jigglypuff bow retexture that applied the
+    same batch twice), and it told the model nothing it could use. The call it repeats ran in this chat with the
+    same arguments, so its result is in the transcript. A recorded failure stays the error it was.
+    """
+    if not isinstance(recorded, dict) or recorded.get('error'):
+        return recorded
+    try:
+        arguments = json.loads(prepared.arguments)
+    except (TypeError, ValueError):
+        arguments = None
+    earlier = store.earlier_result(getattr(run, 'messages', None), prepared.name, arguments)
+    if earlier is None:
+        # Not in this chat (a journal outliving its transcript): only the plain values the summary kept.
+        earlier = {key: value for key, value in recorded.items() if not store.summarised(value)}
+    earlier['replayed'] = REPLAYED
+    return earlier
 
 
 def _effect_receipt(result):

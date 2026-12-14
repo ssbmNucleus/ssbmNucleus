@@ -1,6 +1,6 @@
 """Watch with mods: play a replay, or a playlist of games or combo clips, in
-Dolphin dressed in Vault skins and a stage variant, optionally recorded; and
-place, park, pop out or close the playback window.
+Dolphin dressed in Vault skins and a stage variant, optionally recorded; seek
+a plain watch; and place, park, pop out or close the playback window.
 Routes attach to nucleome_bp (tracker/routes/nucleome.py). Each watch is a
 ``replay_watch`` job (watch_mods.py): the window follows its record from the
 job store (``GET /api/jobs``, the ``job`` event).
@@ -14,7 +14,7 @@ from flask import jsonify, request, send_file
 
 from core.metadata import load_metadata
 from core.child_env import child_environment
-from tracker.replays import dolphin_config, playback, recording, watch_mods
+from tracker.replays import dolphin_config, playback, recording, seek, watch_mods
 from tracker.replays.watch_options import (_resolve_clip_entries, _resolve_skin_costume,
                                            _resolve_stage_selection, _skins_for_fighter,
                                            _stage_mods_for)
@@ -289,6 +289,32 @@ def watch_mods_stop():
     if not job_id:
         return jsonify({"error": "job_id is required"}), 400
     return jsonify({"stopped": watch_mods.stop_job(job_id)})
+
+
+@nucleome_bp.route("/watch-mods/position", methods=["GET"])
+def watch_mods_position():
+    """Where the plain watch ``job_id`` (query) is: {first, last, frame,
+    seeking, live} in Slippi frames (tracker/replays/seek.py). 404 for a
+    watch that cannot seek (a recording, a clip, a playlist) or has ended."""
+    found = seek.position(request.args.get("job_id") or "")
+    if found is None:
+        return jsonify({"error": "this watch has no seek bar"}), 404
+    return jsonify(found)
+
+
+@nucleome_bp.route("/watch-mods/seek", methods=["POST"])
+def watch_mods_seek():
+    """Jump the plain watch ``job_id`` to ``frame`` (body): its Dolphin loads
+    the replay again from that frame. A stale id seeks nothing."""
+    body = request.get_json(silent=True) or {}
+    try:
+        frame = int(body["frame"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "frame (an integer) is required"}), 400
+    asked = seek.seek(body.get("job_id") or "", frame)
+    if asked is None:
+        return jsonify({"error": "this watch has no seek bar"}), 404
+    return jsonify({"frame": asked})
 
 
 @nucleome_bp.route("/watch-mods/window/position", methods=["POST"])

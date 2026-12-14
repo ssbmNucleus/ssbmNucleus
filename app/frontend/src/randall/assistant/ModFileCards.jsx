@@ -24,11 +24,15 @@ export function ModFileCards({ files = [], compact = false }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (err) { setError(err.message) }
   }
-  return <div className="assistant-mod-files">{files.map(file => <article key={file.file_id}>
-    {file.extension === '.png' && <img src={backendMediaUrl(`/api/assistant/files/${file.file_id}?preview=1`)} alt={file.name} />}
-    <strong>{file.name}</strong><small>{Math.max(1, Math.round(file.size / 1024))} KB</small>
-    <div>{!compact && <button type="button" onClick={() => download(file)}>Download file</button>}
-      {file.extension === '.png' && !file.preview_only && editor?.editor?.texture && <button type="button"
+  // A list of file objects only (a stored replay once said "1 item(s)", issue 110). A file the backend found gone
+  // (store.repair `missing`) is named, without a picture or a download that cannot work.
+  const shown = (Array.isArray(files) ? files : []).filter(file => file && typeof file === 'object')
+  return <div className="assistant-mod-files">{shown.map((file, index) => <article key={file.file_id || index}>
+    {file.extension === '.png' && !file.missing && <img src={backendMediaUrl(`/api/assistant/files/${file.file_id}?preview=1`)} alt={file.name} />}
+    <strong>{file.name}</strong><small>{file.missing ? 'No longer available'
+      : Number.isFinite(file.size) ? `${Math.max(1, Math.round(file.size / 1024))} KB` : ''}</small>
+    <div>{!compact && !file.missing && <button type="button" onClick={() => download(file)}>Download file</button>}
+      {file.extension === '.png' && !file.missing && !file.preview_only && editor?.editor?.texture && <button type="button"
         onClick={() => editor.setTextureRequest({ file, texture: editor.editor.texture, id: crypto.randomUUID() })}>Use on selected texture</button>}
     </div>
   </article>)}{error && <p role="alert" className="assistant-error">{error}</p>}</div>

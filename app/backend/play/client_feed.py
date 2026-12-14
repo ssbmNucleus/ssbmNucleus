@@ -6,8 +6,7 @@ The feed is one signed JSON file, ``CLIENT_FEED_URL``. It is signed exactly as t
 update feed is (electron/updates/updater.js, tools/build/release_to_r2.py): Ed25519 with the
 app's update key over the canonical JSON of the feed without its ``signature`` (keys sorted,
 no spaces, UTF-8), and the signature is ``{"algorithm": "ed25519", "value": <base64>}``. The
-public key is the one in electron/updates/update-public-key.pem (``PRODUCTION_PUBLIC_KEY_PEM``
-is that file, and tests/backend/test_play_client_feed.py fails when the two differ).
+Ed25519 public keys are bundled from the same files as the desktop updater.
 
 The feed (format 1; docs/dev/PLAY_CLIENT_FEED.md has it in prose)::
 
@@ -43,14 +42,15 @@ hash, so the per-file list is as trusted as the feed. The ZIP holds exactly one 
 with every listed file and ``<name>/release-manifest.json`` (the sidecar without ``zip``).
 
 Linux has a feed of its own beside it, ``https://releases.ssbmnucleus.net/client/linux/latest.json``,
-in the same format with the one platform key ``linux-x86_64`` (play/platforms.py says what differs
-between the two). Its package is a ZIP with a sidecar as well, ``NucleusClient-<version>-linux-x86_64``;
+in the same format with the one platform key ``linux-x86_64``. Its package is a ZIP with a sidecar,
+``NucleusClient-<version>-linux-x86_64``;
 the sidecar says ``"platform": "linux-x86_64"`` and marks the programs ``"executable": true``, and those
 files (which must start as an ELF program or a ``#!`` script) are the only ones installed with the
-executable bit. Nothing in the ZIP's own mode bits is used.
+executable bit. macOS uses ``client/mac/latest.json``, ``mac-arm64`` and a ZIP with a ``Nucleus.app``
+bundle. Its marked programs must have an arm64 Mach-O header. Neither uses the ZIP's mode bits.
 
 Trust: every URL is HTTPS on releases.ssbmnucleus.net under the platform's own folder
-(/client/windows/ or /client/linux/), redirects included. A development backend (never a frozen one) can be pointed at a local stand-in with
+(/client/windows/, /client/linux/ or /client/mac/), redirects included. A development backend can be pointed at a local stand-in with
 ``NUCLEUS_CLIENT_FEED_URL=http://127.0.0.1:<port>/...``, and only then does it take
 ``NUCLEUS_CLIENT_FEED_PUBLIC_KEY`` (a PEM file) as the key, and only URLs on that same
 address and port (``source``). A packaged build reads neither variable.
@@ -65,6 +65,7 @@ import queue
 import re
 import select
 import socket
+import struct
 import sys
 import threading
 import time
@@ -94,14 +95,18 @@ MANIFEST_KIND = 'nucleus-client'
 PACKAGE_NAME = 'NucleusClient-{version}-win64'
 #: What an installed file gets where file modes exist: a program the sidecar marks, and everything else.
 MODE_PROGRAM, MODE_FILE = 0o755, 0o644
-#: How a file the sidecar marks executable must begin: an ELF program or library, or a script.
+#: How a marked Linux file must begin: an ELF program or library, or a script.
 PROGRAM_STARTS = (b'\x7fELF', b'#!')
+MACHO_64, CPU_ARM64 = 0xFEEDFACF, 0x0100000C
+MACHO_HEADER_SIZE = 32
+MH_EXECUTE, MH_DYLIB, MH_BUNDLE = 2, 6, 8
+FAT_ARCH_FORMATS = {
+    b'\xca\xfe\xba\xbe': '>5I',
+    b'\xbe\xba\xfe\xca': '<5I',
+    b'\xca\xfe\xba\xbf': '>IIQQII',
+    b'\xbf\xba\xfe\xca': '<IIQQII',
+}
 INNER_MANIFEST = 'release-manifest.json'
-
-#: electron/updates/update-public-key.pem, the app's update key (the test keeps them equal).
-PRODUCTION_PUBLIC_KEY_PEM = """-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA1y57FuWugafPgwVZ4poKBZYQCpkcq3Y9Gv3hYM8nPYA=
------END PUBLIC KEY-----"""
 
 #: Development only (never read by a frozen build): a local stand-in feed and its throwaway key.
 TEST_FEED_ENV = 'NUCLEUS_CLIENT_FEED_URL'
@@ -150,9 +155,9 @@ def app_version_tuple(text):
 
 @dataclass(frozen=True)
 class Source:
-    """Where the feed is read and the key it must be signed with."""
+    """Where the feed is read and the public keys trusted for its signature."""
     feed_url: str
-    public_key: bytes
+    public_keys: tuple[bytes, ...]
     scheme: str
     host: str
     port: int
@@ -161,10 +166,26 @@ class Source:
     platform: platforms.ClientPlatform = platforms.WINDOWS    # whose client this feed must offer
 
 
+def _trusted_public_keys() -> tuple[bytes, ...]:
+    root = Path(sys._MEIPASS) if _frozen() else Path(__file__).resolve().parents[2]
+    directory = root / 'electron' / 'updates'
+    try:
+        primary_pem = (directory / 'update-public-key.pem').read_text(encoding='ascii')
+        next_pem = None
+        try:
+            next_pem = (directory / 'update-public-key-next.pem').read_text(encoding='ascii')
+        except FileNotFoundError:
+            pass
+        pems = (primary_pem,) if next_pem is None else (primary_pem, next_pem)
+        return tuple(ed25519.public_key_from_pem(pem) for pem in pems)
+    except (OSError, ValueError) as error:
+        raise FeedError('Nucleus could not read its bundled update verification keys.') from error
+
+
 def production_source(platform=None) -> Source:
     """The real feed of `platform` (default: this computer's, play/platforms.py)."""
     platform = platform or platforms.host()
-    return Source(platform.feed_url, ed25519.public_key_from_pem(PRODUCTION_PUBLIC_KEY_PEM),
+    return Source(platform.feed_url, _trusted_public_keys(),
                   'https', RELEASES_HOST, 443, platform.path_prefix, False, platform)
 
 
@@ -205,7 +226,7 @@ def source(env=None, platform=None) -> Source:
     if url not in _warned:
         _warned.add(url)
         logger.warning('Play: the client feed is the local stand-in %s, signed with a test key', url)
-    return Source(url, key, 'http', LOOPBACK, port, '/', True, platform)
+    return Source(url, (key,), 'http', LOOPBACK, port, '/', True, platform)
 
 
 _warned = set()
@@ -213,7 +234,7 @@ _warned = set()
 
 def checked_url(url, src: Source, *, suffix=None) -> str:
     """`url` when it is on the trusted origin of `src` (HTTPS on releases.ssbmnucleus.net under the
-    platform's own folder, /client/windows/ or /client/linux/, or the stand-in's own address and port),
+    platform's own folder or the stand-in's own address and port),
     else FeedError."""
     if not isinstance(url, str) or not url or len(url) > 2048:
         raise FeedError('The client feed names a download address Nucleus does not trust.')
@@ -265,8 +286,8 @@ def strict_json(data: bytes, *, floats=False):
         raise FeedError('The client feed is not valid JSON.')
 
 
-def verify_signed(raw, public_key: bytes) -> dict:
-    """The feed without its signature, once the signature checks out with `public_key`. FeedError otherwise."""
+def verify_signed(raw, public_keys: tuple[bytes, ...]) -> dict:
+    """The feed without its signature, after verification with a trusted public key."""
     if not isinstance(raw, dict):
         raise FeedError('The client feed is not a feed.')
     signature = raw.get('signature')
@@ -278,7 +299,9 @@ def verify_signed(raw, public_key: bytes) -> dict:
     except ValueError:
         raise FeedError('The client feed is not signed.')
     unsigned = {key: item for key, item in raw.items() if key != 'signature'}
-    if len(value) != ed25519.SIGNATURE_BYTES or not ed25519.verify(public_key, canonical_bytes(unsigned), value):
+    message = canonical_bytes(unsigned)
+    if len(value) != ed25519.SIGNATURE_BYTES or not any(
+            ed25519.verify(key, message, value) for key in public_keys):
         raise FeedError('The client feed is not signed by Nucleus. Nothing was downloaded.')
     return unsigned
 
@@ -348,7 +371,7 @@ def parse_feed(unsigned: dict, src: Source) -> Offer:
     notes = unsigned.get('notes')
     pub_date = unsigned.get('pub_date')
     min_glibc = None
-    if wanted.posix and 'minGlibc' in platform:
+    if wanted == platforms.LINUX and 'minGlibc' in platform:
         min_glibc = platforms.glibc_version(platform['minGlibc'])
         if min_glibc is None:
             raise bad('its minimum glibc version is not major.minor')
@@ -363,7 +386,7 @@ def read_feed(data: bytes, src: Source) -> Offer:
     """The offer in the feed bytes `data`: parsed strictly, signature checked, schema checked."""
     if len(data) > MAX_FEED_BYTES:
         raise FeedError('The client feed is too large.')
-    return parse_feed(verify_signed(strict_json(data), src.public_key), src)
+    return parse_feed(verify_signed(strict_json(data), src.public_keys), src)
 
 
 # --------------------------------------------------------------------------- the file list
@@ -419,7 +442,7 @@ def read_manifest(data: bytes, offer: Offer) -> FileList:
         raise bad(f"it is for version {raw.get('version')!r}, the feed offers {offer.version}")
     platform = offer.platform
     min_glibc = None
-    if platform.posix and 'min_glibc' in raw:
+    if platform == platforms.LINUX and 'min_glibc' in raw:
         min_glibc = platforms.glibc_version(raw['min_glibc'])
         if min_glibc is None:
             raise bad('its minimum glibc version is not major.minor')
@@ -500,6 +523,47 @@ def default_set_mode(platform):
     return os.chmod if platform.posix and os.name == 'posix' else None
 
 
+def ensure_install_directory(path: Path):
+    """Create or tighten an install directory before placing any verified files in it."""
+    if path.is_symlink():
+        raise FeedError(f'The client install folder {path.name!r} is a link.')
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == 'posix':
+        path.chmod(0o700)
+
+
+def _arm64_mach_o(path, size, *, host):
+    """Accept a native loadable image or a universal file containing one."""
+    allowed_types = (MH_EXECUTE,) if host else (MH_EXECUTE, MH_DYLIB, MH_BUNDLE)
+
+    def valid_slice(header):
+        if len(header) < MACHO_HEADER_SIZE:
+            return False
+        magic, cpu, _, kind = struct.unpack_from('<4I', header)
+        return magic == MACHO_64 and cpu == CPU_ARM64 and kind in allowed_types
+
+    with path.open('rb') as program:
+        header = program.read(MACHO_HEADER_SIZE)
+        if valid_slice(header):
+            return True
+        fmt = FAT_ARCH_FORMATS.get(header[:4])
+        if fmt is None or len(header) < 8:
+            return False
+        arch_count, = struct.unpack_from(fmt[0] + 'I', header, 4)
+        arch_size = struct.calcsize(fmt)
+        table_end = 8 + arch_count * arch_size
+        if table_end > size:
+            return False
+        for index in range(arch_count):
+            program.seek(8 + index * arch_size)
+            cpu, _, start, length, *_ = struct.unpack(fmt, program.read(arch_size))
+            if cpu == CPU_ARM64 and table_end <= start and MACHO_HEADER_SIZE <= length <= size - start:
+                program.seek(start)
+                if valid_slice(program.read(MACHO_HEADER_SIZE)):
+                    return True
+        return False
+
+
 _DEFAULT = object()
 
 
@@ -514,17 +578,18 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
     one named twice, or one the list names that the ZIP lacks fails the whole unpack (FeedError). `should_stop`
     is asked between chunks (a Cancel); `progress(done_bytes, total_bytes)` is told as it goes.
 
-    File modes (a Linux client): nothing in the ZIP's own mode bits is used. A file the sidecar marks
-    ``"executable": true`` must begin as a program (PROGRAM_STARTS) and is given MODE_PROGRAM; every
+    File modes on Linux and macOS come from the sidecar. A file it marks ``"executable": true``
+    must begin with a program header for that platform and is given MODE_PROGRAM; every
     other file gets MODE_FILE, through `set_mode(path, mode)` (default_set_mode; tests hand one in)."""
     if set_mode is _DEFAULT:
         set_mode = default_set_mode(files.platform)
     dest = Path(dest)
-    dest.mkdir(parents=True, exist_ok=True)
+    ensure_install_directory(dest)
     if any(dest.iterdir()):
         raise FeedError('The folder Nucleus unpacks into is not empty.')
     prefix = files.name + '/'
     seen, written = set(), 0
+    directories = {dest}
     try:
         archive = zipfile.ZipFile(zip_path)
     except (OSError, zipfile.BadZipFile):
@@ -586,9 +651,16 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
             if info.file_size != size:
                 raise FeedError(f'{rel!r} in the download is not the size its file list names. Nothing was installed.')
             target = dest / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
             if not _inside(dest, target.parent / '_') or not _inside(dest, target):
                 raise FeedError(f'{rel!r} would be written outside the client folder. Nothing was installed.')
+            new_directories = []
+            folder = target.parent
+            while folder not in directories:
+                new_directories.append(folder)
+                folder = folder.parent
+            for folder in reversed(new_directories):
+                ensure_install_directory(folder)
+                directories.add(folder)
             program = rel in files.executables
             digest, count = hashlib.sha256(), 0
             with archive.open(info) as stream, open(target, 'xb') as out:
@@ -598,7 +670,7 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
                     chunk = stream.read(_CHUNK)
                     if not chunk:
                         break
-                    if program and count == 0 and not chunk.startswith(PROGRAM_STARTS):
+                    if program and count == 0 and files.platform != platforms.MAC and not chunk.startswith(PROGRAM_STARTS):
                         raise FeedError(f'{rel!r} in the download is marked as a program but is not one. '
                                         'Nothing was installed.')
                     count += len(chunk)
@@ -617,12 +689,20 @@ def extract(zip_path: Path, dest: Path, files: FileList, *, should_stop=lambda: 
                                 'Nothing was installed.')
             if set_mode is not None:
                 set_mode(target, MODE_PROGRAM if program else MODE_FILE)
+            if program and files.platform == platforms.MAC and not _arm64_mach_o(
+                    target, size, host=rel == files.platform.source_exe):
+                raise FeedError(f'{rel!r} in the download is marked as a program but is not one. '
+                                'Expected an arm64 Mach-O image. Nothing was installed.')
     if INNER_MANIFEST.casefold() not in seen:
         raise FeedError(f'The download has no {INNER_MANIFEST} in its folder. Nothing was installed.')
     missing = sorted(path for path in files.files if path.casefold() not in seen)
     if missing:
         raise FeedError(f'The download lacks {len(missing)} file(s) its file list names, such as {missing[0]!r}. '
                         'Nothing was installed.')
+    if files.platform == platforms.MAC:
+        sys_dir = dest / files.platform.resources / 'Sys'
+        if not sys_dir.is_dir():
+            raise FeedError(f'The Mac bundle has no {sys_dir.relative_to(dest).as_posix()}/. Nothing was installed.')
     return written
 
 

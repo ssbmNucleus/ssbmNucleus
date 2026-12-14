@@ -224,8 +224,11 @@ def build_viz_bundle(trace, lo=None, hi=None, path=None):
     # game just renders the fighters, no conversion overlay.
     conversions = {}
     if len(trace.data) == 2:
-        start_sf = trace.start_frame + lo
-        end_sf = trace.start_frame + hi
+        # conversions are in Slippi frames; the window is rows, which run
+        # ahead of frames by the rollback re-recordings before them
+        ids = trace.frame_ids[lo:hi + 1] if trace.frame_ids else None
+        start_sf = min(ids) if ids else trace.start_frame + lo
+        end_sf = max(ids) if ids else trace.start_frame + hi
         for i in (0, 1):
             convs = detect_conversions(trace, i)
             if lo > 0 or hi < n_full - 1:

@@ -213,6 +213,7 @@ fi
 if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play --stable; then
     PLAY_STABLE=1
 fi
+"$VENV_PYTHON" "$SCRIPT_DIR/generate_extra_types.py"
 npm run build
 
 if [ -d "dist" ]; then

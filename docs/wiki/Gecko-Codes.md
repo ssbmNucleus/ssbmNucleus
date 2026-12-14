@@ -70,6 +70,19 @@ build you play on **Slippi Nintendont** (console), where it can instead crash
 at stage select — untick it (a warning shows while it's off) and hit **Apply**. The choice is
 saved with the project and later exports respect it.
 
+### The Default Console Code
+
+Every export also carries **Slippi Nintendont Stage Select Fix [SSBM Nucleus]**,
+marked "Needed for Slippi Nintendont (console)". Slippi Nintendont's
+**Convenience → Tournament** (and **Friendlies**) setting adds stage striking,
+which writes to the vanilla stage icons. An m-ex build draws its own stage icons
+and leaves the vanilla ones empty, so without this code the game crashes on a
+console the moment the stage select opens (a stage still locked on the memory
+card is enough) or when you press X there. The code turns Nintendont's stage
+striking off for the build and leaves its other settings alone. It does
+nothing on Slippi Dolphin. Builds exported before it existed get it on their
+next export.
+
 ### Now Playing
 
 A project you create also starts with **QOL | Now Playing (Song Name at Match

@@ -7,7 +7,7 @@ extra: do the offsets hit the right bytes, does the patch actually change the
 in-game effect, and does the layer->appearance mapping match what the preview
 promises? It is the workhorse for the extras audit.
 
-Three stages (each skippable):
+Three stages:
 
   1. offsets  -- locate the color fields and diff their claimed 'vanilla' values against the
                  actual bytes of the vanilla DAT in storage/test-base (no boot).
@@ -21,7 +21,7 @@ Three stages (each skippable):
 Run from backend/ (Slippi closed, no other mexcli build running):
 
   python devtools/extras_audit.py --char Marth --extra sword
-  python devtools/extras_audit.py --char Marth --extra sword --skip-build --iso <prev.iso>
+  python devtools/extras_audit.py --char Marth --extra sword --iso <prev.iso>
   python devtools/extras_audit.py --char Marth --extra sword --vanilla   # unpatched control
 
 Default test colors are maximally distinguishable (green/blue/magenta...) so
@@ -458,11 +458,8 @@ AUDIT_HINTS = {
     # zelda_transform -- WIRE 2026-07-02, same spec. Transform chest-flash
     # core orb/ring (down-B), scripts 6+9 (byte-identical, grouped). Green
     # poke per the spec (vanilla is periwinkle/deep-blue -- far anti-color).
-    # Frame WINDOW 4-18 per the spec. IMPORTANT (template lesson 0): down-B
-    # Transform leaves the fighter in Sleep afterward, which POISONS every
-    # later experiment in the same boot -- fine for this single-extra verify
-    # run (nothing runs after it), but do NOT batch this AUDIT_HINTS entry
-    # with any other Zelda/Sheik move in one multi-shot boot.
+    # Frames 4-18 per the spec. Transform leaves the fighter asleep, so use
+    # its own boot.
     ("Zelda", "zelda_transform"): {"char": "zelda",
                                    "shots": ["downb:4,7,10,13,16,18"],
                                    "force": {"transform_c1": "00FF00", "transform_c2": "00FF00"}},
@@ -643,62 +640,6 @@ AUDIT_HINTS = {
                                          "brk_a_c1": "FF00FF", "brk_b_c1": "FF00FF",
                                          "ground_a_c1": "FF00FF", "ground_b_c1": "FF00FF",
                                          "ground_c_c1": "FF00FF", "ground_d_c1": "FF00FF"}},
-    # --- Kirby Copy Abilities (WIRE 2026-07-02, research/docs-research/effect-maps/
-    # kirby.md section 6.4) --- HARNESS GAP, NO VERIFY MOVE: the solo-Kirby
-    # shared/ingame/ harness (CLAUDE.md-mandated, no CPU) has no inhale+swallow+copy
-    # primitive, so a copied special never loads its EfKb<XX>.dat bank in a
-    # boot -- these 5 entries exist ONLY so a future mission with the
-    # primitive has the char/target wired; they are placeholders, NOT a
-    # working frameshot recipe. A build MUST run with --skip-game for these
-    # ids (offsets-stage-only, per the WIRE mission's "no verify move" note)
-    # -- do NOT remove --skip-game and expect a capture; "shots" is a
-    # descriptive placeholder (the donor's own move) that will render the
-    # DONOR's vanilla effect on solo Kirby, not the copied one, until the
-    # primitive lands (kirby.md 6.4 options: scripted inhale->swallow via
-    # pipe, or memory-poke Kirby's copy_kind/copied-fighter id pre-boot).
-    ("Kirby", "kirby_copy_ganon"): {"char": "kirby",
-                                     "shots": ["neutralb:1"],  # PLACEHOLDER -- inhale does not copy solo
-                                     "force": {k: "FF00FF" for k in (
-                                         "punch_a_c1", "punch_a_c2", "punch_b_c1", "punch_b_c2",
-                                         "punch_c_c1", "punch_c_c2", "fist_a_c1", "fist_a_c2",
-                                         "fist_b_c1", "fist_b_c2", "fist_c_c1", "fist_c_c2")}},
-    ("Kirby", "kirby_copy_iceclimbers"): {"char": "kirby",
-                                           "shots": ["neutralb:1"],  # PLACEHOLDER -- see harness-gap note above
-                                           "force": {k: "FF00FF" for k in (
-                                               "birth_a_c1", "birth_a_c2", "birth_b_c1", "birth_b_c2",
-                                               "birth_c_c1", "sparkle_c1", "sparkle_c2", "sparkle2_c1",
-                                               "variant_a_c1", "variant_a_c2", "variant_b_c1",
-                                               "variant_c_c1", "variant_c_c2", "variant_d_c1")}},
-    ("Kirby", "kirby_copy_bowser"): {"char": "kirby",
-                                      "shots": ["neutralb:1"],  # PLACEHOLDER -- see harness-gap note above
-                                      "force": {k: "FF00FF" for k in (
-                                          "fb_s5_a_c1", "fb_s5_a_c2", "fb_s5_x_c1", "fb_s5_b_c1",
-                                          "fb_s6_a_c1", "fb_s6_a_c2", "fb_s6_b_c1", "fb_s6_b_c2",
-                                          "fb_s6_c_c1", "fb_s7_a_c1", "fb_s7_a_c2", "fb_s7_b_c1",
-                                          "fb_s7_b_c2", "fb_s7_c_c1", "fb_s8_a_c1", "fb_s8_b_c1",
-                                          "fb_s8_c_c1")}},
-    ("Kirby", "kirby_copy_luigi"): {"char": "kirby",
-                                     "shots": ["neutralb:1"],  # PLACEHOLDER -- see harness-gap note above
-                                     "force": {k: "FF00FF" for k in (
-                                         "fb_smoke_s0a_c1", "fb_smoke_s0a_c2", "fb_smoke_s0b_c1",
-                                         "fb_smoke_s0b_c2", "fb_smoke_s1_c1", "fb_smoke_s1_c2",
-                                         "fb_smoke_s3_c1", "fb_smoke_s3_c2", "fb_smoke_s4_c1",
-                                         "fb_smoke_s4_c2", "fb_dust_s5_c1", "fb_dust_s5_c2",
-                                         "fb_particle_s6_c1", "fb_particle_s6_c2")}},
-    ("Kirby", "kirby_copy_mario"): {"char": "kirby",
-                                     "shots": ["neutralb:1"],  # PLACEHOLDER -- see harness-gap note above
-                                     "force": {k: "FF00FF" for k in (
-                                         "hand_smoke_a_c1", "hand_smoke_a_c2", "hand_smoke_b_c1",
-                                         "hand_smoke_b_c2", "hand_smoke_c_c1", "hand_smoke_c_c2",
-                                         "trailing_fire_a_c1", "trailing_fire_a_c2", "trailing_fire_b_c1",
-                                         "trailing_fire_b_c2", "trailing_fire_c_c1", "trailing_fire_c_c2",
-                                         "ball_particles_a_c1", "ball_particles_a_c2", "ball_particles_b_c1",
-                                         "ball_particles_b_c2", "ball_particles_c_c1", "ball_particles_c_c2",
-                                         "ball_particles_d_c1", "ball_particles_d_c2", "landing_dust_a_c1",
-                                         "landing_dust_a_c2", "landing_dust_b_c1", "landing_dust_b_c2",
-                                         "landing_dust_c_c1", "landing_dust_c_c2", "square_particles_a_c1",
-                                         "square_particles_a_c2", "square_particles_b_c1",
-                                         "square_particles_b_c2")}},
     # Ganondorf WIRE 2026-07-02 from research/docs-research/effect-maps/ganondorf.md
     # S5b NARROW CONFIRM section. gerudo_dragon = the flame aura that
     # engulfs the victim on the Gerudo/Flame Choke (side-B) command-grab
@@ -790,18 +731,16 @@ def _layer_kind(off):
     return "rgb"
 
 
-def pick_test_colors(cfg, start_index=0, force=None):
+def pick_test_colors(cfg, force=None):
     """Assign a distinct pure hue to each patchable color layer, in the layer's
-    own encoding. `start_index` staggers the palette across a multi-extra batch
-    so co-visible extras differ; `force` (from AUDIT_HINTS) overrides/adds
-    layers (e.g. hue-index bytes)."""
+    own encoding. The recipe can override or add individual layers."""
     if cfg.get("format") == "texture_region":
         # No color layers -- the build patches a deterministic checkerboard
         # test pattern into the region (see _patch_texture_region); the
         # marker value here is only for logging/applied.json honesty.
         colors = {"texture": "checkerboard"}
         colors.update(force or {})
-        return colors, start_index
+        return colors
 
     if cfg.get("type") == "texture":
         # Texture extras take a single target COLOR now (task #12 migration,
@@ -822,10 +761,10 @@ def pick_test_colors(cfg, start_index=0, force=None):
         r, g, b = colorsys.hls_to_rgb(target_hue / 360, 0.5, 1.0)
         colors = {"color": f"{round(r*255):02X}{round(g*255):02X}{round(b*255):02X}"}
         colors.update(force or {})
-        return colors, start_index
+        return colors
 
     colors = {}
-    i = start_index
+    i = 0
     for layer, off in _audit_offsets(TEST_BASE / 'files' / cfg['target_file'], cfg).items():
         kind = _layer_kind(off)
         if kind == "byte":
@@ -839,13 +778,13 @@ def pick_test_colors(cfg, start_index=0, force=None):
         i += 1
     if cfg.get("format") == "shine_gradient":
         # primary/secondary/flash1/flash2 are RGBY values, not offsets-driven
-        colors = {"primary": TEST_PALETTE_RGBY[start_index % 6],
-                  "secondary": TEST_PALETTE_RGBY[(start_index + 1) % 6],
-                  "flash1": TEST_PALETTE_RGBY[(start_index + 2) % 6],
-                  "flash2": TEST_PALETTE_RGBY[(start_index + 3) % 6],
-                  "sparkles": TEST_PALETTE[start_index % len(TEST_PALETTE)]}
+        colors = {"primary": TEST_PALETTE_RGBY[0],
+                  "secondary": TEST_PALETTE_RGBY[1],
+                  "flash1": TEST_PALETTE_RGBY[2],
+                  "flash2": TEST_PALETTE_RGBY[3],
+                  "sparkles": TEST_PALETTE[0]}
     colors.update(force or {})
-    return colors, i
+    return colors
 
 
 def _palette_name(c):
@@ -858,33 +797,14 @@ def _palette_name(c):
 
 
 def _patch_shine(dat, cfg, colors):
-    """Mirror colors.py's shine_gradient branch: remap the two alternating hex
-    colors current->new, plus the startup-flash ranges."""
-    from vault.extras.color_read import read_shine_gradient_colors
-    from vault.extras.color_patch import patch_matrix_colors
+    from vault.extras.color_patch import patch_shine_color_slots, patch_shine_sparkle_color
 
+    vanilla = TEST_BASE / "files" / cfg["target_file"]
+    modifications = {layer: {"color": value} for layer, value in colors.items()}
+    patch_shine_color_slots(dat, cfg, modifications, vanilla_path=vanilla)
     if colors.get("sparkles") and cfg["offsets"].get("sparkles"):
-        from vault.extras.color_patch import patch_shine_sparkle_color
         patch_shine_sparkle_color(dat, cfg["offsets"]["sparkles"],
                                   colors["sparkles"])
-
-    hex_off = cfg["offsets"]["hex"]
-    cur = read_shine_gradient_colors(dat, hex_off)
-    vanilla = cfg.get("vanilla", {})
-    color_map = {cur.get("primary", vanilla["primary"]): colors["primary"],
-                 cur.get("secondary", vanilla["secondary"]): colors["secondary"]}
-    with open(dat, "r+b") as f:
-        f.seek(hex_off["start"])
-        data = f.read(hex_off["end"] - hex_off["start"])
-        f.seek(hex_off["start"])
-        f.write(patch_matrix_colors(data, color_format="RGBY", color_map=color_map))
-        flash_map = {vanilla["flash1"]: colors["flash1"],
-                     vanilla["flash2"]: colors["flash2"]}
-        for rng in cfg.get("flash_offsets", {}).get("ranges", []):
-            f.seek(rng["start"])
-            data = f.read(rng["end"] - rng["start"])
-            f.seek(rng["start"])
-            f.write(patch_matrix_colors(data, color_format="RGBY", color_map=flash_map))
 
 
 def _patch_texture_region(dat, cfg):
@@ -930,23 +850,18 @@ def _patch_texture_recolor(dat, cfg, colors):
     apply_texture_recolor(dat, tex_cfg, color, vanilla_hue=cfg.get("vanilla_dominant_hue"))
 
 
-def build_iso(char, jobs, out_iso, keep=False):
-    """Patch every (cfg, colors) job into ONE copy of test-base and export."""
+def build_iso(char, cfg, colors, out_iso):
+    """Patch a copy of the test base and export it."""
     from vault.extras.color_patch import apply_hex_patches  # deferred
 
-    tag = "_".join(cfg["id"] for cfg, _ in jobs)
+    tag = cfg["id"]
     work = (STORAGE_PATH / "test-builds" / f"extras_{char}_{tag}_proj".replace(" ", "_")).resolve()
     if work.exists():
         shutil.rmtree(work, ignore_errors=True)
     log(f"[build] copying test-base -> {work}")
     shutil.copytree(TEST_BASE, work)
 
-    # hex patches first (their offsets assume the vanilla DAT layout), texture
-    # imports LAST -- HSDRawViewer re-saves the DAT and may shift the layout,
-    # which would put later hex writes at wrong offsets (learned the hard way:
-    # laser_ring patched after the fire-texture import hung the game)
-    jobs = sorted(jobs, key=lambda j: j[0].get("type") == "texture")
-    for cfg, colors in jobs:
+    if colors:
         dat = work / "files" / cfg["target_file"]
         if not dat.exists():
             raise SystemExit(f"[build] {cfg['target_file']} not in test-base files/")
@@ -998,20 +913,18 @@ def build_iso(char, jobs, out_iso, keep=False):
         log(f"  stderr: {(cp.stderr or '')[:400]}")
         raise SystemExit(1)
     log(f"[build] ISO ok ({out_iso.stat().st_size / 1024 / 1024:.0f} MB)")
-    if not keep:
-        shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)
     return out_iso
 
 
 # --------------------------------------------------------------------------- #
 # Stage 3: in-game captures                                                    #
 # --------------------------------------------------------------------------- #
-def run_frameshot(iso, char, shots, out_dir, input_at=None, plain_bg="404040",
+def run_frameshot(iso, char, shots, out_dir, input_at=None,
                   bag=None, bag_pos=None, bag_pin=False):
     cmd = [sys.executable, str(Path(__file__).parent / "frameshot.py"),
            "--iso", str(iso), "--char", char, "--out", str(out_dir)]
-    if plain_bg:
-        cmd += ["--plain-bg", plain_bg]
+    cmd += ["--plain-bg", "404040"]
     if bag:
         cmd += ["--bag", bag]
         if bag_pos:
@@ -1026,121 +939,63 @@ def run_frameshot(iso, char, shots, out_dir, input_at=None, plain_bg="404040",
     return subprocess.run(cmd).returncode
 
 
-def merge_shots(hints):
-    """Union the move:frames specs of a batch (same move -> merged frame set)."""
-    by_move = {}
-    order = []
-    for hint in hints:
-        for s in hint["shots"]:
-            move, _, spec = s.partition(":")
-            if move not in by_move:
-                by_move[move] = set()
-                order.append(move)
-            for part in spec.split(","):
-                part = part.strip()
-                if "-" in part:
-                    a, b = part.split("-", 1)
-                    by_move[move].update(range(int(a), int(b) + 1))
-                elif part:
-                    by_move[move].add(int(part))
-    return [f"{m}:{','.join(str(f) for f in sorted(by_move[m]))}" for m in order]
-
-
 def main():
     ap = argparse.ArgumentParser(description="audit extras against in-game reality")
     ap.add_argument("--char", required=True, help="extra_types character key, e.g. Marth")
-    ap.add_argument("--extra", help="one extra id, e.g. sword")
-    ap.add_argument("--extras", help="comma list for a one-boot batch, e.g. laser,sideb,shine")
-    ap.add_argument("--colors", help="override layer colors (single-extra runs): inner=00FF00,outer=FF00FF")
+    ap.add_argument("--extra", required=True, help="one extra id, e.g. sword")
+    ap.add_argument("--colors", help="override layer colors: inner=00FF00,outer=FF00FF")
     ap.add_argument("--vanilla", action="store_true",
                     help="skip patching: build/capture the UNPATCHED control")
     ap.add_argument("--iso", help="reuse an existing ISO (skips the build stage)")
-    ap.add_argument("--skip-offsets", action="store_true")
     ap.add_argument("--skip-game", action="store_true")
-    ap.add_argument("--keep", action="store_true", help="keep the work project dir")
-    ap.add_argument("--no-plain-bg", action="store_true",
-                    help="keep the real stage visuals in captures")
     args = ap.parse_args()
 
-    extra_ids = ([e.strip() for e in args.extras.split(",") if e.strip()]
-                 if args.extras else ([args.extra] if args.extra else []))
-    if not extra_ids:
-        raise SystemExit("pass --extra <id> or --extras a,b,c")
+    cfg = get_extra_type(args.char, args.extra)
+    if not cfg:
+        raise SystemExit(f"no extra '{args.extra}' for '{args.char}' in extra_types.py")
+    if cfg.get("type") == "model":
+        raise SystemExit(f"'{args.extra}' is a model extra; needs its own flow")
+    if cfg.get("type") != "texture":
+        check_offsets(args.char, cfg)
 
-    cfgs = []
-    for eid in extra_ids:
-        cfg = get_extra_type(args.char, eid)
-        if not cfg:
-            raise SystemExit(f"no extra '{eid}' for '{args.char}' in extra_types.py")
-        if cfg.get("type") == "model":
-            raise SystemExit(f"'{eid}' is a model extra; needs its own flow")
-        cfgs.append(cfg)
+    hint = AUDIT_HINTS.get((args.char, args.extra), {})
+    if not hint and not args.skip_game:
+        raise SystemExit(f"no AUDIT_HINTS capture for ({args.char}, {args.extra}); use --skip-game")
 
-    if not args.skip_offsets:
-        for cfg in cfgs:
-            if cfg.get("type") != "texture":
-                check_offsets(args.char, cfg)
-
-    hints = []
-    for cfg in cfgs:
-        hint = AUDIT_HINTS.get((args.char, cfg["id"]))
-        if not hint and not args.skip_game:
-            raise SystemExit(f"no AUDIT_HINTS entry for ({args.char}, {cfg['id']}) "
-                             f"-- add one (which char/moves/frames show this effect)")
-        hints.append(hint)
-
-    tag = f"{args.char}-{'-'.join(extra_ids)}{'-vanilla' if args.vanilla else ''}".replace(" ", "")
+    tag = f"{args.char}-{args.extra}{'-vanilla' if args.vanilla else ''}".replace(" ", "")
+    out_dir = ART_ROOT / tag
     if args.iso:
         iso = Path(args.iso).resolve()
     else:
-        jobs = []
-        applied = {}
-        pal_i = 0
-        for cfg, hint in zip(cfgs, hints):
-            colors = {}
-            if not args.vanilla:
-                colors, pal_i = pick_test_colors(
-                    cfg, start_index=pal_i, force=(hint or {}).get("force"))
-                if args.colors and len(cfgs) == 1:
-                    for pair in args.colors.split(","):
-                        k, _, v = pair.partition("=")
-                        colors[k.strip()] = v.strip().upper()
-            jobs.append((cfg, colors))
-            applied[cfg["id"]] = {
+        colors = {}
+        if not args.vanilla:
+            colors = pick_test_colors(cfg, force=hint.get("force"))
+            if args.colors:
+                for pair in args.colors.split(","):
+                    key, _, value = pair.partition("=")
+                    colors[key.strip()] = value.strip().upper()
+        applied = {
+            cfg["id"]: {
                 "target_file": cfg["target_file"],
                 "owner": get_storage_character(args.char, cfg["id"]),
-                "colors": {k: f"{v} ({_palette_name(v)})" for k, v in colors.items()},
-                "preview_semantics": {p["id"]: p.get("description", p.get("name"))
-                                      for p in cfg.get("properties", [])},
+                "colors": {key: f"{value} ({_palette_name(value)})" for key, value in colors.items()},
+                "preview_semantics": {prop["id"]: prop.get("description", prop.get("name"))
+                                      for prop in cfg.get("properties", [])},
             }
-        iso = build_iso(args.char, jobs,
-                        PROJECT_ROOT / "output" / f"extras-audit-{tag}.iso",
-                        keep=args.keep)
-        (ART_ROOT / tag).mkdir(parents=True, exist_ok=True)
-        (ART_ROOT / tag / "applied.json").write_text(json.dumps(
+        }
+        iso = build_iso(args.char, cfg, colors,
+                        PROJECT_ROOT / "output" / f"extras-audit-{tag}.iso")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "applied.json").write_text(json.dumps(
             {"char": args.char, "extras": applied, "iso": str(iso)}, indent=2))
 
     if args.skip_game:
         log("done (game stage skipped)")
         return 0
-    out_dir = ART_ROOT / tag
     out_dir.mkdir(parents=True, exist_ok=True)
-    input_at = [s for h in hints for s in (h or {}).get("input_at", [])]
-    # punching-bag 2nd player for on-hit-only effects (AUDIT_HINTS "bag" +
-    # optional "bag_pos"/"bag_pin"): first hint that wants one wins for the
-    # whole boot. bag_pin (lesson 19) zeros the bag's knockback each stepped
-    # frame + re-pins its position, unblocking command-grab/rapid-jab
-    # finishers that would otherwise knock it out of re-grab range -- see
-    # frameshot.py --bag-pin / shared/ingame/gamestate.py Bag.pin().
-    bag = next((h["bag"] for h in hints if h and h.get("bag")), None)
-    bag_pos = next((h.get("bag_pos") for h in hints
-                    if h and h.get("bag") and h.get("bag_pos")), None)
-    bag_pin = next((h.get("bag_pin") for h in hints
-                    if h and h.get("bag") and h.get("bag_pin")), False)
-    rc = run_frameshot(iso, hints[0]["char"], merge_shots(hints), out_dir,
-                       input_at=input_at,
-                       plain_bg=None if args.no_plain_bg else "404040",
-                       bag=bag, bag_pos=bag_pos, bag_pin=bag_pin)
+    rc = run_frameshot(iso, hint["char"], hint["shots"], out_dir,
+                       input_at=hint.get("input_at"), bag=hint.get("bag"),
+                       bag_pos=hint.get("bag_pos"), bag_pin=hint.get("bag_pin", False))
     log(f"[game] captures -> {out_dir} (rc={rc})")
     return rc
 

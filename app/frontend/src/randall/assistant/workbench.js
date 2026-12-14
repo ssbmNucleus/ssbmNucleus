@@ -31,8 +31,10 @@ export const LAB_KINDS = new Set(['costume', 'stage'])
 const COLORS = { Nr: 'default', Re: 'red', Bu: 'blue', Gr: 'green', Wh: 'white', Bk: 'black', Ye: 'yellow',
   Or: 'orange', La: 'lavender', Pi: 'pink', Aq: 'aqua', Gy: 'grey', Pu: 'purple', Br: 'brown', Rd: 'red' }
 const vanillaName = (character, color) => COLORS[color] ? `${character} (${COLORS[color]})` : `${character} ${color || ''}`.trim()
-const pngs = result => (result.files || []).filter(file => file?.extension === '.png' && file.file_id)
-const datOf = result => (result.files || []).find(file => file?.extension === '.dat' && file.file_id) || null
+// A result's files are a list; anything else (a stored replay once said "1 item(s)", issue 110) is none.
+const filesOf = result => (Array.isArray(result?.files) ? result.files : [])
+const pngs = result => filesOf(result).filter(file => file?.extension === '.png' && file.file_id)
+const datOf = result => filesOf(result).find(file => file?.extension === '.dat' && file.file_id) || null
 const stem = name => String(name || '').replace(/\.[^.]+$/, '')
 // What the viewer is showing: the file it loaded.
 export const viewKey = model => model?.fileId || ''
@@ -243,9 +245,9 @@ export function workbenchState(messages = [], liveGameTool = null) {
     const result = tool?.result || {}
     const name = tool?.name
     if (name === 'open_vault_file' && result.vault_item?.character) {
-      for (const file of result.files || []) named.set(file.file_id, { character: result.vault_item.character, name: result.vault_item.name })
+      for (const file of filesOf(result)) named.set(file?.file_id, { character: result.vault_item.character, name: result.vault_item.name })
     } else if (name === 'open_vanilla_file' && result.character) {
-      for (const file of result.files || []) named.set(file.file_id, { character: result.character, name: vanillaName(result.character, result.color) })
+      for (const file of filesOf(result)) named.set(file?.file_id, { character: result.character, name: vanillaName(result.character, result.color) })
     }
     const studioCall = isStudioCall(tool)
     const lab = !studioCall && LAB_TOOLS.has(name)

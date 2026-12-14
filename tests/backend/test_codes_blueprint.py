@@ -18,6 +18,7 @@ from core.state import clear_project_path
 from projects.install.required_codes import REQUIRED_GECKO_CODES
 
 KELLZ_HEADER, KELLZ_SOURCE = REQUIRED_GECKO_CODES[0]
+_, GUARD_SOURCE = REQUIRED_GECKO_CODES[1]
 
 LIBRARY_INI = (
     "$!QOL | Better Camera [Achilles,UnclePunch]\n"
@@ -186,9 +187,12 @@ def test_project_codes_empty_ini_still_shows_default(client, project):
             (project['files'] / 'codes.ini').write_bytes(setup)
         data = client.get('/api/mex/codes/project').get_json()
         assert data['success']
-        assert [c['name'] for c in data['codes']] == ['Skip Slippi SSS']
-        row = data['codes'][0]
-        assert row['default'] is True and row['enabled'] is True
+        assert [c['name'] for c in data['codes']] == [
+            'Skip Slippi SSS', 'Slippi Nintendont Stage Select Fix']
+        for row in data['codes']:
+            assert row['default'] is True and row['enabled'] is True
+        assert [c['defaultNote'] for c in data['codes']] == [
+            'Needed for Slippi Dolphin', 'Needed for Slippi Nintendont (console)']
 
 
 def test_project_codes_default_not_duplicated_when_present(client, project):
@@ -250,6 +254,8 @@ def test_sync_can_disable_default_code(client, project, monkeypatch):
     name, creator = 'Skip Slippi SSS', 'KELLZ'
     resp = client.post('/api/mex/codes/project/sync', json={'codes': [
         {'name': name, 'creator': creator, 'source': KELLZ_SOURCE, 'enabled': False},
+        {'name': 'Slippi Nintendont Stage Select Fix', 'creator': 'SSBM Nucleus',
+         'source': GUARD_SOURCE, 'enabled': True},   # the modal lists every default
     ]}).get_json()
     assert resp['success']
     kellz = parse_ini(fake_run.ini)[0]
@@ -258,7 +264,8 @@ def test_sync_can_disable_default_code(client, project, monkeypatch):
     (project['files'] / 'codes.ini').write_text(fake_run.ini, encoding='utf-8')
     rows = client.get('/api/mex/codes/project').get_json()['codes']
     assert [(r['name'], r['default'], r['enabled']) for r in rows] == [
-        ('Skip Slippi SSS', True, False)]
+        ('Skip Slippi SSS', True, False),
+        ('Slippi Nintendont Stage Select Fix', True, True)]
 
 
 def test_sync_rejects_invalid_without_touching_project(client, project, monkeypatch):

@@ -353,11 +353,11 @@ def test_an_interaction_straddling_a_rewind_still_ends_after_it_starts(tmp_path)
 
 def test_combo_row_basis_matches_trace_rows_on_rollback(tmp_path):
     """combos' start_rf/end_rf (viewer basis) index the same rows as the trace."""
-    from tracker.combos.combo_index import COMBO_RESET_FRAMES, extract_combos
+    from tracker.combos.combo_index import extract_combos
     dmg, idle = 0x50, 0x0E
     pct = {10: 10.0, 11: 10.0, 12: 22.0, 13: 22.0, 14: 31.0}
     frames = []
-    for f in range(-123, 15 + COMBO_RESET_FRAMES + 2):
+    for f in range(-123, 80):
         hit = f in pct
         frames.append((f, {
             0: {"state": idle, "lastatk": 1, "x": float(f)},
@@ -584,9 +584,13 @@ def test_peppi_panic_guard_at_the_other_parse_sites(tmp_path, monkeypatch):
     def interrupted(path, *a, **kw):
         raise KeyboardInterrupt
 
+    # another file: the one that panicked is not handed to peppi again
+    # (test_unreadable_replays.py)
+    q = write(tmp_path, "h.slp", build_slp(clean_frames(-123, 11)))
     monkeypatch.setattr(peppi_py, "read_slippi", interrupted)
+    assert load_trace(p) is None
     with pytest.raises(KeyboardInterrupt):
-        load_trace(p)
+        load_trace(q)
 
 
 def test_pre_2_0_replay_does_not_raise(tmp_path):

@@ -14,6 +14,7 @@ from core.path_safety import portable_path_parts, resolve_local, validate_path_s
 from core.metadata import (get_char_data, load_metadata, metadata_write_transaction,
     sanitize_skin_metadata, save_metadata)
 from . import storage_costumes_bp
+from vault import creator_backup, skin_editor
 from vault.catalog.costume_folders import order_skins_like_vault
 
 logger = logging.getLogger(__name__)
@@ -306,6 +307,7 @@ def delete_storage_costume():
                 os.unlink(p)
                 deleted_files.append(p)
 
+        creator_backup.remove_backup(skin_editor.backup_path(character, skin_id))
         skins[:] = [skin for skin in skins if skin not in matches]
 
         save_metadata(metadata)
@@ -360,3 +362,31 @@ def rename_storage_costume():
     except Exception as e:
         logger.error(f"Rename costume error: {str(e)}", exc_info=True)
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@storage_costumes_bp.post('/api/mex/storage/costumes/textures')
+def save_textures():
+    form = request.form
+    mode = form.get('mode')
+    if mode not in ('overwrite', 'undo'):
+        return jsonify(success=False, error='Choose a save action.'), 400
+    try:
+        exports = []
+        if mode == 'overwrite':
+            if 'dat' not in request.files:
+                raise ValueError('The viewer did not export a costume.')
+            for key in ('dat', 'partner'):
+                if key in request.files:
+                    limit = 16 * 1024 ** 2
+                    data = request.files[key].read(limit + 1)
+                    if len(data) > limit:
+                        raise ValueError('This costume is too large to save over.')
+                    exports.append(data)
+        result = skin_editor.update_skin(form.get('character', ''), form.get('skinId'), form.get('revision'),
+                                         undo=mode == 'undo', exports=exports, pose=form.get('poseName'))
+        return jsonify(success=True, **result)
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 400
+    except Exception:
+        logger.exception('Could not save Vault textures')
+        return jsonify(success=False, error='Could not save this skin. Check the files and free disk space.'), 500

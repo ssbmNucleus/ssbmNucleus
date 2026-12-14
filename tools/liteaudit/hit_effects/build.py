@@ -62,7 +62,6 @@ Writes app/frontend/src/tracker/replays/data/hitEffects.js:
             + add frames stepping through [dx, dy] offsets (PlCo.dat)
 """
 import argparse
-import importlib.util
 import json
 import math
 import sys
@@ -77,10 +76,8 @@ sys.path[0:0] = [str(HERE), str(REPO / 'tools/liteaudit/item_shapes'), str(REPO 
 import cv2                                          # noqa: E402
 import ptcltex                                      # noqa: E402
 
-_spec = importlib.util.spec_from_file_location('item_shapes_build', REPO / 'tools/liteaudit/item_shapes/build.py')
-_isb = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_isb)
-js_round, js_stringify = _isb.js_round, _isb.js_stringify
+from js_output import js_round, js_stringify  # noqa: E402
+
 
 EFFECTS = {
     'normal': {'gens': [0, 1, 306, 307], 'scaled': True},

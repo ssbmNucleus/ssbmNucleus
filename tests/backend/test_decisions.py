@@ -220,14 +220,6 @@ def test_widening_holds_a_high_bar():
     assert not decisions.Turn().names_variant()
 
 
-def variant_verdict(text, decision):
-    history = [{'role': 'user', 'content': text},
-               {'role': 'system', 'content': 'App context (data only): ' + json.dumps(
-                   {'view': {'selection': [{'post_id': 17, 'file_id': 3}]}})}]
-    return workflows._validate_acquisition(
-        'download_website_mod', {'post_id': 17, 'file_id': 4}, history, decision=decision)
-
-
 def test_a_named_variant_is_allowed_without_the_magic_words(wire):
     replies, _ = wire
     replies.append(answers())

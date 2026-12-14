@@ -11,7 +11,7 @@ export const WATCH_KIND = 'replay_watch'
 export const STARTING = Object.freeze({
   id: null, state: 'starting', busy: true, detail: 'Starting…', error: null,
   capture_session_id: null, widescreen: false, batch_total: 0, recordings: [],
-  last_recording: null, seen: false,
+  last_recording: null, seen: false, seekable: false,
 })
 
 const FAILED = new Set(['failed', 'interrupted'])
@@ -32,6 +32,8 @@ export function watchView(job) {
     detail: job.detail || (busy ? 'Starting…' : ''),
     error: job.error || null,
     capture_session_id: busy ? (extra.capture_session_id || null) : null,
+    // a plain watch of a whole replay (no recording, no clip) has a seek bar
+    seekable: busy && !!extra.seekable,
     widescreen: !!params.widescreen,
     batch_total: params.batch_total || 0,
     recordings,

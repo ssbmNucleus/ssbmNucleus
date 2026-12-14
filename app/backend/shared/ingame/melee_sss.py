@@ -172,13 +172,6 @@ class StageCursor:
         cursor is between tiles."""
         return self.d.u8(SSS_HOVERED_STAGE)
 
-    def hovered_name(self):
-        v = self.hovered_stage()
-        for name, sid in STAGE_ID.items():
-            if sid == v:
-                return name
-        return None
-
     def move_to(self, tx, ty, wiggle=1.5, timeout=8.0, verbose=False):
         """Full-deflection bang-bang to (tx,ty), correcting the larger error
         first, holding the tilt and re-polling fast. +x right, +y down."""

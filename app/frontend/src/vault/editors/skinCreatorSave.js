@@ -14,6 +14,7 @@ export function createSaveActions({
   selectionRevisionRef, setIsSaving, palette, isStage, streamCanvasRef,
   stageWorkspaceRef, setIsDirty, onRefresh, initialCostume, sourceDatNameRef,
   selectedVanillaCostume, selectedPoseName, viewerWs,
+  skinEdit, setSkinEdit, setSavedOver, closeSkinCreator,
 }) {
   const exportPaintDat = async () => {
     if (paintPairRef.current && connectionFailed) {
@@ -33,17 +34,19 @@ export function createSaveActions({
   // Open save modal
   const openSaveModal = () => {
     const defaultName = `${selectedCharacter} Custom`
+    setSavedOver(false)
     setSkinName(defaultName)
     setSaveError(null)
     setShowSaveModal(true)
   }
 
   // Save to vault
-  const handleSaveToVault = async () => {
+  const handleSaveToVault = async (mode = 'new') => {
+    if (savingRef.current || (mode !== 'new' && !skinEdit?.revision)) return
     // Put the real pixels back before anything can export the viewer's DAT.
     cancelHighlight()
     if (materialColors.busy || materialColors.error) return
-    if (!skinName.trim()) {
+    if (mode === 'new' && !skinName.trim()) {
       setSaveError('Please enter a name')
       return
     }
@@ -62,6 +65,20 @@ export function createSaveActions({
     setSaveError(null)
 
     try {
+      const formData = new FormData()
+      if (mode !== 'new') {
+        formData.append('mode', mode)
+        formData.append('character', initialCostume.character || selectedCharacter)
+        formData.append('skinId', initialCostume.id)
+        formData.append('revision', skinEdit.revision)
+        if (mode === 'undo') {
+          await api.post('/storage/costumes/textures', formData)
+          if (!isCurrent()) return
+          onRefresh?.()
+          await closeSkinCreator(true)
+          return
+        }
+      }
       await palette.flushColorAdjustments()
       // Use Electron IPC for export
       const base64Data = await exportPaintDat()
@@ -75,6 +92,21 @@ export function createSaveActions({
         return
       }
       const datBlob = members ? null : base64ToBlob(base64Data)
+
+      if (members) paintPairRef.current = capturePaintPairExport(members, base64Data)
+      if (mode === 'overwrite') {
+        formData.append('dat', members ? base64ToBlob(paintPairRef.current[0].datBase64) : datBlob)
+        if (members) formData.append('partner', base64ToBlob(paintPairRef.current[1].datBase64))
+        if (selectedPoseName) formData.append('poseName', selectedPoseName)
+        const result = await api.post('/storage/costumes/textures', formData)
+        if (!isCurrent()) return
+        setSkinEdit(result)
+        setSavedOver(true)
+        setIsDirty(false)
+        onRefresh?.()
+        playSound('newSkin')
+        return
+      }
 
       // A skin from a custom character's library (pseudo key
       // custom_characters/<slug>/skins|costumes) saves back to that character's
@@ -98,7 +130,6 @@ export function createSaveActions({
         datName = `${skinName.trim()}.dat`
       }
       if (members) {
-        paintPairRef.current = capturePaintPairExport(members, base64Data)
         addPaintPairToZip(zip, paintPairRef.current)
       } else {
         zip.file(datName, datBlob)
@@ -106,7 +137,6 @@ export function createSaveActions({
       const zipBlob = await zip.generateAsync({ type: 'blob' })
       if (!isCurrent()) return
 
-      const formData = new FormData()
       formData.append('file', new File([zipBlob], `${skinName.trim()}.zip`))
       // A new pair needs its own untouched partner too; duplicate skipping loses it.
       if (members) formData.append('duplicate_action', 'import_anyway')

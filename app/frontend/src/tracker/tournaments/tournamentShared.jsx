@@ -101,3 +101,20 @@ export function Pager({ page, pages, onPage }) {
     </div>
   )
 }
+
+// Required attribution (start.gg ToS §2.3): visible credit, unaltered name.
+export function StartggCredit() {
+  return (
+    <p className="tg-attribution">
+      Tournament data provided by{' '}
+      <button
+        type="button" className="tg-link"
+        onMouseEnter={playHoverSound}
+        onClick={() => { playSound('boop'); openExternal('https://www.start.gg') }}
+      >
+        start.gg
+      </button>
+      {' '}— your results, always free.
+    </p>
+  )
+}

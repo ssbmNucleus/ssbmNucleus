@@ -77,6 +77,12 @@ def test_flags_a_dependency_missing_from_the_coach():
     assert guard.unexpected_project_missing([line]) == [("new_codec", line)]
 
 
+@pytest.mark.parametrize("name", ["randall.coach", "randall.routes.coach"])
+def test_flags_a_missing_coach_package_or_routes(name):
+    line = f"missing module named {name} - imported by app (conditional)"
+    assert guard.unexpected_project_missing([line]) == [(name, line)]
+
+
 def test_a_function_imported_from_a_present_package_is_not_a_missing_module():
     # measured in a real analysis: `from scipy.optimize import minimize` in studio/lineup.py
     line = ("missing module named scipy.optimize.minimize - imported by scipy.optimize (delayed), "

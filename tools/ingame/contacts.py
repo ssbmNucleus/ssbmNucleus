@@ -16,8 +16,6 @@ HURTBOX_COUNT_OFFSET = 0x119E
 HURTBOX_OFFSET = 0x11A0
 HURTBOX_STRIDE = 0x4C
 HURTBOX_CAPACITY = 15
-BODY_COLLISION_STATE_OFFSET = 0x1988
-BODY_COLLISION_FLAGS_WORD_OFFSET = 0x221C
 
 
 def native_hitbox_geometry(fields):
@@ -146,30 +144,3 @@ def capture_hurtboxes(d, fighter):
     return {'schema': 'native-hurtcapsules-v1', 'raw_count': raw_count.hex(),
             'count': count, 'raw': raw.hex(),
             'hurtboxes': decode_hurtboxes(raw, count)}
-
-
-def capture_body_collision_state(d, fighter):
-    """Capture fighter-wide collision state without deriving intangibility.
-
-    GALE01 ft/types.h defines enum_t x1988 and s32 x198C. Command 26 reaches
-    ftColl_8007B62C and writes x1988; collision consumers also inspect x198C
-    and x221D_b6. The latter is byte +0x221D mask 0x02 on big-endian GALE01.
-    """
-    raw_states = _read(d, fighter + BODY_COLLISION_STATE_OFFSET, 8)
-    persistent_state, timed_state = struct.unpack('>II', raw_states)
-    for label, value in (('persistent', persistent_state), ('timed', timed_state)):
-        if value not in (0, 1, 2):
-            raise CaptureError(f'Invalid {label} body collision state {value}')
-    raw_flags = _read(d, fighter + BODY_COLLISION_FLAGS_WORD_OFFSET, 4)
-    flags_byte = raw_flags[1]
-    return {
-        'schema': 'native-body-collision-state-v1',
-        'raw_states': raw_states.hex(),
-        'persistent_state': persistent_state,
-        'timed_state': timed_state,
-        'raw_flags_word': raw_flags.hex(),
-        'flags_221d': flags_byte,
-        'x221d_b6': bool(flags_byte & 0x02),
-        'state_domain': {'0': 'normal', '1': 'invulnerable', '2': 'intangible'},
-        'interpretation_limit': 'Fields are reported independently; no total-body intangibility verdict is derived.',
-    }

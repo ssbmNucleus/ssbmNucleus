@@ -557,7 +557,7 @@ def test_a_project_profile_has_its_own_chosen_folder(client, tmp_path, play_sett
     game = _write_game(own / "game.slp")
     play_settings(f"replay_folder {shared}")
     entry_id, _ = shelf.reserve()
-    entry = shelf.add({"id": entry_id, "name": "Project game", "projectKey": "project-1", "disc": {"kind": "owned"}})
+    entry = shelf.add({"id": entry_id, "name": "Project game", "projectKey": "project-1", "disc": {"kind": "retail"}})
     play_settings(f"replay_folder {own}", path=shelf.project_profile(entry) / shelf.GAME_SETTINGS_FILE)
     assert _sources(client) == [("slippi", str(tmp_path / "Slippi")), ("chosen", str(shared)), ("chosen", str(own))]
     assert _scan_result(client.post("/api/nucleome/replays/scan"))["added"] == 1

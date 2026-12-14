@@ -161,13 +161,6 @@ def pose_meshes(names):
             if len(letters) > 1 and sorted(letters) == [chr(ord('A') + k) for k in range(len(letters))]}
 
 
-def mesh_names(root, fighter, folder):
-    """The names of an article model's meshes, in the model's order."""
-    from .oneshot import ssbh
-    d = Path(root) / 'gamedata' / 'fighter' / fighter / 'model' / folder / 'c00'
-    return [o.name for o in ssbh(root).mesh_data.read_mesh(str(d / 'model.numshb')).objects]
-
-
 PICTURE_MOST = 256      # the longest side of a picture `weapons.write_smd` keeps as it is (its max_texture)
 
 

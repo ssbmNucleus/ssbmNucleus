@@ -28,7 +28,7 @@ from core.gecko import (
     split_header,
     validate_source,
 )
-from projects.install.required_codes import REQUIRED_GECKO_CODES
+from projects.install.required_codes import REQUIRED_CODE_NOTES, REQUIRED_GECKO_CODES
 from vault.catalog.codes import _entry_header, _load_catalog
 from vault.routes.codes import codes_bp
 
@@ -92,6 +92,7 @@ def get_project_codes():
                 'source': c['source'],
                 'enabled': c['enabled'],
                 'default': h.lower() in REQUIRED_HEADERS,
+                'defaultNote': REQUIRED_CODE_NOTES.get(h.lower()),
                 'inVault': vault_entry is not None,
                 'vaultId': vault_entry['id'] if vault_entry else None,
             })
@@ -113,6 +114,7 @@ def get_project_codes():
                 'source': source,
                 'enabled': True,
                 'default': True,
+                'defaultNote': REQUIRED_CODE_NOTES.get(full_header.lower()),
                 'inVault': False,
                 'vaultId': None,
             })

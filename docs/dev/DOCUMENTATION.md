@@ -23,8 +23,8 @@ When a change lands, update docs in the same change (not "later"):
    regenerate its screenshots) for released features, edit or add a wiki page,
    and add an `app/CHANGELOG.md` entry. New wiki pages must be registered in **both**
    `docs/wiki/wiki.js` (`NAV_SECTIONS`) and `docs/wiki/README.md`.
-2. **Endpoint added/changed/removed** → `docs/dev/API_REFERENCE.md` (the Blueprint
-   Summary table counts AND the endpoint section).
+2. **Endpoint added/changed/removed** → check the Flask route inventory and update
+   the affected contracts in `docs/dev/API_REFERENCE.md`.
 3. **New blueprint, backend module, or frontend hook** → the matching table in
    `docs/dev/ARCHITECTURE.md`.
 4. **Behavior a wiki page or dev doc describes changed** → fix the page in the
@@ -57,7 +57,7 @@ When a change lands, update docs in the same change (not "later"):
 Evergreen (kept current):
 
 - `ARCHITECTURE.md` — system overview: layers, blueprints, hooks, dirs
-- `API_REFERENCE.md` — every Flask endpoint
+- `API_REFERENCE.md` — Flask route inventory command and shared API contracts
 - `DEVELOPMENT.md` — dev environment setup and running
 - `LINUX_BUILD.md` / `MACOS_BUILD.md` — packaging and installers
 - `RELEASE_PIPELINE.md` — SSH builds, verified staging, R2 publishing and recovery, packaging checks
@@ -67,7 +67,7 @@ Evergreen (kept current):
   can still block, and how to list the unsigned files inside by hand
 - `ROADMAP.md` — feature roadmap, updated as phases complete
 - `MOVE_PIECES_PLAN.md` — the plan for the pieces a fighter swaps in during a move on imported costumes (not started)
-- `FRIENDS_TAKEDOWN.md` — the plan for taking down the Friends servers (presence worker, R2, Supabase tables) after 0.8.16 (not started)
+- `FRIENDS_TAKEDOWN.md` — the Friends server takedown and retained account compatibility
 - `MELEE_MODDING.md` — Melee domain knowledge (DAT formats, character codes)
 - `MENUS_SYSTEM.md` — CSS/SSS menu-mod backend
 - `CUSTOM_CONTENT.md` — custom characters/stages, ISO scanning backend
@@ -76,18 +76,13 @@ Evergreen (kept current):
 - `RANDALL_RECOLOR.md` — how Randall's recolor works: palette math, materials, texture_material, swatch library, stage lab
 - `COACH_BASELINES.md` — coach baseline packs (the coach itself: `RANDALL.md`): what ships, the analyzer-repo
   mining pipeline, the coach tool API
-- `VAULT_SQLITE_MIGRATION.md` — vault DB design (live during the migration)
+- `VAULT_SQLITE_MIGRATION.md` — local Vault storage, migration and recovery
 - `raw-slp-vault.md` — the cloud vault stores the compressed `.slp` once; viewers derive playback in JS (plan, wire contract, rollout gates)
 - `lite-deriver.md` — the JS `.slp` → Watch Lite bundle module: finalized frames (rollback removed), parser and bundle contract, parity target
-- `COMMUNITY_BUG_TRACKER.json` — RETIRED 2026-11-28, kept as history: GitHub
-  issues replace it (one repo for the app, one for the game client). Discord bug reports and feature requests:
-  reporter, version at the time, status, fixing release. Was fed by
-  `tools/discord/export_server.py` + `tools/discord/triage_new.py`; `tools/discord/tracker.py`
-  renders a markdown view into `app/scratch/` (untracked)
-- `APP_REPORT_TRACKER.json` — in-app reports (Bug Report + "Report this chat"):
-  issues per report, status, fixing build/commit. Maintained by
-  `tools/admin/report_tracker.py` (`sync` adds new worker reports, `render`
-  writes a markdown view into `app/scratch/`, untracked)
+- `APP_REPORT_TRACKER.json` holds in-app reports, builds and active issues.
+  Move closed issues to `APP_REPORT_ARCHIVE.json` with their IDs intact.
+  `tools/admin/report_tracker.py` `sync` adds new worker reports.
+  `render` combines both files into an untracked view in `app/scratch/`.
 - `RANDALL.md` — the one current description of Randall: assistant workflows,
   Tracker coach, gates, aiengine runtime, data written, module map, tests,
   history, and "Report this chat". The four older Randall docs are in git history before 2026-10-03.
@@ -102,6 +97,7 @@ Evergreen (kept current):
 - `VANILLA_ASSET_POLICY.md` — the rule: no Nintendo data ships; everything vanilla
   comes from the user's own ISO
 - `VIEWER_STREAMING.md` — how the 3D viewers stream frames to the UI
+- `STAGE_HSD_RENDER.md` — headless stage rendering, camera calibration and group tables
 - `ICE_CLIMBERS_PAINT_PROTOCOL.md` — the paired Popo/Nana painting preview protocol
 - `EXTRAS_MISSION_TEMPLATE.md` — standing instructions for extras-campaign agent missions
 - `release/RELEASE_NOTES.md` — release notes for the current version
@@ -112,19 +108,14 @@ Planning contracts and inventories (check approval status and dated baseline):
 
 - `PREVIEW-0.9.0.md` — release gates and preview policy: the living spec that
   `app/backend/core/gates.py` and `app/electron/main.js` cite (the 0.9.0 preview is the worked example)
-- `L_LOAD.md` — how ACE 2.0's L-press alternate fighters work, and the proposed Nucleus design: L scrolls a list, tucked icons (core proven in game on scratch ISOs; not built into the app)
-- `NOW_PLAYING.md` — the song name at match start: how ACE's `bgm_display` plugin does it, the clean-room Gecko code new projects start with, and how they get it
-- `PLAY_CLIENT_FEED.md` — the signed feed Play installs the game client, Nucleus Unlocked, from: its schema and trust, where the client installs, what differs on Linux (its own feed, the executable marks, how the game is started), the owner's publish steps for each platform, and the one switch that puts Play in stable builds
+- `L_LOAD.md` — L-press alternate fighters, tucked icons and export
+- `NOW_PLAYING.md` — match-start song names and the starter code
+- `PLAY_CLIENT_FEED.md` — the signed feed for Nucleus Unlocked, with its schema and trust checks, install and launch paths on Windows, Linux and macOS, publishing steps, and the stable build gate
 
 Research / point-in-time (not maintained; check dates before trusting):
 
 - `MEX_BUILD_LIMITS.md` — build-limit research + its probe-script toolkit
-- `STAGE_HSD_RENDER.md` — headless `--stage-render` stage-preview prototype
-  (working, shelved; camera calibration + per-stage group tables)
-- `CSP_LOWPOLY_HIDING.md` (incl. the in-game shadow/magnifier fix) — a rendering investigation (the findings
-  shipped; the write-up is history)
 - `CSP_RENDERING_DEBUG.md` — CSP debugging workflow + past-bug casebook
-- `MEX_INTEGRATION.md` — early MexCLI integration notes
 - `research/docs-research/` (and the two reference files under `docs/wiki/reference/`) — raw reference material
 
 ## What NOT To Do

@@ -58,6 +58,7 @@ CHAR_ALIASES = {
     'Donkey Kong': 'DK',
     'Game & Watch': 'Mr. Game & Watch',
     'Mr. Game and Watch': 'Mr. Game & Watch',
+    'G&W': 'Mr. Game & Watch',
     'GameWatch': 'Mr. Game & Watch',
     'Popo': 'Ice Climbers',
     'Nana': 'Ice Climbers',
@@ -92,21 +93,25 @@ def capture_bank_names(bank, sdir, pdir):
     """Snapshot the bank's sound names out of the project at `pdir` (vanilla
     banks carry real names like v_mars_atk1) into sdir/names.json. A missing
     project or sounds data is a no-op."""
+    names = project_bank_names(bank, pdir)
+    if names:
+        (sdir / 'names.json').write_text(json.dumps(names, indent=2), encoding='utf-8')
+
+
+def project_bank_names(bank, pdir):
     if pdir is None:
-        return
+        return []
     sounds_data = pdir / 'data' / 'sounds'
-    if not sounds_data.exists():
-        return
     for gpath in sorted(sounds_data.glob('*.json')):
         try:
             g = json.loads(gpath.read_text(encoding='utf-8'))
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):
             continue
-        if (g.get('fileName') or '').lower() == bank.lower():
-            names = [s.get('name') for s in (g.get('sounds') or [])]
-            (sdir / 'names.json').write_text(
-                json.dumps(names, indent=2), encoding='utf-8')
-            return
+        if isinstance(g, dict) and str(g.get('fileName')).lower() == bank.lower():
+            sounds = g.get('sounds')
+            if isinstance(sounds, list):
+                return [s.get('name') if isinstance(s, dict) else None for s in sounds]
+    return []
 
 
 def seed_original_banks(project_dir):
@@ -125,6 +130,8 @@ def seed_original_banks(project_dir):
         sdir = sounds_dir(canonical)
         original = sdir / 'original.ssm'
         if original.exists():
+            if not (sdir / 'names.json').exists():
+                capture_bank_names(bank, sdir, project_dir)
             continue
         sdir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, original)

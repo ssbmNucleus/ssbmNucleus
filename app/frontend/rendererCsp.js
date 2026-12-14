@@ -9,6 +9,8 @@
 //     127.0.0.1 / localhost at whatever port it picked;
 //   - HTTPS / WSS: Supabase (account, cloud, realtime), the website and its
 //     media CDN, Patreon, start.gg and the other remote images;
+//     Lucky Stats' image loader narrows connect-src's HTTPS access to its
+//     verified image hosts and displays the images through blob: URLs;
 //   - Google Fonts (index.html's stylesheet and its font files);
 //   - blob: and data: for previews, downloads, textures and workers
 //     (Watch Lite's deriver is a module worker from the bundle).

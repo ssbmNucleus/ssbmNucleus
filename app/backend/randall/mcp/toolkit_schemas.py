@@ -7,8 +7,9 @@ harness changes and this copy was not refreshed (regenerate it from ``harness_mc
 """
 
 TOOLS = [{'name': 'native_port',
-  'description': "Build native fighters with Nucleus's port engine and Slap City/Rivals 2 readers. Start op=info. "
-                 'Builds/readers/adapters return a durable job; follow it with op=status and job, which waits for it '
+  'description': "Build native fighters with Nucleus's port engine and Slap City/Rivals 2 readers. Ultimate and "
+                 'Brawl need no read_source: op=port reads them in place (root: the Ultimate dump or the extracted '
+                 'Brawl disc). Start op=info. Builds/readers/adapters return a durable job; follow it with op=status and job, which waits for it '
                  'to end (wait_seconds) so it needs no sleeping between calls. op=inspect reads work receipts. Ports '
                  'retain implementation limitations; gameplay calibration is optional.',
   'inputSchema': {'type': 'object',

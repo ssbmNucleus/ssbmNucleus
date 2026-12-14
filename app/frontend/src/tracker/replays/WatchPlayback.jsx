@@ -6,6 +6,7 @@ import { markJobSeen, useJob, useJobList } from '../../shared/jobs/useJobs'
 import DolphinEmbedPanel, { canCaptureDolphin, useDolphinCapture } from '../../shared/viewer/DolphinEmbedPanel'
 import { captureCrop } from '../../shared/viewer/captureCrop'
 import { currentWatch } from './watchJob'
+import WatchSeekBar, { seekingDetail, useWatchSeek } from './WatchSeekBar'
 
 const API = `${BACKEND_URL}/api/nucleome`
 
@@ -47,7 +48,8 @@ export function stopWatch(id) {
 // a live capture of the playback Dolphin (the same one as Test in game): once
 // its first frame arrives its own windows, the seek bar's too, go behind the
 // app, and Pop out gives them back. Without the capture the legacy overlay
-// panel pins Dolphin's render window over the stage instead.
+// panel pins Dolphin's render window over the stage instead. A plain watch of
+// a whole replay has the app's own seek bar under the game (WatchSeekBar).
 // The popup puts `modalClass` on its .watchmods-modal (the is-playing layout
 // in ModsModal.css) and renders <WatchPlayback> while the job is busy. `job`
 // is useWatchJob's.
@@ -63,6 +65,8 @@ export function useWatchPlayback(job) {
     expectedSessionId: job?.capture_session_id || undefined })
   const wide = !!job?.widescreen
   const crop = preview.status === 'live' ? captureCrop(preview.client, wide ? 16 / 9 : 4 / 3) : null
+  // a plain watch of a whole replay: the seek bar under the game
+  const seek = useWatchSeek(job, viewing)
 
   // a finished/stopped playback clears the popout state for the next watch
   useEffect(() => {
@@ -95,9 +99,10 @@ export function useWatchPlayback(job) {
   }
 
   return {
-    job, viewing, popout, capture, videoRef, preview, crop,
+    job, viewing, popout, capture, videoRef, preview, crop, seek,
     embedUnsupported, setEmbedUnsupported, togglePopout,
-    modalClass: `${viewing ? 'is-playing' : ''} ${wide ? 'is-wide' : ''} ${popout ? 'is-popout' : ''}`,
+    modalClass: `${viewing ? 'is-playing' : ''} ${wide ? 'is-wide' : ''} ${popout ? 'is-popout' : ''}`
+      + (seek.available ? ' has-seek' : ''),
   }
 }
 
@@ -106,7 +111,7 @@ export function useWatchPlayback(job) {
 // while nothing plays: the playing layout sizes the game to fill all the room
 // below the title and controls rows.
 export function WatchPlayback({ playback, stopTitle, children }) {
-  const { job, viewing, popout, capture, videoRef, preview, crop,
+  const { job, viewing, popout, capture, videoRef, preview, crop, seek,
     embedUnsupported, setEmbedUnsupported, togglePopout } = playback
 
   const stopPlayback = () => {
@@ -118,9 +123,9 @@ export function WatchPlayback({ playback, stopTitle, children }) {
     <div className="watchmods-progress">
       {!viewing && <div className="watchmods-spinner" />}
       <p className="watchmods-detail">
-        {popout && job?.state === 'playing'
+        {seekingDetail(seek) || (popout && job?.state === 'playing'
           ? 'Playing in its own window.'
-          : job?.detail || job?.state}
+          : job?.detail || job?.state)}
       </p>
       {job?.state === 'playing' && (
         <div className="watchmods-playctl">
@@ -154,6 +159,7 @@ export function WatchPlayback({ playback, stopTitle, children }) {
           )}
         </div>
       )}
+      {seek.available && <WatchSeekBar seek={seek} enabled={job?.state === 'playing'} />}
       {!viewing && children}
     </div>
   )

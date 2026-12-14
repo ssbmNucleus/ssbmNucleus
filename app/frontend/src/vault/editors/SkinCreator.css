@@ -27,6 +27,19 @@
 }
 
 /* Header */
+.model-tabs { display: flex; align-items: center; gap: 16px; margin: 0 auto 0 28px; }
+.model-tabs span { color: var(--color-cyan); padding: 8px 4px; border-bottom: 2px solid; }
+.model-tabs button {
+  cursor: pointer;
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.model-tabs button:hover:enabled { border-color: var(--color-cyan); }
+.model-tabs button:disabled { opacity: .45; cursor: default; }
+
 .skin-creator-header {
   display: flex;
   align-items: center;
@@ -768,9 +781,29 @@ button.canvas-float-btn svg {
   background: var(--color-bg-surface);
   border-radius: var(--radius-lg);
   padding: var(--space-6);
-  min-width: 400px;
-  max-width: 500px;
+  width: min(440px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
+
+.skin-creator-save-modal label {
+  display: block;
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--color-text-secondary);
+}
+
+.skin-save-original {
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+  margin-top: var(--space-5);
+  line-height: 1.5;
+}
+
+.skin-creator-save-modal .skin-save-original p:last-child { margin: 0; }
+.skin-creator-save-modal .save-over { border: 1px solid var(--color-border); color: var(--color-text-primary); }
+.skin-creator-save-modal [role="status"], .skin-creator-save-modal .save-error { margin: var(--space-3) 0 0; }
+.skin-creator-save-modal .save-modal-buttons { flex-wrap: wrap; }
 
 .skin-creator-save-modal h2 {
   margin: 0 0 var(--space-2) 0;

@@ -85,14 +85,6 @@ def is_network_path(value):
     return False
 
 
-def refuse_network_path(value, *, field="path"):
-    """Raise ValueError when ``value`` is a network or device path (:func:`is_network_path`); else return it."""
-    if is_network_path(value):
-        raise ValueError(f"{field} is a network path ({str(value).strip()[:200]}). Nucleus only opens files and "
-                         "folders on this computer: copy it here first.")
-    return value
-
-
 # ---------------------------------------------------------------- the request-path gate
 
 class NotLocalPath(ValueError):

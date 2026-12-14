@@ -27,11 +27,23 @@ Giga Bowser does not rebuild his assets.
 
 Each custom character is a vault entry with:
 
-- the original fighter package (kept intact so it can be re-exported)
+- the current fighter package, including saved move edits
 - its CSS icon and per-costume portraits
 - extracted metadata (name, costumes, sounds)
 
 Custom characters appear in their own vault section, separate from vanilla-character costumes.
+
+## Character Creator
+
+In **Vault → Characters → Custom Characters**, click the pencil on a fighter. Clicking the picture opens its usual costume and sound controls. To start with a ZIP, click **Character Creator** above **Import** and choose a Nucleus export or a complete m-ex fighter ZIP. A skin alone has no moves. New Climbers pairs are rebuilt on install and have no pencil.
+
+1. Choose a move, a part and a hit under **Moves & hitboxes**. The bars show timing in script frames starting at 1. In-game timing can vary. Edit whole numbers for damage, angle, knockback, size, X/Y/Z offsets or shield damage. Size and offsets use 256 steps per game unit.
+2. Choose **Review changes** to compare old and new values. **Save over this fighter** keeps the Vault slot and one backup. **Save as new fighter** keeps both entries with the original banner artwork. **Discard changes** clears the draft.
+3. Return to **Save & share → Undo last save** to restore the previous package. Saving again replaces the backup. Changing the package elsewhere can make Undo unavailable. To test a save, click the fighter picture and select **Test in Game**. Reinstall the fighter to update a project.
+
+**Save & share** downloads the saved fighter with its costumes, portraits, stock icons, sounds and settings as one ZIP. **Import** adds a separate Vault entry. The backup stays on this computer.
+
+Only hitboxes written directly in recognizable moves are editable. Changes affect every costume and any moves that share the same script. Throws and custom code can behave differently in game. The model, bones and animations, effects and sounds, artwork and test checklist pages are **View only**.
 
 ## The Detail View
 

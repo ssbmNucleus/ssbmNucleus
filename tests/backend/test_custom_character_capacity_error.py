@@ -17,6 +17,10 @@ def test_batch_capacity_failure_is_not_announced_as_success(tmp_path, monkeypatc
              "'EfRcData.dat' (effRaichuDataTable). The roster has too many distinct "
              "effect files. Remove unneeded characters or share effect files between clones.")
     payload = json.dumps({'success': False, 'error': error, 'stackTrace': 'native save'}, indent=2)
+    # The save notes every existing fighter whose Classic image it stood in for on stderr first. Those notes
+    # buried the error and users read them as the reason (Discord #146): only the error may reach the user.
+    notes = ''.join(f"[single-player] Fighter {i}: Classic congratulations image '' is not in the build and no "
+                    'fallback exists; finishing a 1P mode with this fighter will crash.\n' for i in range(12))
     binary = tmp_path / 'mexcli.exe'
     binary.touch()
     project = tmp_path / 'project.mexproj'
@@ -36,7 +40,7 @@ def test_batch_capacity_failure_is_not_announced_as_success(tmp_path, monkeypatc
         assert manifest.is_file()
         manifests.append(manifest)
         return SimpleNamespace(returncode=1, stdout=payload if stream == 'stdout' else '',
-                               stderr=payload if stream == 'stderr' else '')
+                               stderr=notes + (payload if stream == 'stderr' else ''))
     monkeypatch.setattr(route.subprocess, 'run', fail_native)
     monkeypatch.setattr(route, 'reload_mex_manager', lambda: pytest.fail('Failed batch reloaded as success'))
     app = Flask(__name__)
@@ -46,5 +50,6 @@ def test_batch_capacity_failure_is_not_announced_as_success(tmp_path, monkeypatc
     assert status == 500 and result['success'] is False
     assert '64 slots' in result['error'] and 'EfRcData.dat' in result['error']
     assert 'distinct effect files' in result['error']
+    assert result['error'] == f'Batch add failed: {error}'      # no single-player notes, no stack trace
     assert not any(data['phase'] == 'done' for _, data in events)
     assert manifests and all(not path.exists() for path in manifests)

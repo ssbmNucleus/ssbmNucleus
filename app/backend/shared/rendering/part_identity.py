@@ -65,6 +65,7 @@ PART_SYNONYMS = {
     'eye': ('eyes', 'eye'),
     'eyes': ('eyes', 'eye'),
     'mouth': ('mouth', 'teeth'),
+    'hat': ('hat', 'headband', 'cap'),
 }
 
 SHARED_STOP = ('{part} and {others} read the same image. '
@@ -203,7 +204,7 @@ def build_map(path, origin=None):
     dat = DatFile(path)
     source_sha = hashlib.sha256(dat.raw).hexdigest()
 
-    textures, by_image, order = [], {}, []
+    textures, by_image = [], {}
 
     def record_for(image_offset):
         record = by_image.get(image_offset)
@@ -212,7 +213,6 @@ def build_map(path, origin=None):
             record['texture_id'] = 'tex:' + _sha(source_sha, image_offset)[:16]
             by_image[image_offset] = record
             textures.append(record)
-            order.append(record)
         return record
 
     for root_number, (name, offset) in enumerate(_model_roots(dat)):
@@ -250,7 +250,7 @@ def build_map(path, origin=None):
                                     if p['tlut_data_offset'] is not None]
         record['dat_walk_ordinals'] = [f['texture_index'] for f in record['facade']]
 
-    _predict_viewer_indices(textures, order)
+    _predict_viewer_indices(textures)
     return {
         'mapping_version': IDENTITY_VERSION,
         'source': {'path': str(path), 'sha256': source_sha,
@@ -264,18 +264,17 @@ def build_map(path, origin=None):
     }
 
 
-def _predict_viewer_indices(textures, order):
+def _predict_viewer_indices(textures):
     """Reproduce ``RenderJObj.GetTextureList()``'s de-duplication offline.
 
-    The viewer keeps a ``HashSet<byte[]>`` of the image arrays it has listed and
-    HSDRaw hands back ONE array per pixel-data offset, so material TOBJs collapse
-    by data offset in walk order. MatAnim frames whose encoded bytes already
-    appear are skipped and the rest appended; extra (non-rendered) roots come
-    last. Predicted only -- ``reconcile_viewer`` confirms it against a live list.
+    The streaming scene links separate JOBJ roots after the body before the
+    renderer lists any textures. Material TOBJs across those roots collapse by
+    pixel-data offset in walk order. MatAnim frames come last and collapse by
+    encoded content, including against the accessory textures already listed.
     """
     index, seen_texels, seen_data = 0, set(), set()
-    for record in order:
-        if 0 not in record['root_numbers'] or record['texel_group'] in seen_texels:
+    for record in textures:
+        if record['kind'] != 'material' or record['texel_group'] in seen_texels:
             continue
         seen_texels.add(record['texel_group'])
         seen_data.add(record['data_sha256'])
@@ -283,12 +282,6 @@ def _predict_viewer_indices(textures, order):
         index += 1
     for record in textures:
         if record['kind'] != 'matanim' or record['data_sha256'] in seen_data:
-            continue
-        seen_data.add(record['data_sha256'])
-        record['viewer_index'] = index
-        index += 1
-    for record in order:                          # extra (non-rendered) roots
-        if record['viewer_index'] is not None or record['data_sha256'] in seen_data:
             continue
         seen_data.add(record['data_sha256'])
         record['viewer_index'] = index
@@ -775,7 +768,7 @@ def _required_mask(co_owners, external, shared):
 
 def resolve_part(report, mapping, part):
     """Answer "which textures is <part>, and can it be edited on its own?"."""
-    wanted = str(part).strip().lower()
+    wanted = str(part).strip().lower().removeprefix('the ').lstrip()
     names = {name.lower(): name for name in report['parts']}
     for candidate in PART_SYNONYMS.get(wanted, (wanted,)):
         if candidate in names:

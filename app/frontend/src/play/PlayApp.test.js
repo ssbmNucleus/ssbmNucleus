@@ -35,6 +35,7 @@ for (const [description, supported, entries, expected] of [
       './AccountLine': {},
       './AddingCard': {},
       './EntryActions': {},
+      './InstalledSkins': {},
       './gameReportForm': {},
       './PlayReportDialog': {},
       './PlaySettings': {},

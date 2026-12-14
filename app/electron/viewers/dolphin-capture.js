@@ -127,10 +127,13 @@ function createDolphinCaptureHost({ desktopCapturer, readTarget, presentTarget,
 }
 
 function installCapturePermissions(session, host) {
-  // Preserve Electron's previous non-media permission behavior.
+  // Electron 45 reports native window capture as display-capture.
+  const allowsPermission = (contents, permission, details) =>
+    permission === 'media' || permission === 'display-capture'
+      ? host.allowsMedia(contents, details) : true;
   session.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    permission !== 'media' || host.allowsMedia(contents, details));
+    allowsPermission(contents, permission, details));
   session.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(permission !== 'media' || host.allowsMedia(contents, details)));
+    callback(allowsPermission(contents, permission, details)));
 }
 module.exports = { createDolphinCaptureHost, installCapturePermissions, windowHandle, sameTarget, clientGeometry };

@@ -21,7 +21,7 @@ import pytest
 import requests
 
 from shared.aiengine import decisions
-from randall.assistant import engine, live_runs, main_model, tools, turn_facts
+from randall.assistant import engine, live_runs, main_model, tool_stage, tools, turn_facts
 from randall.assistant.tasks import contracts, coordinator, events, stage_journal, store
 
 class FakeResponse:
@@ -450,7 +450,8 @@ def test_an_effectful_tool_is_journalled_and_never_runs_twice(vault, monkeypatch
     # The model asked twice with identical arguments; the effect happened once.
     receipts = [r for r in run.answer['tools'] if r['name'] == 'save_mod_copy']
     assert len(receipts) == 2 and len(saves) == 1
-    assert receipts[1]['result'] == {'saved': 'copy-1'}        # the first run's record
+    assert receipts[0]['result'] == {'saved': 'copy-1'}
+    assert receipts[1]['result'] == {**receipts[0]['result'], 'replayed': tool_stage.REPLAYED}
 
 
 # --------------------------------------------------- addendum (a)/(b)/(d)

@@ -68,7 +68,7 @@ class _FakeProc:
 @pytest.fixture
 def spawned(monkeypatch):
     """Capture the Popen kwargs and every request _Worker makes."""
-    captured = {"popen": None, "requests": []}
+    captured = {"popen": None, "requests": [], "owned": []}
 
     def fake_popen(cmd, **kwargs):
         captured["popen"] = kwargs
@@ -79,6 +79,8 @@ def spawned(monkeypatch):
         return _Resp()
 
     monkeypatch.setattr(watch_mods.subprocess, "Popen", fake_popen)
+    # Keep fake children out of the backend's process-wide shutdown sweep.
+    monkeypatch.setattr(watch_mods, "own", lambda proc: captured["owned"].append(proc) or proc)
     monkeypatch.setattr(watch_mods.requests, "request", fake_request)
     return captured
 
@@ -163,11 +165,9 @@ def test_readiness_probe_is_not_given_the_five_minute_default(spawned):
     assert probe["timeout"] <= 10
 
 
-def test_start_ties_the_worker_to_this_backend(spawned, monkeypatch):
+def test_start_ties_the_worker_to_this_backend(spawned):
     """A backend crash must not leave a second backend building into the data
     folder: the worker is owned (core.child_procs)."""
-    tied = []
-    monkeypatch.setattr(watch_mods, "own", lambda proc: tied.append(proc) or proc)
     worker = watch_mods._Worker()
     worker.start()
-    assert tied == [worker.proc]
+    assert spawned["owned"] == [worker.proc]

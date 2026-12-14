@@ -1,11 +1,4 @@
-"""Pack aggregation math (vendored from <monorepo>/tools/rank-baselines/build_packs_v2.py).
-
-Turns analyzer rows into the pack shape the coach tools and Stats panel read:
-metric medians/spreads, death-cause mix + death-% distribution, tech context,
-recovery, per-matchup and per-stage slices, OOS option tables. Keep in sync
-with build_packs_v2.py — the bundled baseline packs and the player's own
-deep-stats packs must stay the same shape.
-"""
+"""Aggregate personal replay stats and ranked baseline packs from analyzer rows."""
 import statistics
 
 METRICS = ["lc_rate", "wd_per_min", "apm", "tech_rate", "openings_per_min",
@@ -113,7 +106,9 @@ def slice_summary(rows):
     return out
 
 
-def build_pack(rows, tier, char):
+def build_pack(rows, tier, char, *, min_matchup=MIN_GAMES_MATCHUP,
+               min_stage=MIN_GAMES_STAGE):
+    """Build a pack with slice thresholds appropriate to the corpus size."""
     pack = {
         "tier": tier,
         "char": char,
@@ -131,10 +126,10 @@ def build_pack(rows, tier, char):
         by_mu.setdefault(r["vs"], []).append(r)
         by_stage.setdefault(r["stage"], []).append(r)
     for mu, rs in sorted(by_mu.items(), key=lambda kv: -len(kv[1])):
-        if len(rs) >= MIN_GAMES_MATCHUP:
+        if len(rs) >= min_matchup:
             pack["per_matchup"][mu] = slice_summary(rs)
     for st, rs in sorted(by_stage.items(), key=lambda kv: -len(kv[1])):
-        if len(rs) >= MIN_GAMES_STAGE:
+        if len(rs) >= min_stage:
             pack["per_stage"][st] = slice_summary(rs)
     return pack
 

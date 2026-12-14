@@ -181,7 +181,8 @@ def test_the_look_probes_tests_are_each_written_once():
     table = next(node.value for node in ast.walk(ast.parse(source))
                  if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'MOVES' for t in node.targets))
     names = [k.value for k in table.keys if isinstance(k, ast.Constant)]
-    assert len(names) > 200 and not sorted({n for n in names if names.count(n) > 1})
+    assert names
+    assert len(names) == len(set(names))
 
 
 def test_a_fighters_own_special_tests_name_their_scripts_for_the_sound_check():

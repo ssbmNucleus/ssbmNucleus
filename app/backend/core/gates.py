@@ -1,7 +1,7 @@
 """Release gates — the one table.
 
-A gate hides a feature that is BUILT but not publicly released. Every gate is
-default-ON (dev sees everything) and is turned off by setting its environment
+A gate hides a feature that is BUILT but not publicly released. Except for opt-in
+features (explicitly enabled with ``1``), a gate defaults on. Set its environment
 variable to exactly ``'0'``; ``electron/main.js`` does that for the gates marked
 ``packaged_off`` when it spawns the backend for a packaged build.
 
@@ -23,11 +23,13 @@ is the exact environment a packaged build hands the backend,
 ``tests/backend/test_preview_policy.py`` fails if ``main.js`` drifts.
 
 A gate is also closed when its code is not in the checkout: the public source
-drop (``tools/public_drop.py``) leaves the unreleased features' packages out,
+drop (``tools/public_drop.py``) leaves some features' packages out,
 and a clone of it runs as a dev checkout. See ``present()``.
 """
 import os
+import platform as system_platform
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from typing import NamedTuple
 
@@ -37,6 +39,7 @@ class Gate(NamedTuple):
     packaged_off: bool  # electron/main.js forces it off in packaged builds
     covers: str         # what disappears when it is off
     ui: str             # how the viewer finds out
+    opt_in: bool = False
 
 
 GATES: dict[str, Gate] = {
@@ -55,20 +58,24 @@ GATES: dict[str, Gate] = {
                'longer forces this off; the variable stays as the kill switch',
         ui='NUCLEOME_ENABLED in config/features.js'),
     'combo_video': Gate(
-        env='NUCLEUS_COMBO_VIDEO', packaged_off=True,
-        covers='Combo Video maker (/api/nucleome/combo-video)',
-        ui='COMBO_VIDEO_ENABLED in config/features.js (DEV-only fold)'),
+        env='NUCLEUS_COMBO_VIDEO', packaged_off=False,
+        covers='Combo Video replay editor (/api/nucleome/combo-video)',
+        ui='COMBO_VIDEO_ENABLED in config/features.js'),
     'randall': Gate(
-        env='NUCLEUS_RANDALL', packaged_off=True,
-        covers='Randall / the Analyst tab (/api/nucleome/coach/*)',
-        ui='RANDALL_ENABLED in config/features.js (DEV-only fold)'),
+        env='NUCLEUS_RANDALL', packaged_off=False,
+        covers='Randall / the Tracker AI tab (/api/nucleome/coach/*), shipped in 0.11.0',
+        ui='RANDALL_ENABLED in config/features.js (requires the coach source and AI build flag)'),
+    'unlocked_fighters': Gate(
+        env='NUCLEUS_UNLOCKED_FIGHTERS', packaged_off=False, opt_in=True,
+        covers='Installed fighters in Unlocked, project rosters and standalone plugin exports',
+        ui='unlockedFighters from /setup/status controls Export and Settings'),
     'play': Gate(
         env='NUCLEUS_PLAY', packaged_off=True,
         covers='Unlocked, the mode for the Nucleus game client: its '
                'shelf of games, the client it installs from the signed client feed and the '
                'export page\'s "Add to shelf" (/api/play/*). Packaged into a Play test build '
                '(NUCLEUS_PREVIEW_FEATURES=play), into Windows stable builds since 0.10.0 and '
-               'into Linux stable builds since 0.10.1',
+               'into Linux stable builds since 0.10.1 and supported macOS stable builds',
         ui='PLAY_ENABLED in config/features.js (DEV-only fold; VITE_PLAY_PREVIEW, which '
            'build.bat sets exactly when ship_guard.gate_ships("play") says so)'),
     'vault': Gate(
@@ -123,11 +130,14 @@ GATES: dict[str, Gate] = {
 def enabled(name: str) -> bool:
     """Whether a gate is open, read from the environment at call time.
 
-    Default ON; off only when the variable is exactly '0' (the historical
-    semantics of every call site this replaced), or when the gate's code is not
-    in this checkout (``present``).
+    Opt-in gates require exactly '1'. Other gates default on.
     """
-    return os.environ.get(GATES[name].env, '1') != '0' and present(name)
+    gate = GATES[name]
+    value = os.environ.get(gate.env)
+    return ((value == '1' if gate.opt_in else value != '0')
+            and (name != 'randall' or enabled('assistant'))
+            and present(name)
+            and (name != 'play' or sys.platform != 'darwin' or mac_play_error() is None))
 
 
 #: app/backend, where a source checkout keeps every package a gate can leave out.
@@ -147,46 +157,69 @@ def _on_disk(module: str) -> bool:
 def present(name: str) -> bool:
     """Whether gate `name`'s code is in this checkout.
 
-    The public source drop leaves the code of unreleased features out
+    The public source drop leaves some feature code out
     (core/build_smoke.py ``_GATED_PACKAGES``, excluded in tools/public_drop.py),
-    and a clone of it is a dev checkout, where every gate defaults open. A gate
+    and a clone of it is a dev checkout, where most gates default open. A gate
     whose packages are not on disk therefore reads closed, as in a stable
     build, and every call site skips it the same way. Only a missing package
     counts: an ImportError inside a package that is there still surfaces.
 
-    A frozen build is not a checkout: the spec decided what went in, and
-    electron/main.js closes the gates it left out, so it is always True there.
+    Electron closes gated packages in frozen builds. The coach also checks for
+    its package, since builds made from the public source drop omit it.
     """
     if getattr(sys, 'frozen', False):
-        return True
+        return name != 'randall' or (find_spec('randall') is not None
+                                     and find_spec('randall.coach') is not None)
     from core.build_smoke import _GATED_PACKAGES
     return all(_on_disk(package) for package in _GATED_PACKAGES.get(name, ()))
 
 
-#: THE switch that puts Play in stable (release) builds. It is the only edit that
-#: ships Play: ship_guard.gate_ships('play') follows it (build.bat then builds the
-#: Play frontend, VITE_PLAY_PREVIEW, and mex_backend.spec freezes the play package),
-#: build.bat writes releaseFeatures=play into the packaged manifest
-#: (`ship_guard.py gate play --stable`), and electron/main.js opens NUCLEUS_PLAY for
-#: a package whose manifest says so. The gate stays packaged_off, so main.js keeps
-#: closing it in every package that does not. Windows and Linux builds only: those
-#: are the computers the game client Play installs exists for (PLAY_PLATFORMS,
-#: play/platforms.py; build-linux.sh writes releaseFeatures as build.bat does), and
-#: build-macos.sh, which writes none, leaves Play out whole.
-#: On since 0.10.0 on Windows and since 0.10.1 on Linux (docs/dev/PLAY_CLIENT_FEED.md).
+#: The build scripts and mex_backend.spec use ship_guard.gate_ships('play') to include
+#: the frontend and backend. The scripts write releaseFeatures=play into the packaged
+#: manifest when the stable check passes, and Electron opens NUCLEUS_PLAY from it.
 PLAY_IN_STABLE = True
-#: The build hosts (sys.platform) whose stable builds carry Play: one per game client
-#: there is. tests/backend/test_preview_policy.py keeps it equal to play/platforms.py.
-PLAY_PLATFORMS = ('win32', 'linux')
+PLAY_PLATFORMS = ('win32', 'linux', 'darwin')
 
 
-def release_features(platform=None) -> set[str]:
-    """The packaged_off features a stable build of `platform` (default: this
-    machine, the build host) opens all the same. build.bat and build-linux.sh write
-    them into the packaged manifest as `releaseFeatures`; main.js reads them like
-    previewFeatures. macOS opens none."""
+def _under_rosetta():
+    """Ask Darwin whether this x86_64 process is translated. Intel lacks this sysctl."""
+    if sys.platform != 'darwin':
+        return False
+    import ctypes
+
+    value = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    try:
+        sysctl = ctypes.CDLL(None).sysctlbyname
+    except AttributeError:
+        return False
+    sysctl.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                       ctypes.c_void_p, ctypes.c_size_t)
+    return sysctl(b'sysctl.proc_translated', ctypes.byref(value), ctypes.byref(size), None, 0) == 0 and value.value == 1
+
+
+def mac_play_error(*, machine=None, mac_version=None):
+    """Why Play cannot run on this Mac. Shared by the build gate and the backend."""
+    machine = system_platform.machine() if machine is None else machine
+    if machine.lower() != 'arm64':
+        if _under_rosetta():
+            return 'Nucleus Unlocked is unavailable under Rosetta. Run the Apple silicon app and arm64 Python natively.'
+        return 'Nucleus Unlocked requires an Apple silicon Mac.'
+    version = system_platform.mac_ver()[0] if mac_version is None else mac_version
+    major = version.partition('.')[0]
+    if not major.isdecimal() or int(major) < 15:
+        return 'Nucleus Unlocked requires macOS 15 or later.'
+    return None
+
+
+def release_features(platform=None, *, machine=None, mac_version=None) -> set[str]:
+    """The packaged-off features a stable build opens for its build host."""
     platform = sys.platform if platform is None else platform
-    return {'play'} if PLAY_IN_STABLE and platform in PLAY_PLATFORMS else set()
+    if not PLAY_IN_STABLE or platform not in PLAY_PLATFORMS:
+        return set()
+    if platform == 'darwin' and mac_play_error(machine=machine, mac_version=mac_version):
+        return set()
+    return {'play'}
 
 
 def packaged_off_env() -> list[str]:
@@ -209,8 +242,6 @@ def delivery_enabled() -> bool:
 #: `play` opens Play (the Melee Unlocked launcher) for a local test build;
 #: build.bat refuses it unless the build's version carries a prerelease tag,
 #: so it cannot ride into a release (docs/dev/PREVIEW-0.9.0.md, "Play test builds").
-# The Tracker coach (NUCLEUS_RANDALL) stays off in every package, preview
-# included: an assistant preview opens the assistant chat only (owner, 2026-10-04).
 PREVIEW_OPENS = {
     'NUCLEUS_ASSISTANT': 'assistant',
     'NUCLEUS_PLAY': 'play',
@@ -248,8 +279,7 @@ def policy_env(preview: bool = False, features=None, release=None) -> dict[str, 
 
 
 def preview_policy_env() -> dict[str, str]:
-    """The packaged PREVIEW policy: the write paths and the coach shut (the assistant
-    is open in every package since 0.9.0)."""
+    """The packaged preview policy keeps the write paths shut."""
     return policy_env(preview=True)
 
 

@@ -77,10 +77,8 @@ def test_palette_shorter_than_the_indices_decodes_transparent():
     assert rows[0][2] == (0, 0, 0, 0)
 
 
-def test_vendored_processor_copy_matches_skinlab():
-    """utility/tools/processor/datprobe.py is the standalone build's copy."""
-    vendored = BACKEND_DIR.parent / 'utility' / 'tools' / 'processor' / 'datprobe.py'
-    own = BACKEND_DIR / 'shared' / 'rendering' / 'datprobe.py'
-    norm = lambda p: p.read_bytes().replace(b'\r\n', b'\n')  # noqa: E731
-    assert norm(vendored) == norm(own)
+def test_backend_uses_the_standalone_processor_reader():
+    from datprobe import DatFile, decode_image
 
+    assert DatFile is dp.DatFile
+    assert decode_image is dp.decode_image

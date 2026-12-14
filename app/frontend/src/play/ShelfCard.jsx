@@ -15,7 +15,7 @@ import LeftOutMods from './LeftOutMods'
 import { backendMediaUrl } from '../shared/config/config'
 import { playHoverSound } from '../shared/audio/sounds'
 import {
-  APP_TOO_OLD, NUCLEUS_ID, bannerFit, cardLine, cardState, clientJobStatus, coverKind, crashButton, crashJobId, engineNote,
+  APP_TOO_OLD, NUCLEUS_ID, bannerFit, cardLine, cardState, clientJobStatus, coverKind, crashButton, crashJobId,
   installJob, managedUpdate, pendingUpdateLine, percent, updateOfferLine,
 } from './playCards'
 
@@ -99,13 +99,11 @@ export default function ShelfCard({
   entry, env, active, last, checking, verdict, requestError, onPlay, onInstall, onUpdate, onCancelInstall, children, coverVersion,
   checkedManually, crash = null, setup = null, onCheckClient,
 }) {
-  const [target, setTarget] = useState(null)
-  const card = cardState({ entry, env, active, last, target, checking, verdict, requestError })
+  const card = cardState({ entry, env, active, last, checking, verdict, requestError })
   const quiet = card.state === 'unsupported' || card.state === 'checking-requirements'
   const requestNotice = !quiet && !card.canPlay && card.state !== 'update-required' ? requestError?.message : null
   const reason = requestNotice || card.reason
   const state = requestNotice ? 'error' : card.state
-  const engine = engineNote(entry)
   const line = cardLine(entry, card.target)
   const busy = state === 'launching' || state === 'running'
   const showClient = entry.id === NUCLEUS_ID && env.platform?.supported === true && env.client?.source !== 'dev'
@@ -137,7 +135,6 @@ export default function ShelfCard({
         <h3 className="play-card-name" title={entry.name}>{entry.name}</h3>
         {quiet && <p className="play-card-description" role="status">{reason}</p>}
         {!quiet && line && <p className="play-card-description">{line}</p>}
-        {engine && <p className="play-card-engine">{engine}</p>}
         <LeftOutMods items={entry.leftOut} collapsed />
         <LeftOutMods items={entry.changed} heading="Changed" collapsed />
         {!quiet && reason && <p className={`play-card-reason play-card-reason--${state}`} role={state === 'error' || state === 'crashed' || state === 'install-failed' ? 'alert' : undefined}>{reason}</p>}
@@ -178,7 +175,7 @@ export default function ShelfCard({
         )}
       </div>
       <div className="play-card-actions">
-        {children?.({ target: card.target, setTarget, updateRequired: card.state === 'update-required' })}
+        {children?.({ target: card.target, updateRequired: card.state === 'update-required' })}
         {card.state === 'checking-requirements' && entry.id === NUCLEUS_ID && env.managed?.checkError
           && !env.checkingClient && onCheckClient && (
             <button type="button" className="btn-secondary" onClick={onCheckClient}>Retry check</button>

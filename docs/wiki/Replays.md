@@ -33,10 +33,24 @@ A scan that has trouble reading a folder or replay file shows a warning here and
 Each row has:
 
 - **Lite**: an instant in-app preview, with no Dolphin needed (1v1 games only).
+  Each player's percent, stock icons and series emblem sit in their port's
+  place along the bottom, drawn with the game's own digits (read from your
+  Melee disc) and coloured by damage as in the game. Beside the stage, **Combos & kills** lists the game's combos and
+  lost stocks in play order; click one to jump to that moment. To export only
+  part of the game, set **Start** and **End** beside the scrubber (keys **I**
+  and **O**) or drag along the conversion strip, then click **Export section
+  GIF**.
 - **▶ Watch**: plays the game in Slippi's playback Dolphin, embedded in the
   app. You can dress the players and stage with skins from your vault, record
   the game to a video, switch to widescreen, hide the player names, or turn
-  off the music.
+  off the music. While you only watch, a seek bar under the game shows the
+  time played and the game's length. Click or drag it to jump, or use the
+  arrow keys to move 5 seconds. Dolphin loads the replay again and
+  fast-forwards to that point, which can take a few seconds. Recordings,
+  combos and playlists have no seek bar.
+- **▶ MU** opens a start page for watching the replay in Nucleus Unlocked with your clean Melee disc.
+  If you see **Speed**, choose **1x**, **0.5x**, **0.25x**, **0.2x** or **0.1x**, then click **Start**.
+  Tracker remembers your choice. Older clients show only **Start**.
 
 **No music** mutes the stage and menu music and keeps everything else: sound
 effects, character voices, and the announcer. Like **Widescreen (16:9)**, it
@@ -83,6 +97,14 @@ playlist remain available.
 
 A single playlist holds up to 2,000 games. If you select more, only the first
 2,000 are played.
+
+## Ask about your replays and stats
+
+Open **Tracker → AI**, link Patreon, and ask a question in plain English, such as
+“How has my win rate vs Marth changed month to month?”
+Free Patreon members get limited chat usage. Paid members get a monthly allowance.
+Scan your replay folders and add your Slippi connect code on **Replays** so Randall
+can find your games.
 
 ## Related Pages
 

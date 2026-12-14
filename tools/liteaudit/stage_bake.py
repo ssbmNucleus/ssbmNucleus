@@ -274,22 +274,11 @@ def pack_simulators(packs, source_dir):
     # Each stage remains one request; a replay loads only its present fighters.
 
 
-def pack_simulator_files(source_dir):
-    packs = {path.stem: json.loads(path.read_text(encoding='utf-8'))
-             for path in sorted((source_dir / 'stages').glob('*.json')) if path.stem.isdigit()}
-    pack_simulators(packs, source_dir)
-    for sid, pack in packs.items():
-        pack = {key: pack[key] for key in ('collision', 'movers', 'sim') if key in pack}
-        (source_dir / 'stages' / f'{sid}.json').write_text(compact(pack) + '\n', encoding='utf-8', newline='\n')
-
-
-def write_stage_data(stages, data_path, movers_path=None, sim10_path=None):
+def write_stage_data(stages, data_path):
     """Deterministically partition generated tables, preserving unowned tables.
 
-    The historical DAT movers and extended stage-10 capture have no tracked
-    producer. Their canonical data now lives in stages/{23,10}.json. Accept
-    freshly generated legacy tables too; --split-existing migrates/repackages
-    them without needing the original captures or running Dolphin.
+    Historical mover and stage-10 captures are preserved from the
+    canonical per-stage packs.
     """
     def encode(value):
         # Least-squares fits can differ only in the sign of rounded zero
@@ -300,7 +289,7 @@ def write_stage_data(stages, data_path, movers_path=None, sim10_path=None):
             return 0.0 if isinstance(item, float) and item == 0 else item
         result = canonical(value)
         # DAT simulator inputs are not least-squares fits. Preserve their
-        # authored signed zeros exactly, just as --pack-sim does.
+        # authored signed zeros exactly.
         if isinstance(value, dict) and 'sim' in value:
             result['sim'] = value['sim']
         return (compact(result) + '\n').encode()
@@ -314,10 +303,7 @@ def write_stage_data(stages, data_path, movers_path=None, sim10_path=None):
     if output_dir != source_dir:
         for path in sorted((output_dir / 'stages').glob('*.json')):
             packs[path.stem] = json.loads(path.read_text(encoding='utf-8'))
-    movers = json.loads((movers_path or source_dir / 'meleeMovers.json').read_text(encoding='utf-8'))
-    sim10 = json.loads((sim10_path or source_dir / 'stageSim/10.json').read_text(encoding='utf-8'))
-    if sim10.get('groups'):
-        packs.setdefault('10', {})['sim'] = sim10
+    movers = json.loads((source_dir / 'meleeMovers.json').read_text(encoding='utf-8'))
     pack_simulators(packs, source_dir)
     for sid, table in movers.items():
         if len(compact(table).encode()) > HEAVY_BYTES:
@@ -1748,30 +1734,6 @@ def bake_fighters(data_root, out, decomp, cids=None):
     return summary
 
 
-def bake_yorster(data_root):
-    """Authored block rotations, including the hidden pose before restoration."""
-    sys.path.insert(0,str(REPO/'app/backend'))
-    from shared.vanilla_extract.vanilla_refs import known_vanilla_iso
-    from tools.native_rig.fobj_reader import native_value
-    disc=FighterDisc(known_vanilla_iso() or REPO/'app/Super Smash Bros. Melee (USA) (En,Ja) (v1.02).iso')
-    d=FighterNumericDat(disc.file('GrYt.dat'));group=d.u(d.roots['map_head']+8)+52
-    animations=d.u(group+4);angles=[]
-    for ai,count,rate in [(0,325,1),(1,1,1),(2,26,.3)]:
-        _,tracks=item_anim(d,d.u(animations+4*ai))
-        rotation=next(t for t in tracks if t.node==10 and t.type==1)
-        # The same authored rotations drive all nine block joints.
-        for node in range(11,19):assert next(t for t in tracks if t.node==node and t.type==1).events==rotation.events
-        age=np.float32(0);values=[]
-        for i in range(count):
-            values.append(float(np.float32(native_value(rotation.events,float(age)))))
-            age=np.float32(age+np.float32(rate))
-        angles.append(values)
-    path=data_root/'stageSim/16.json';obj=json.loads(path.read_text(encoding='utf8'))
-    obj['blockAngles']=angles
-    path.write_text(compact(obj)+'\n',encoding='utf8',newline='\n')
-    pack_simulator_files(data_root)
-
-
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dumps',type=Path,default=DEFAULT_DUMPS)
@@ -1780,45 +1742,15 @@ def main():
     parser.add_argument('--decomp',type=Path,default=DECOMP)
     parser.add_argument('--tolerance',type=float,default=.02)
     parser.add_argument('--validate-js',action='store_true',help='audit the JS evaluator, paint geometry and real corpus (writes scratch truth fixtures)')
-    parser.add_argument('--split-existing',action='store_true',help='repartition shipped/generated JSON without rebaking captures')
     parser.add_argument('--fighters', action='store_true', help='regenerate all numeric fighter packs from the vanilla ISO (read-only)')
     parser.add_argument('--items', action='store_true', help='regenerate numeric item/article packs from the vanilla ISO (read-only)')
-    parser.add_argument('--fighter-cids', type=int, nargs='+', choices=range(27), help='optional internal fighter IDs for an incremental fighter bake')
-    parser.add_argument('--yorster-poses',action='store_true',help='bake authored Yoshi Island block collision rotations')
-    parser.add_argument('--pack-sim',action='store_true',help='refresh only stages/*.json from canonical stageSim tables')
-    parser.add_argument('--collision-links',type=int,nargs='+',choices=[4,6,16,17,19],help='extract numeric MapLine adjacency for item ray correction')
-    parser.add_argument('--movers',type=Path,help='optional freshly generated legacy movers table')
-    parser.add_argument('--sim10',type=Path,help='optional freshly generated extended stage-10 table')
     args=parser.parse_args(); args.out.mkdir(parents=True,exist_ok=True)
     if args.tolerance <= 0: parser.error('tolerance must be positive')
     if args.fighters:
-        bake_fighters(args.data.parent, args.out, args.decomp.parents[2], args.fighter_cids)
+        bake_fighters(args.data.parent, args.out, args.decomp.parents[2])
         return
     if args.items:
         bake_items(args.data.parent, args.out, args.decomp.parents[2])
-        return
-    if args.collision_links:
-        sys.path.insert(0,str(REPO/'app/backend'))
-        from shared.vanilla_extract.vanilla_refs import known_vanilla_iso
-        disc=FighterDisc(known_vanilla_iso() or REPO/'app/Super Smash Bros. Melee (USA) (En,Ja) (v1.02).iso')
-        for sid in args.collision_links:
-            name={4:'GrCs',6:'GrZe',16:'GrYt',17:'GrGr',19:'GrI1'}[sid]
-            raw=FighterNumericDat(disc.file(name+'.dat'));coll=raw.roots['coll_data'];at=raw.u(coll+8)
-            path=args.data.parent/f'stageSim/{sid}.json';obj=json.loads(path.read_text(encoding='utf8'))
-            obj['lineLinks']=[list(struct.unpack_from('>4h',raw.d,at+16*i+4)) for i in range(raw.u(coll+12))]
-            path.write_text(compact(obj)+'\n',encoding='utf8',newline='\n')
-        pack_simulator_files(args.data.parent)
-        return
-    if args.yorster_poses:
-        bake_yorster(args.data.parent)
-        return
-    if args.pack_sim:
-        pack_simulator_files(args.data.parent)
-        return
-    if args.split_existing:
-        source = args.data if args.data.exists() else DATA
-        stages = json.loads(source.read_text(encoding='utf-8'))['stages']
-        write_stage_data(stages, args.data, args.movers, args.sim10)
         return
     stages={}; report=[]
     for sid,name in vanilla_names().items():
@@ -1873,7 +1805,7 @@ def main():
         if args.validate_js: write_truth(d,entry,args.out,sid)
         print(f'{sid:2} {cls:28} known={row["coverage"]:6.1%} max={row["max_error"]} bytes={len(payload)} loop={period}',flush=True)
     args.data.parent.mkdir(parents=True,exist_ok=True)
-    write_stage_data(stages, args.data, args.movers, args.sim10)
+    write_stage_data(stages, args.data)
     (args.out/'report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     if args.validate_js:
         env=dict(os.environ,STAGE_BAKE_AUDIT=str(args.out.resolve()))

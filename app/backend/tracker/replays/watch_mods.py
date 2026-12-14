@@ -15,6 +15,8 @@ port — the exact pipeline the test harness uses), driven over REST:
       -> /export/start -> wait for that export job's ISO
     kill worker -> write playback comm file -> launch playback Slippi Dolphin
       (-i comm -b -e iso) -> wait for exit -> delete ISO + comm + project dir.
+      A plain watch's seek bar rewrites that comm file while Dolphin plays
+      (seek.py).
 
 Costume-slot replacement is the crux: replays reference a costume INDEX, so
 the chosen skin must occupy exactly that index in the built ISO.
@@ -49,6 +51,7 @@ from core.child_procs import own
 from core.config import OUTPUT_PATH, PROJECT_ROOT
 
 from ..store.slp_meta import parse_slp
+from . import seek
 from .dolphin_config import (_ASPECT_KEY, _clear_old_dumps, _dolphin_ini, _ensure_video_backend,
                              _force_aspect, _force_render_window, _game_settings_dir, _gfx_ini,
                              _playback_user_dir, _read_ini_key, _restore_aspect, _set_dump_flags,
@@ -69,6 +72,7 @@ WATCH_KIND = "replay_watch"
 # registers it). Named here so a watch can check for one without importing
 # Combo Video, which a stable build does not carry.
 COMBO_RENDER_KIND = "combo_video_render"
+COMBO_CLIP_KIND = "combo_video_clip_render"   # its "Render this clip"
 
 
 def _clean_watch(name, value):
@@ -326,6 +330,9 @@ def _run_job(job, replay_path, vanilla_iso, selections, stage=None, record=False
     split_games=True (with record and a playlist ``clip`` of WHOLE games):
     record each game to its own file — see _record_games.
 
+    With no record and no clip the watch can seek (seek.py): the popup's seek
+    bar reads Dolphin's frames and jumps by rewriting the comm file.
+
     anonymize / widescreen / no_music: playback Gecko overrides (hide player
     names, 16:9, music off) for watching and recording alike; put back when
     the job ends, like the recording settings (_override_playback)."""
@@ -334,6 +341,7 @@ def _run_job(job, replay_path, vanilla_iso, selections, stage=None, record=False
     iso_path = None
     delete_iso = False
     comm_path = None
+    seek_session = None
     try:
         if not selections and not stage:
             iso_path = vanilla_iso
@@ -403,11 +411,19 @@ def _run_job(job, replay_path, vanilla_iso, selections, stage=None, record=False
             comm_path = _write_comm([whole])
         else:
             fd, comm_path = tempfile.mkstemp(suffix=".json", prefix="nucleome_comm_")
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"mode": "normal", "replay": replay_path,
-                           "isRealTimeMode": False,
-                           "commandId": uuid.uuid4().hex}, f)
-        proc = _launch_playback(dolphin, comm_path, iso_path, job)
+            if record:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump({"mode": "normal", "replay": replay_path,
+                               "isRealTimeMode": False,
+                               "commandId": uuid.uuid4().hex}, f)
+            else:
+                # A plain watch of the whole replay: the popup's seek bar
+                # follows Dolphin's frames and rewrites this file to jump.
+                os.close(fd)
+                seek_session = seek.open_session(job.id, replay_path, comm_path)
+                job.progress(seekable=True)
+        proc = _launch_playback(dolphin, comm_path, iso_path, job,
+                                on_status=seek_session.feed if seek_session else None)
         if job.should_stop():   # cancelled while it was launching
             stop_playback()
 
@@ -463,6 +479,8 @@ def _run_job(job, replay_path, vanilla_iso, selections, stage=None, record=False
     finally:
         # The playback settings go back when the job ends (_clean_watch).
         _track(job, None)
+        if seek_session is not None:
+            seek.close_session(job.id)
         if worker:
             worker.stop()
         cleanup = [comm_path] + ([iso_path] if delete_iso else [])
@@ -539,6 +557,8 @@ def start_job(replay_path, vanilla_iso, selections, stage=None, record=False,
     out_dir: the recording folder for this job (default: the configured one)."""
     if jobs.active_job(COMBO_RENDER_KIND) is not None:
         raise Busy("a final render is using Dolphin — wait for it to finish")
+    if jobs.active_job(COMBO_CLIP_KIND) is not None:
+        raise Busy("a Combo Video clip render is using Dolphin — wait for it to finish")
     batch = bool(split_games and record and isinstance(clip, list) and clip)
     try:
         return jobs.start(

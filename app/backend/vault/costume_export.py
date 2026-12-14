@@ -15,6 +15,7 @@ from core.path_safety import portable_path_parts, resolve_local, validate_path_s
 from core.safe_extract import member_parts
 from vault.catalog.costume_folders import order_skins_like_vault
 from vault.catalog.custom_character_skins import SPECIAL_FIGHTER_NAMES
+from vault.importing import skin_sounds
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,8 @@ class SkinSourceError(Exception):
 def costume_export_members(names):
     """Return shareable costume members, including engine-side G&W colors."""
     return [name for name in names if is_costume_archive_filename(name)
-            or Path(name).name.lower() == 'gaw.json']
+            or Path(name).name.lower() == 'gaw.json'
+            or name == skin_sounds.MEMBER]
 
 
 def costume_file(storage, character, filename):
@@ -91,6 +93,8 @@ def _copy_costume_members(target, path, *, strict, allow_missing=False):
             member = source.getinfo(name)
             export_name = '/'.join(_read_source(member_parts, name)) if strict else name
             info = zipfile.ZipInfo(export_name, member.date_time)
+            if name == skin_sounds.MEMBER:
+                info.comment = member.comment
             info.compress_type = zipfile.ZIP_DEFLATED
             info.file_size = member.file_size
             with _source_reader(_read_source(source.open, member)) as contents, target.open(info, 'w') as out:

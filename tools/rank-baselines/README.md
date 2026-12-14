@@ -7,7 +7,7 @@ fetch_shards*.py / prefetch_remaining.py     download ranked shards
         │
 laptop_mine.py / modal_mine.py / mine_*.py   churn them through the analyzer
         │
-analyzer_v2.py                               per-player frame-derived stats
+app/backend/tracker/stats/analyzer.py       per-player frame-derived stats
         │
 build_packs_v2.py                            aggregate into baseline packs
         │
@@ -30,7 +30,7 @@ Treat it like `tools/release_to_public.py`: deliberate, reviewed, not casual.
 |---|---|
 | Fetch | `fetch_shards.py` (→ G:/AI/melee-shards), `fetch_shards_chars.py`, `prefetch_remaining.py` |
 | Mine | `laptop_mine.py` (standalone), `modal_mine.py` (cloud, ~30 min vs ~16 h local), `mine_shards_v2.py`, `mine_own_v2.py`, `mine_cast.py` |
-| Analyse | `analyzer_v2.py` — the core; `response_mining.py` (out-of-shieldstun option mix) |
+| Analyse | `analyzer_v2.py` loads Tracker's analyzer; `response_mining.py` mines the out-of-shieldstun option mix |
 | Build | `build_packs_v2.py` |
 
 ## Notes
@@ -42,16 +42,13 @@ Treat it like `tools/release_to_public.py`: deliberate, reviewed, not casual.
   until 2026-08-22, so `data/` used to be the script's own directory; this folder moved to
   `tools/rank-baselines/` on 2026-10-03, so every path now walks three levels up. `data/` is ~1 GB of untracked working input and is not
   part of this package.
-- `laptop_mine.py` is the exception: its `rows/`, `work/` and `dl/` stay beside
-  the script because it is meant to be copied onto another machine and run alone.
-- Two vendored copies of this code live in the app, in `app/backend/tracker/stats/`:
-  `tracker/stats/analyzer.py` (<- `analyzer_v2.py`) and
-  `tracker/stats/pack_math.py` (<- `build_packs_v2.py`). The packs themselves stay in
-  `app/backend/tracker/baselines/`, read by `tracker/stats/baseline_ranks.py`
-  (Stats) and `randall/coach/coach_tools_v2.py` (the coach).
-  `tests/backend/test_vendored_sync.py` keeps `analyzer.py` in sync with
-  `analyzer_v2.py` (AST comparison). `pack_math.py` is an intentional subset of
-  `build_packs_v2.py` with different `MIN_GAMES` thresholds.
+- For a standalone laptop kit, copy `laptop_mine.py` and copy
+  `app/backend/tracker/stats/analyzer.py` beside it as `analyzer_v2.py`.
+  The laptop's `rows/`, `work/` and `dl/` stay beside the script.
+  Modal stages the shared analyzer under the same filename inside its image.
+- The offline builder and the app use `tracker/stats/pack_math.py` for
+  aggregation. The builder uses higher minimum counts for matchup and stage
+  slices. Stats and the coach read the resulting `tracker/baselines/` packs.
 
 ## History
 

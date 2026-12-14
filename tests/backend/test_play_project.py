@@ -20,7 +20,7 @@ from tests.paths import BACKEND
 from tests.backend.test_play_adding import _disc, _games, _wait, play
 from tests.backend.test_vanilla_refs import build_mini_iso
 from core import jobs
-from play import launch, managed, project, session_settings, shelf
+from play import launch, managed, platforms, project, session_settings, shelf
 from play.routes.play import play_bp
 from core.stages import ALL_STAGES
 from projects.install import melee_unlocked, mod_sources, unlocked_project
@@ -43,6 +43,12 @@ if '--cosmetic-status' in args:
         sys.exit(1)
     print('timing: startup')
     print('profile enabled')
+    if not Path(__file__).with_suffix('.old').is_file():
+        print('project costumes 1')
+    manifest = profile / 'CosmeticMods' / 'project-costumes.json'
+    if manifest.is_file() and Path(__file__).with_suffix('.refuse-project-costume').is_file():
+        assert 'PlFxOr.dat:1' in json.loads(manifest.read_text())['replacements']
+        print('project costume refused plfxor.dat:1 | Its skeleton differs | retail will show.')
     for key, row in mods.items():
         mark = '*' if row['active'] else '-'
         print(f"{mark} {row['target']} | {row['name']} | {key} | {row['hash']}")
@@ -55,6 +61,9 @@ elif '--select-cosmetic' in args:
 elif '--approve-plugin' in args:
     pass
 elif '--fighters-dir' in args:
+    # The real client can exit successfully before entering the mode that publishes the roster.
+    if int(args[args.index('--frames') + 1]) < 6:
+        sys.exit(0)
     folder = Path(args[args.index('--fighters-dir') + 1])
     for fighter in folder.glob('*/fighter.json'):
         row = json.loads(fighter.read_text())
@@ -68,6 +77,9 @@ elif '--fighters-dir' in args:
                 assert (sound / 'scripts.sem').read_bytes() == b'project scripts'
                 assert json.loads((sound / 'sound.json').read_text())['groupFlags'] == 4
                 print(f"sound: fighters/{ident}: its own bank is bank 64 (custom.ssm)")
+                if row.get('announcerCall'):
+                    assert (sound / 'namecall.wav').read_bytes() == b'project name call'
+                    print(f"sound: fighters/{ident}: its name call is 510054 (custom name)")
             assert (fighter.parent / 'PlCcGr.dat').read_bytes() == b'project-added costume'
             print(f"roster: {row['name']} (fighters/{ident}): 3 files, 3 added to the disc")
             print(f"[plugin] {ident}.mufighter: {row['name']} (Cc) at 81000000, 0 bytes of variables, file 00000000")
@@ -281,10 +293,17 @@ def _client_calls(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize('diagnostic', [False, True])
-def test_export_imports_costumes_pairs_and_stages_and_lists_every_omission(workspace, monkeypatch, diagnostic):
+@pytest.mark.parametrize('explicit_replacement', [False, True])
+def test_export_imports_costumes_pairs_and_stages_and_lists_every_omission(workspace, monkeypatch, explicit_replacement):
     setup_mods(workspace, monkeypatch)
-    if diagnostic:
+    if explicit_replacement:
+        record = workspace.project.parent / 'data/fighters/fox.json'
+        fighter = json.loads(record.read_text())
+        row = fighter['costumes'][0]
+        row['replacesVanillaFile'] = row['file']['fileName']
+        row['file']['fileName'] = 'PlFxOr_001.dat'
+        (workspace.files / row['replacesVanillaFile']).rename(workspace.files / row['file']['fileName'])
+        _json(record, fighter)
         workspace.runner.with_suffix('.noisy').touch()
     calls = _client_calls(monkeypatch)
     result = export_result(workspace)
@@ -300,11 +319,13 @@ def test_export_imports_costumes_pairs_and_stages_and_lists_every_omission(works
         assert bytes.fromhex(rows[name]['pictures']['s0_csp.png']) == f'csp project {i}'.encode()
         assert bytes.fromhex(rows[name]['pictures']['s0_stc.png']) == f'stock project {i}'.encode()
         assert rows[name]['voice'] == f'voice project {i}'
-    assert result['changed'] == [{
-        'name': 'Fox: Green skin', 'reason': 'On green in Unlocked (orange in the project).',
-    }]
+    assert result['changed'] == []
+    manifest = json.loads((profile / 'CosmeticMods' / project.PROJECT_COSTUMES).read_text())
+    ids = {row['name']: key for key, row in catalog.items()}
+    assert manifest == {'version': 1, 'removed': {}, 'replacements': {
+        'PlFxOr.dat:1': ids['Green skin'], 'PlPpNr.dat:0': ids['Popo skin'], 'PlNnNr.dat:0': ids['Nana skin']}}
     assert shelf.public(entry)['changed'] == result['changed']
-    assert shelf.disc_path(entry) is None
+    assert entry['disc'] == {'kind': 'retail'}
     omitted = {row['name']: row['reason'] for row in result['leftOut']}
     assert set(omitted) == {'A camera patch', 'Refused skin', 'Menu song', 'Blue menus',
                             'Menu playlist', 'IfAll.usd', 'Fox — Missing skin'}
@@ -312,14 +333,99 @@ def test_export_imports_costumes_pairs_and_stages_and_lists_every_omission(works
         'GrPs.usd', *(f'GrPs{i}.dat' for i in range(1, 5))}
     assert omitted['Refused skin'] == 'The skin has an invalid joint table.'
     flags = calls[0][:-1]
-    # Initial catalog, five successful imports, one refusal probe, and final selection.
+    # Initial catalog, five successful imports, one refusal probe, final selection, and manifest validation.
     checks = [args for args in calls if project.STATUS in args]
-    assert checks == [[*flags, project.STATUS]] * 8
+    assert checks == [[*flags, project.STATUS]] * 9
     assert shelf.public(entry)['leftOut'] == result['leftOut']
     command = launch.plan(entry, check_update=True)
     assert command.args[command.args.index('--iso') + 1] == str(workspace.iso)
     assert command.args[command.args.index('--settings-path') + 1] == str(shelf.project_profile(entry) / shelf.GAME_SETTINGS_FILE)
-    assert '--mod-iso' not in command.args
+    assert not any(arg.startswith('--mod-') for arg in command.args)
+
+
+def test_export_lists_replacement_refused_by_client(workspace, monkeypatch):
+    setup_mods(workspace, monkeypatch)
+    workspace.runner.with_suffix('.refuse-project-costume').touch()
+
+    result = export_result(workspace)
+    entry = shelf.get(result['entryId'])
+    assert {'name': 'plfxor.dat:1', 'reason': 'Its skeleton differs | retail will show.'} in result['leftOut']
+    assert shelf.public(entry)['leftOut'] == result['leftOut']
+
+
+@pytest.mark.parametrize('identified', [True, False])
+def test_shared_costume_model_needs_original_slot_to_export_removal(workspace, identified):
+    ws = workspace
+    filename = 'PlGwNr.dat'
+    retail = _costume('Gamewatch', 'Nr', b'retail')
+    build_mini_iso(ws.iso, {filename: retail})
+    image = bytearray(ws.iso.read_bytes())
+    struct.pack_into('>I', image, 0x1000 + 12 + 8, 2)
+    ws.iso.write_bytes(image)
+    for save, indices in ((ws.vanilla, range(4)), (ws.project, [0, 2, 3])):
+        rows = [{'name': 'Costume', 'file': {'fileName': filename}} for _ in indices]
+        if identified or save == ws.vanilla:
+            for row, slot in zip(rows, indices):
+                row['file']['visibilityIndex'] = slot
+        _json(save, {'fighterSaveMap': {'filePaths': ['watch.json']}})
+        _json(save.parent / 'data/fighters/watch.json', {'name': 'Mr. Game & Watch', 'costumes': rows})
+        dat = save.parent / 'files' / filename
+        dat.parent.mkdir(exist_ok=True)
+        dat.write_bytes(retail)
+
+    result = export_result(ws)
+    if identified:
+        manifest = shelf.project_profile(shelf.get(result['entryId'])) / 'CosmeticMods' / project.PROJECT_COSTUMES
+        assert json.loads(manifest.read_text())['removed'] == {'PlGwNr.dat': 2}
+        assert result['leftOut'] == []
+    else:
+        assert 'entryId' not in result
+        assert result['leftOut'] == [{
+            'name': 'Mr. Game & Watch — costume order and removals',
+            'reason': 'The original retail color cannot be identified for a shared costume file.',
+        }]
+
+
+def test_costume_removals_export_without_importing_a_skin(workspace):
+    ws = workspace
+    rows = {
+        'fox.json': ('Fox', ['PlFxNr.dat', 'PlFxOr.dat', 'PlFxLa.dat', 'PlFxGr.dat'], [3, 0, 1]),
+        'popo.json': ('Ice Climbers', ['PlPpNr.dat', 'PlPpGr.dat'], [1]),
+        'nana.json': ('Nana', ['PlNnNr.dat', 'PlNnYe.dat'], [1]),
+        'marth.json': ('Marth', ['PlMsNr.dat'], []),
+    }
+    files = {file: b'retail ' + file.encode() for _, lineup, _ in rows.values() for file in lineup}
+    build_mini_iso(ws.iso, files)
+    image = bytearray(ws.iso.read_bytes())
+    struct.pack_into('>I', image, 0x1000 + 12 + 8, 2)  # All costumes live at the FST root.
+    ws.iso.write_bytes(image)
+    for save in (ws.project, ws.vanilla):
+        _json(save, {'fighterSaveMap': {'filePaths': list(rows)}})
+        for key, (name, lineup, kept) in rows.items():
+            costs = [{'file': {'fileName': lineup[i]}}
+                     for i in (kept if save == ws.project else range(len(lineup)))]
+            _json(save.parent / 'data/fighters' / key, {'name': name, 'costumes': costs})
+            for cost in costs:
+                filename = cost['file']['fileName']
+                path = save.parent / 'files' / filename
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(files[filename])
+
+    result = export_result(ws)
+    profile = shelf.project_profile(shelf.get(result['entryId']))
+    manifest = json.loads((profile / 'CosmeticMods' / project.PROJECT_COSTUMES).read_text())
+    assert manifest == {'version': 1, 'removed': {'PlFxNr.dat': 4, 'PlPpNr.dat': 1, 'PlMsNr.dat': 1},
+                        'replacements': {}}
+    assert not (profile / 'CosmeticMods/catalog.json').exists()
+    # Reordering the surviving rows is still outside the retail numbering contract.
+    assert {item['name'] for item in result['leftOut']} == {'data/fighters/fox.json'}
+
+    ws.runner.with_suffix('.old').touch()
+    reply = ws.export()
+    job = _wait(reply.json['job_id'])
+    assert job['status'] == 'failed'
+    assert 'Update Nucleus Unlocked' in job['error']
+    assert (profile / 'CosmeticMods' / project.PROJECT_COSTUMES).is_file()
 
 
 def test_export_packages_each_stage_skin_with_its_base_preview(workspace, monkeypatch):
@@ -577,7 +683,7 @@ def test_reexport_rebuilds_the_catalog_and_keeps_saves_replays_and_settings(work
     assert all((data / filename).read_bytes() == b'player data'
                for filename in ('User/GC/CardA/save', 'Replays/match.slp'))
     assert 'Stage skin' not in (shelf.project_profile(new) / 'CosmeticMods/catalog.json').read_text()
-    assert shelf.same_game('New name') is None
+    assert shelf.project_entry(new['projectKey'])['name'] == 'New name'
 
 
 @pytest.mark.parametrize('crashed', [False, True])
@@ -964,8 +1070,61 @@ def test_export_from_deep_project_path(workspace, monkeypatch):
     assert export_result(workspace)['imported'] == 5
 
 
+def test_default_export_keeps_an_effect_shared_with_a_retail_fighter(workspace, monkeypatch):
+    monkeypatch.delenv('NUCLEUS_UNLOCKED_FIGHTERS', raising=False)
+    ws = workspace
+    ws.files.mkdir(exist_ok=True)
+    _json(ws.project, {'fighterSaveMap': {'filePaths': ['clone.json', 'fox.json']}})
+    for key, name in [('clone', 'Clone'), ('fox', 'Fox')]:
+        _json(ws.project.parent / f'data/fighters/{key}.json', {'name': name, 'files': {'effectFile': 'EfFx.'}})
+    (ws.files / 'EfFx.dat').write_bytes(b'edited Fox effect')
+    mods, fighters, left_out, _ = unlocked_project.collect(ws.project, ws.iso)
+    assert not fighters and [row['name'] for row in left_out] == ['1 custom fighter']
+    assert [mod.archive.name for mod in mods] == ['EfFx.dat']
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_default_export_counts_custom_fighters_once_and_keeps_retail_mods(workspace, monkeypatch, mixed):
+    monkeypatch.delenv('NUCLEUS_UNLOCKED_FIGHTERS', raising=False)
+    if mixed:
+        setup_mods(workspace, monkeypatch)
+    else:
+        workspace.files.mkdir(exist_ok=True)
+    data = json.loads(workspace.project.read_text())
+    roster = data['fighterSaveMap']['filePaths']
+    for key in (['Cc', 'Dd'] if mixed else ['Cc']):
+        roster.append(key + '.json')
+        _json(workspace.project.parent / f'data/fighters/{key}.json', {
+            'name': key, 'files': {'fighterDataPath': f'Pl{key}.dat', 'effectFile': f'Ef{key}.dat'},
+            'announcerCall': 510054, 'costumes': [{'file': {'fileName': f'Pl{key}Gr.dat'}}]})
+        (workspace.files / f'Ef{key}.dat').write_bytes(b'custom effect')
+    _json(workspace.project, data)
+    # A recorded install and a legacy one must both count, even without a Vault or kit.
+    _json(workspace.project.parent / mod_sources.RECORD, {'fighters': {'plcc.dat': {'slug': 'test'}}})
+    monkeypatch.setattr(melee_unlocked, 'read_kit', lambda _: pytest.fail('checked kit'))
+    monkeypatch.setattr(project, '_prepare_fighter_name_call', lambda *a: pytest.fail('exported name call'))
+    calls = _client_calls(monkeypatch)
+    result = export_result(workspace)
+    assert not any('--fighters-dir' in call or '--approve-plugin' in call for call in calls)
+    omitted = [row['name'] for row in result['leftOut']]
+    if mixed:
+        assert omitted.count('2 custom fighters') == 1
+        assert set(omitted) == {'2 custom fighters', 'A camera patch', 'Refused skin', 'Menu song',
+                                'Blue menus', 'Menu playlist', 'IfAll.usd', 'Fox — Missing skin'}
+        entry = shelf.get(result['entryId'])
+        assert result['imported'] == 5 and not (shelf.game_dir(entry) / 'fighters').exists()
+        profile = shelf.project_profile(entry)
+        catalog = json.loads((profile / 'CosmeticMods/catalog.json').read_text())
+        assert {'Green skin', 'Stadium with forms'} <= {row['name'] for row in catalog.values()}
+        manifest = json.loads((profile / 'CosmeticMods' / project.PROJECT_COSTUMES).read_text())
+        assert 'PlFxOr.dat:1' in manifest['replacements']
+    else:
+        assert result['empty'] and omitted == ['1 custom fighter']
+
+
 @pytest.mark.parametrize('unfinished', [None, 'timeout', 'failure'])
 def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(workspace, monkeypatch, unfinished):
+    monkeypatch.setenv('NUCLEUS_UNLOCKED_FIGHTERS', '1')
     from projects.install import fighter_source
     from io import BytesIO
 
@@ -986,7 +1145,9 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
                                   ('rejected', 'Rejected fighter', 'PlRe.dat', 'other'),
                                   ('changed', 'Changed fighter', 'PlCh.dat', 'changed')):
         _json(workspace.project.parent / f'data/fighters/{key}.json',
-              {'name': name, 'files': {'fighterDataPath': ident}, 'costumes': [{'file': {'fileName': 'PlCcGr.dat'}}]})
+              {'name': name, 'files': {'fighterDataPath': ident},
+               'announcerCall': 510054 if key == 'custom' else 540000,
+               'costumes': [{'file': {'fileName': 'PlCcGr.dat'}}]})
         sources = {'main.c': slug.encode()}
         code = root / slug / 'code'
         code.mkdir(parents=True)
@@ -1004,7 +1165,7 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
     monkeypatch.setattr(melee_unlocked, 'read_kit', lambda _: {'abi': 'test'})
     monkeypatch.setattr(melee_unlocked, 'check_compiler', lambda _: 'gcc')
     monkeypatch.setattr(project.client, 'known_facts', lambda _: {'plugin_abi': 'test'})
-    monkeypatch.setattr(project.client, 'platform', lambda: SimpleNamespace(fighter_plugins=True))
+    monkeypatch.setattr(project.client, 'platform', lambda: platforms.WINDOWS)
 
     def build(fighters, kit, gcc, destination, work, **kwargs):
         assert [row['slug'] for row in fighters] == ['right', 'other']
@@ -1016,7 +1177,15 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
             built.append({'name': row['name'], 'file': file})
         return {'built': built, 'failed': [], 'unconfirmed': []}
 
+    narrator_bank = workspace.files / 'audio/us/nr_name.ssm'
+    monkeypatch.setattr(project.narrator, 'narrator_bank', lambda _: (51, 1476, narrator_bank))
+    monkeypatch.setattr(project.narrator, 'narrator_scripts', lambda _: {54: 52})
+
     def mex(args, **kwargs):
+        if args[0] == 'ssm-to-wav':
+            assert args[1:3] == [narrator_bank, 52]
+            args[3].write_bytes(b'project name call')
+            return SimpleNamespace(returncode=0)
         _, project_file, index, destination = args
         assert project_file == workspace.project
         staged = list(shelf.play_root().glob('games/*/profile/CosmeticMods/catalog.json'))
@@ -1047,6 +1216,7 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
         return
     result = export_result(workspace)
     assert result['imported'] == 6
+    assert not any(row['name'] == 'Same name name call' for row in result['leftOut'])
     assert {row['name']: row['reason'] for row in result['leftOut']}['Rejected fighter'] == 'invalid animation table'
     assert {row['name']: row['reason'] for row in result['leftOut']}['Changed fighter'] == mod_sources.CHANGED_SOURCE
     assert {'name': 'Same name', 'reason': "Built from the Vault's current source."} in result['changed']

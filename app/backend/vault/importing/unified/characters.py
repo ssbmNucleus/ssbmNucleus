@@ -17,6 +17,7 @@ from core.costume_files import get_costume_archive_extension
 from core.metadata import load_metadata, metadata_transaction
 from dat_processor import validate_for_slippi
 from shared.rendering.costume_assets import build_csp_and_stock
+from vault.importing import skin_sounds
 
 from .helpers import (compute_dat_hash, compute_hash_from_stored_skin,
                       extract_custom_name_from_filename, sanitize_filename)
@@ -225,6 +226,14 @@ def import_character_costume(zip_path: str, char_info: dict, original_filename: 
         slippi_validation = None
         dat_hash = None
         with zipfile.ZipFile(zip_path, 'r') as source_zip:
+            pack = None
+            if not char_info.get('is_nana'):
+                try:
+                    pack = skin_sounds.companion(source_zip)
+                    if pack:
+                        skin_sounds.match(character, pack[0])
+                except (ValueError, RuntimeError, OSError, zipfile.BadZipFile) as exc:
+                    return {'success': False, 'type': 'sound_pack', 'error': str(exc)}
             # Extract DAT for validation
             dat_data = source_zip.read(char_info['dat_file'])
 
@@ -279,6 +288,8 @@ def import_character_costume(zip_path: str, char_info: dict, original_filename: 
             with zipfile.ZipFile(staged_zip, 'w') as dest_zip:
                 # Copy the costume archive (potentially fixed version), preserving .usd when present.
                 dest_zip.writestr(f"{char_info['costume_code']}Mod{archive_ext}", dat_data)
+                if pack:
+                    skin_sounds.write_bank(dest_zip, *pack)
 
                 if gaw_sidecar:
                     import json as _json

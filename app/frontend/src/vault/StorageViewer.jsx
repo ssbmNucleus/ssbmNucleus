@@ -1,7 +1,6 @@
-﻿import { useState, useEffect, useCallback } from 'react'
+﻿import { lazy, useContext, useState, useEffect, useCallback } from 'react'
 import './StorageViewer.css'
 import './ModeButtons.css'
-import { useContext } from 'react'
 import { EditorContext } from '../shared/lib/EditorContext'
 import './VaultGrids.css'
 import './CustomDetailViews.css'
@@ -46,13 +45,13 @@ import { useFileImport } from './import/useFileImport'
 import { useVaultLists } from './hooks/useVaultLists'
 import { useVaultPatches } from './hooks/useVaultPatches'
 import { useVaultPlay } from './hooks/useVaultPlay'
-import { useVaultShelfAdd } from './hooks/useVaultShelfAdd'
-import { PLAY_ENABLED } from '../shared/config/features'
 import { useVaultContextMenu } from './hooks/useVaultContextMenu'
 import { useVaultItemEditing } from './hooks/useVaultItemEditing'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { loadVaultSort, saveVaultSort } from './lib/vaultSort'
 import { backendMediaUrl } from '../shared/config/config'
+
+const CharacterCreator = lazy(() => import('./characters/creator/CharacterCreator'))
 
 export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange, onAssistantContext, vaultNavigation, onVaultNavigationComplete }) {
   const assistantEditor = useContext(EditorContext)
@@ -126,19 +125,13 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
     dismissPlay
   } = useVaultPlay()
 
-  // "Add to Play" (Play builds only): a patch or bundle built onto the user's disc as a
-  // game of its own on the Play shelf (a shelf_add job the hook follows).
-  const {
-    addingId, addPercent, addMessage, addError, addDone, addDoneText,
-    handleAddPatchToPlay, handleAddBundleToPlay, dismissAdd,
-  } = useVaultShelfAdd()
-
   // Custom stages state (sub-page within stages mode)
   const [showCustomStages, setShowCustomStages] = useState(false)
   const [showMoreStages, setShowMoreStages] = useState(false)
   const [selectedCustomStage, setSelectedCustomStage] = useState(null)
 
   // Custom characters state (sub-page within characters mode)
+  const [creatorTarget, setCreatorTarget] = useState(null)
   const [showCustomCharacters, setShowCustomCharacters] = useState(false)
   const [selectedCustomCharacter, setSelectedCustomCharacter] = useState(null)
 
@@ -360,6 +353,8 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
   const [scanInitialPaths, setScanInitialPaths] = useState([])
   const importFab = (
     <VaultImportSurface
+      onOpenCreator={mode === 'characters' && !selectedCharacter && !selectedCustomCharacter
+        ? () => setCreatorTarget({ importing: true }) : undefined}
       importing={importing}
       importMessage={importMessage}
       onFileImport={handleFileImport}
@@ -397,6 +392,14 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
     </>
   )
 
+  if (creatorTarget) {
+    return <CharacterCreator {...creatorTarget} characters={customCharacters} onBack={() => {
+      setCreatorTarget(null)
+      setShowCustomCharacters(true)
+      fetchCustomCharacters()
+    }} />
+  }
+
   // If a custom character is selected, show its detail view
   if (selectedCustomCharacter) {
     return (
@@ -431,6 +434,7 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
           }}
         />
         <CustomCharactersGrid
+          onEdit={initialSlug => setCreatorTarget({ initialSlug })}
           customCharacters={customCharacters}
           pendingBuiltins={pendingBuiltins}
           isLoading={isLoading}
@@ -803,10 +807,6 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
           onPlayPatch={handlePlayPatch}
           playingId={playingId}
           playPercent={playPercent}
-          onAddPatchToPlay={PLAY_ENABLED ? handleAddPatchToPlay : null}
-          onAddBundleToPlay={PLAY_ENABLED ? handleAddBundleToPlay : null}
-          addingId={addingId}
-          addPercent={addPercent}
         />
       ) : (
         <VaultMenusView
@@ -907,17 +907,6 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
           playError={playError}
           playLaunched={playLaunched}
           dismissPlay={dismissPlay}
-        />
-      )}
-
-      {addingId && !playingId && (
-        <PlayOverlay
-          playPercent={addPercent}
-          playMessage={addMessage}
-          playError={addError}
-          playLaunched={addDone}
-          dismissPlay={dismissAdd}
-          doneText={addDoneText || 'It is on your Unlocked shelf.'}
         />
       )}
 

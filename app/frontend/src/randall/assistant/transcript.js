@@ -1,3 +1,59 @@
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * One tool receipt in the shape the cards read, or null when it is not one at all. The backend mends a stored chat
+ * (store.repair); this is the window's own guard for whatever reaches it: an object with a string id and name, a
+ * status, and a result, approval, arguments and task that are objects when present.
+ */
+export function repairTool(tool, fallbackId = '') {
+  if (!isObject(tool)) return null
+  let fixed = tool
+  const edit = () => (fixed === tool ? (fixed = { ...tool }) : fixed)
+  if (typeof tool.id !== 'string' || !tool.id) edit().id = fallbackId || `tool-${Math.random().toString(16).slice(2)}`
+  if (typeof tool.name !== 'string') edit().name = ''
+  if (typeof tool.status !== 'string') edit().status = 'error'
+  if (tool.result !== undefined && tool.result !== null && !isObject(tool.result)) {
+    Object.assign(edit(), { result: { error: "This step's saved result could not be read." }, status: 'error' })
+  }
+  for (const field of ['approval', 'arguments', 'task']) {
+    if (tool[field] !== undefined && tool[field] !== null && !isObject(tool[field])) delete edit()[field]
+  }
+  return fixed
+}
+
+/**
+ * A chat's messages as the panel can draw them (issue 110: one damaged chat left the whole window blank): a list
+ * of message objects with a role, text content, a list of tools and, when present, a context object whose files
+ * are a list. Anything else is left out. Returns the same array when nothing needed mending.
+ */
+export function repairTranscript(messages) {
+  if (!Array.isArray(messages)) return []
+  let changed = false
+  const fixed = []
+  messages.forEach((message, index) => {
+    if (!isObject(message) || typeof message.role !== 'string') { changed = true; return }
+    let next = message
+    const edit = () => { if (next === message) { next = { ...message }; changed = true } return next }
+    if (typeof message.content !== 'string') edit().content = message.content == null ? '' : String(message.content)
+    if (message.tools !== undefined) {
+      const tools = Array.isArray(message.tools) ? message.tools : []
+      const repaired = tools.map((tool, position) => repairTool(tool, `tool-${index}-${position}`)).filter(Boolean)
+      if (!Array.isArray(message.tools) || repaired.length !== tools.length
+          || repaired.some((tool, position) => tool !== tools[position])) edit().tools = repaired
+    }
+    if (message.context !== undefined && message.context !== null) {
+      if (!isObject(message.context)) delete edit().context
+      else if (message.context.files !== undefined && !Array.isArray(message.context.files)) {
+        edit().context = { ...message.context, files: [] }
+      } else if (Array.isArray(message.context.files) && message.context.files.some(file => !isObject(file))) {
+        edit().context = { ...message.context, files: message.context.files.filter(isObject) }
+      }
+    }
+    fixed.push(next)
+  })
+  return changed ? fixed : messages
+}
+
 // Poll download receipts while SSE owns the in-flight reply. A server snapshot
 // can include tokens that SSE has not delivered yet; replacing that reply would
 // append those tokens twice when the stream catches up.

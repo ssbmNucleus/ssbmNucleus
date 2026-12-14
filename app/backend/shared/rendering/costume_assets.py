@@ -132,6 +132,42 @@ def _vanilla_stock(character: str, costume_code: str) -> tuple[bytes | None, str
     return None, "missing"
 
 
+# Our own render of a vanilla Nr costume, kept beside its extracted assets: the
+# Melee-style stock icon (stock_vibe) diffs a skin's render against it, and both
+# must come from the same renderer, pose and camera. One render per character.
+REFERENCE_RENDER = "stock_ref_render.png"
+
+
+def vanilla_reference_render(nr_dir) -> bytes | None:
+    """Our generate_csp render of the vanilla costume in `nr_dir`, cached."""
+    from pathlib import Path
+    nr_dir = Path(nr_dir)
+    cached = nr_dir / REFERENCE_RENDER
+    if cached.exists():
+        return cached.read_bytes()
+    dat = nr_dir / f"{nr_dir.name}.dat"
+    if not dat.exists():
+        return None
+    scratch = tempfile.mkdtemp(prefix="stock_ref_")
+    try:
+        staged = os.path.join(scratch, dat.name)
+        shutil.copyfile(dat, staged)
+        out = generate_csp(staged)
+        if not out or not os.path.exists(out):
+            return None
+        with open(out, "rb") as f:
+            data = f.read()
+        try:
+            tmp = cached.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, cached)
+        except OSError as exc:              # read-only assets: still usable this time
+            logger.info(f"stock: could not cache the reference render: {exc}")
+        return data
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def build_stock(
     character: str,
     costume_code: str,
@@ -151,7 +187,7 @@ def build_stock(
 
     source: 'generated' | 'copied_from_popo' | 'vanilla' | 'vanilla_default' |
             'missing'.  method: the generate_stock method when generated (e.g.
-            'texture-diff' / 'csp-diff' / 'head-shot'), else mirrors source.
+            'vibe' / 'texture-diff' / 'csp-diff' / 'csp-crop'), else mirrors source.
 
     `aligned_csp` (our OWN render, vanilla pose => pixel-aligned) may feed the
     csp-diff path; community/custom CSPs must not. `vanilla_fallback=False` makes
@@ -163,6 +199,9 @@ def build_stock(
     color_index with an arbitrary fill.
     `style` forces one of the two icon looks (STYLE_RECOLOR / STYLE_RENDER)
     instead of letting generate_stock pick; see the vault's two style buttons.
+    With `aligned_csp`, the recolor look is the Melee-style one (stock_vibe):
+    the skin's render is diffed against our cached render of the vanilla Nr
+    costume (`vanilla_reference_render`).
     """
     log = log or logger
     if is_nana:
@@ -200,7 +239,8 @@ def build_stock(
                 modded_dat_path=dat_path,
                 modded_csp=aligned_csp,
                 head_shot_provider=lambda: generate_head_shot(dat_path),
-                style=style)
+                style=style,
+                reference_csp_provider=vanilla_reference_render if aligned_csp else None)
             if generated:
                 stock_bytes, method = generated
                 log.info(f"Generated stock for {costume_code} via {method}")

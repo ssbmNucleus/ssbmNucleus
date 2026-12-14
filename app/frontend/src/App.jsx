@@ -3,6 +3,7 @@ import DownloadModal from './vault/import/DownloadModal'
 import HexagonLoader from './shared/ui/HexagonLoader'
 import AppDialogHost from './shared/ui/AppDialogHost'
 import BackendStoppedScreen from './shared/ui/BackendStoppedScreen'
+import ErrorBoundary from './shared/ui/ErrorBoundary'
 import InterruptedJobsNotice from './shared/jobs/InterruptedJobsNotice'
 import BrandWordmark from './shared/ui/BrandWordmark'
 import ModeSwitch from './shared/ui/ModeSwitch'
@@ -31,6 +32,7 @@ import { createMcpAccountMirror, createMcpConfirmWatcher } from './randall/assis
 import McpImportChip from './randall/assistant/McpImportChip'
 import McpProblemReports from './randall/assistant/McpProblemReports'
 import { useMcpImportSaved, useMcpVaultChanged } from './randall/assistant/mcpImport'
+import { useMcpComboVideoRenders } from './tracker/mcpComboVideo'
 import { appConfirm } from './shared/ui/appDialogs'
 import { subscribe as subscribeSocket } from './shared/transport/socket'
 import { version as APP_VERSION } from '../package.json'
@@ -101,6 +103,8 @@ function App() {
   const [activeTab, setActiveTab] = useState('storage');
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantMounted, setAssistantMounted] = useState(false)
+  // Bumped by the AI tab's "Start a new chat" after the panel itself could not be drawn: a fresh panel.
+  const [assistantEpoch, setAssistantEpoch] = useState(0)
   const [vaultNavigation, setVaultNavigation] = useState(null)
   const [vaultContext, setVaultContext] = useState({})
   const [assistantEditor, setAssistantEditor] = useState(null)
@@ -177,6 +181,7 @@ function App() {
     // 'combovideo' or 'coach' tab must not restore in builds where that
     // feature is gated off (unreleased), or it lands on a page that 404s.
     if (!stored || stored === 'home') return 'combos'
+    if (stored === 'tournaments') return 'luckystats'
     if (stored === 'combovideo' && !COMBO_VIDEO_ENABLED) return 'combos'
     if (stored === 'coach' && !RANDALL_ENABLED) return 'combos'
     if (stored === 'friends') return 'combos' // Friends was removed in 0.8.16
@@ -280,6 +285,8 @@ function App() {
   useMcpImportSaved(fetchMetadata);
   // Any other tool it ran that saved to the vault (a Stage Lab save, a download): the backend says so on the socket.
   useMcpVaultChanged(fetchMetadata);
+  // A quick Combo Video export the user's AI asked for: this window draws it, whatever page is open.
+  useMcpComboVideoRenders();
   // True only while the fullscreen skin *editor* is up. The skin creator's
   // select step ("New Costume" picker) is NOT fullscreen — it renders below the
   // app header like a normal vault page, so the header stays visible for it.
@@ -363,6 +370,7 @@ function App() {
   }, [showUploadLock])
 
   // First-run setup state
+  const [unlockedFighters, setUnlockedFighters] = useState(false);
   const [setupNeeded, setSetupNeeded] = useState(null); // null = checking, true = needed, false = complete
 
   // Boot-time setup health notice. Catches problems /setup/status can't see —
@@ -411,7 +419,7 @@ function App() {
     return () => window.removeEventListener('nucleus:open-settings', onOpenSettings)
   }, [openSettings])
 
-  // "Open in Play" (the export's Add to Play) switches to Play's games.
+  // "Open in Play" on the project export switches to Unlocked Games.
   useEffect(() => {
     if (!PLAY_ENABLED) return undefined
     const openPlay = () => {
@@ -461,6 +469,7 @@ function App() {
     const checkSetupStatus = async () => {
       try {
         const data = await api.get('/setup/status');
+        setUnlockedFighters(data.unlockedFighters === true);
         setSetupNeeded(!data.complete);
       } catch (err) {
         console.error('Failed to check setup status:', err);
@@ -923,7 +932,8 @@ function App() {
                 <Suspense fallback={<PanelLoading>Loading installer...</PanelLoading>}>
                   {/* the vault's Pose Manager (apply a pose to all) is portaled out of this panel too */}
                   <VaultActiveContext.Provider value={activeTab === 'mex' && !(assistantOpen && !assistantEditor)}>
-                    <MexPanel active={activeTab === 'mex'} vaultMetadata={metadata} playEnabled={PLAY_ENABLED} />
+                    <MexPanel active={activeTab === 'mex'} vaultMetadata={metadata} playEnabled={PLAY_ENABLED}
+                      unlockedFighters={unlockedFighters} />
                   </VaultActiveContext.Provider>
                 </Suspense>
               </div>
@@ -931,8 +941,22 @@ function App() {
           </>
         )}
         {ASSISTANT_ENABLED && assistantMounted && <div className={`assistant-host ${assistantEditor ? editorSidebar ? 'assistant-host--editor' : 'assistant-host--hidden' : assistantOpen ? '' : 'assistant-host--hidden'}`}>
+          {/* The AI tab cannot take the window down with it (issue 110: one damaged chat left an empty blue page). The
+              panel catches a bad chat itself; this is for anything else in it. */}
+          <ErrorBoundary name="assistant" resetKey={assistantEpoch} fallback={(_, retry) =>
+            <div className="assistant-chat-fallback" role="alert">
+              <strong>The AI tab ran into a problem.</strong>
+              <p>The chat it was showing could not be drawn. Your chats and your vault are fine.</p>
+              <div className="assistant-settings-actions">
+                <button type="button" className="assistant-secondary" onClick={() => {
+                  try { localStorage.removeItem('nucleus_assistant_chat') } catch { /* storage disabled */ }
+                  setAssistantEpoch(value => value + 1)
+                }}>Start a new chat</button>
+                <button type="button" className="assistant-secondary" onClick={retry}>Try again</button>
+              </div>
+            </div>}>
           <Suspense fallback={<PanelLoading>Loading assistant...</PanelLoading>}>
-            <AssistantPanel visible={(assistantEditor ? editorSidebar : assistantOpen) && mode === 'nucleus'} account={account} vaultMetadata={metadata}
+            <AssistantPanel key={assistantEpoch} visible={(assistantEditor ? editorSidebar : assistantOpen) && mode === 'nucleus'} account={account} vaultMetadata={metadata}
               onOpenProject={() => navigateFromAssistant(() => { setActiveTab('mex'); setAssistantOpen(false) })}
               context={{ page: activeTab, ...(activeTab === 'storage' ? vaultContext : {}) }}
               onRefresh={fetchMetadata} onOpenVault={(character, skinId) => navigateFromAssistant(() => {
@@ -943,6 +967,7 @@ function App() {
               onSetupComplete={handleSetupComplete}
               onOpenFullSetup={handleOpenFirstRunSetup} />
           </Suspense>
+          </ErrorBoundary>
         </div>}
       </main>
       </EditorContext.Provider>
@@ -984,7 +1009,7 @@ function App() {
         <main className="app-content" style={settingsOpen ? undefined : { display: 'none' }}>
           <div className="app-panel app-panel--scroll">
             <Suspense fallback={<PanelLoading>Loading settings...</PanelLoading>}>
-              <Settings mode={mode} section={settingsSection} onSectionChange={setSettingsSection}
+              <Settings unlockedFighters={unlockedFighters} mode={mode} section={settingsSection} onSectionChange={setSettingsSection}
                 metadata={metadata} onOpenFirstRunSetup={() => setSetupOrigin('settings')}
                 visible={settingsOpen && !setupOrigin} unlockedRef={setUnlockedSettingsHost} />
             </Suspense>

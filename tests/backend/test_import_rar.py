@@ -22,13 +22,13 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from flask import Flask
 
 import vault.routes.import_unified.routes as routes
-import vault.importing.unified.menu_import as menu_import
 import vault.importing.unified.archive as unified_archive
-from vault.routes.import_unified import import_bp
 from vault.importing.unified.helpers import compute_dat_hash
+from tests.backend.import_upload_fixtures import (
+    archive_client, detect_fox_costumes, stub_other_import_kinds, zip_upload,
+)
 
 pytest.importorskip('rarfile')
 
@@ -42,47 +42,6 @@ FIXTURES = Path(__file__).parent / 'rar_fixtures'
 
 def _rar_bytes(name):
     return io.BytesIO((FIXTURES / name).read_bytes())
-
-
-def _zip_bytes(members):
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, 'w') as archive:
-        for name, payload in members.items():
-            archive.writestr(name, payload)
-    data.seek(0)
-    return data
-
-
-def _client():
-    app = Flask(__name__)
-    app.register_blueprint(import_bp)
-    return app.test_client()
-
-
-def _fake_detect_characters(zip_path):
-    """Zipfile-based on purpose: it only works if the .rar really was
-    converted to a zip before phase 1 ran."""
-    with zipfile.ZipFile(zip_path, 'r') as zf:
-        return [
-            {
-                'character': 'Fox',
-                'color': name[:-4],
-                'costume_code': name[:-4],
-                'dat_file': name,
-            }
-            for name in zf.namelist()
-            if name.startswith('Pl') and name.endswith('.dat')
-        ]
-
-
-def _quiet_other_phases(monkeypatch):
-    monkeypatch.setattr(unified_archive, 'detect_stage_from_zip', lambda _p: [])
-    monkeypatch.setattr(unified_archive, 'import_vanilla_stage_dats',
-                        lambda *_a, **_k: [])
-    monkeypatch.setattr(unified_archive, 'looks_like_icon_grid_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(menu_import, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_percent_zip', lambda _p: False)
 
 
 def test_rar_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
@@ -106,8 +65,8 @@ def test_rar_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
     })
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
-    _quiet_other_phases(monkeypatch)
+                        detect_fox_costumes)
+    stub_other_import_kinds(monkeypatch)
 
     validated = []
 
@@ -128,7 +87,7 @@ def test_rar_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
 
     monkeypatch.setattr(unified_archive, 'import_character_costume', fake_import)
 
-    client = _client()
+    client = archive_client()
 
     first = client.post(
         '/api/mex/import/file',
@@ -195,7 +154,7 @@ def test_rar_stage_duplicate_skip(vault, monkeypatch):
 
     monkeypatch.setattr(unified_archive, 'import_stage_mod', fake_import_stage)
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (_rar_bytes('stages.rar'), 'stages.rar'),
               'duplicate_action': 'skip'},
@@ -214,10 +173,10 @@ def test_container_zip_converts_inner_rar(vault, monkeypatch):
     vault.write({'characters': {}, 'stages': {}})
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
+                        detect_fox_costumes)
     monkeypatch.setattr(unified_archive, 'validate_for_slippi',
                         lambda _path, auto_fix=False: {'slippi_safe': True})
-    _quiet_other_phases(monkeypatch)
+    stub_other_import_kinds(monkeypatch)
 
     imported = []
 
@@ -228,9 +187,9 @@ def test_container_zip_converts_inner_rar(vault, monkeypatch):
     monkeypatch.setattr(unified_archive, 'import_character_costume', fake_import)
 
     inner = (FIXTURES / 'fox lavender.rar').read_bytes()
-    container = _zip_bytes({'fox lavender.rar': inner})
+    container = zip_upload({'fox lavender.rar': inner})
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (container, 'skin folder.zip')},
         content_type='multipart/form-data',
@@ -250,7 +209,7 @@ def test_unreadable_rar_upload_says_so(vault):
     "could not detect any mods" a raw non-zip would produce downstream."""
     vault.write({'characters': {}, 'stages': {}})
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         # A RAR signature over garbage: format detection reads the bytes, not the
         # extension, so a corrupt archive must still look like one.
@@ -283,7 +242,7 @@ def test_header_encrypted_rar_upload_says_it_could_not_be_opened(vault):
     this used to repack an empty zip and say "could not detect any mods"."""
     vault.write({'characters': {}, 'stages': {}})
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (io.BytesIO(_header_encrypted_rar()), 'locked.rar')},
         content_type='multipart/form-data',
@@ -299,7 +258,7 @@ def test_rar_upload_is_refused_when_unrar_is_missing(monkeypatch):
     monkeypatch.setattr(routes, 'rar_available', lambda: False)
     monkeypatch.setattr(unified_archive, 'rar_available', lambda: False)
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (_rar_bytes('skins.rar'), 'skins.rar')},
         content_type='multipart/form-data',

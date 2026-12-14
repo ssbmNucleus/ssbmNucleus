@@ -91,27 +91,20 @@ def render_costume_preview(character, zip_path, pose_name, nana_zip_path=None, *
             if not paired_dat:
                 logger.warning(f"No costume archive in paired Nana zip {nana_zip_path}")
 
-        scale = 4  # render HD; the in-game SD is derived from it on apply
+        return render_model_preview(
+            dat_file, character, pose_name, paired_dat=paired_dat,
+            gw_colors=gw_colors_from_zip(zip_path))
 
-        # One renderer for every portrait in the app (shared/rendering/portrait.py): it
-        # resolves the pose (including scene-mode characters and custom
-        # characters, which the copy that used to live here got wrong), keeps
-        # the Ice Climbers pair, and carries G&W colours through.
-        rendered = render_portrait(
-            dat_file, character, pose_name=pose_name, scale=scale,
-            paired_dat=paired_dat, gw_colors=gw_colors_from_zip(zip_path))
-        csp_output = rendered.path
 
-        if not csp_output or not Path(csp_output).exists():
-            raise RuntimeError('Failed to render a portrait for this costume')
-
-        png_bytes = Path(csp_output).read_bytes()
-        reject_blank_render(png_bytes)
-        # Report the pose that was actually rendered. A pose can be lost (file
-        # gone, render failed, or an Ice Climbers pair taking precedence) and
-        # the caller writes this label onto the costume -- labelling a default
-        # portrait with a pose name overwrites the real posed alternate.
-        return png_bytes, (pose_name if rendered.pose_applied else 'Default')
+def render_model_preview(dat_file, character, pose_name, **options):
+    """The HD retake for a staged model. Derive the in-game SD image on apply."""
+    rendered = render_portrait(dat_file, character, pose_name=pose_name, scale=4, **options)
+    if not rendered.path or not Path(rendered.path).is_file():
+        raise RuntimeError('Failed to render a portrait for this costume')
+    png_bytes = Path(rendered.path).read_bytes()
+    reject_blank_render(png_bytes)
+    # Report the rendered pose so callers can reject an unintended fallback.
+    return png_bytes, (pose_name if rendered.pose_applied else 'Default')
 
 
 def reject_blank_render(png_bytes):

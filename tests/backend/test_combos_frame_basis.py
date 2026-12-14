@@ -12,7 +12,6 @@ import struct
 
 import pytest
 
-from tracker.combos import combo_index
 from tracker.combos.combo_index import extract_combos
 from tracker.store.slp_meta import HEADER, CMD_POST_FRAME
 
@@ -21,7 +20,8 @@ DMG_STATE = 0x50
 IDLE_STATE = 0x0E   # Wait
 
 
-def _post_frame(frame, port, state, percent, last_attack, stocks, size):
+def _post_frame(frame, port, state, percent, last_attack, stocks, size,
+                *, hitstun=False, hit_by=6):
     ev = bytearray(size)
     struct.pack_into(">i", ev, 0x0, frame)
     ev[0x4] = port
@@ -29,7 +29,10 @@ def _post_frame(frame, port, state, percent, last_attack, stocks, size):
     struct.pack_into(">H", ev, 0x7, state)
     struct.pack_into(">f", ev, 0x15, percent)
     ev[0x1D] = last_attack
+    ev[0x1F] = hit_by
     ev[0x20] = stocks
+    if size > 0x28 and hitstun:
+        ev[0x28] = 0x02
     return bytes([CMD_POST_FRAME]) + bytes(ev)
 
 
@@ -63,9 +66,7 @@ def _spec_with_combo(start=-123):
         (13, 0.0, DMG_STATE, 22.0),
         (14, 0.0, DMG_STATE, 31.0),
     ]
-    # victim recovers; > COMBO_RESET_FRAMES of freedom closes the combo
-    spec += [(f, 0.0, IDLE_STATE, 31.0)
-             for f in range(15, 15 + combo_index.COMBO_RESET_FRAMES + 2)]
+    spec += [(f, 0.0, IDLE_STATE, 31.0) for f in range(15, 80)]
     return spec
 
 
@@ -95,6 +96,116 @@ def test_rollback_reemissions_shift_row_basis_only(tmp_path):
     # the viewer basis absorbs the three extra rows
     assert c["start_rf"] == c["start_frame"] + 3
     assert c["end_rf"] == c["end_frame"] + 3
+
+
+def _fight(tmp_path, frames, *, old=False):
+    """Encode (attacker, defender) frame rows, then use the shipped extractor."""
+    size = 0x21 if old else 0x2F
+    events = [
+        _post_frame(frame, port, state, pct, move, stocks, size,
+                    hitstun=stunned, hit_by=hit_by)
+        for frame, fighters in frames
+        for port, (state, pct, move, stocks, stunned, hit_by) in enumerate(fighters)
+    ]
+    path = tmp_path / "fight.slp"
+    path.write_bytes(_build_slp(events, size))
+    return [c for c in extract_combos(path, [1, 2]) if c["port"] == 1]
+
+
+def _follow_up(tmp_path, gap, *, old=False, counterhit=False):
+    quiet = (IDLE_STATE, 0, 0, 4, False, 6)
+    attack = (0x45, 0, 17, 4, False, 6)
+    frames = [(0, (quiet, quiet)), (1, (attack, (DMG_STATE, 10, 0, 4, True, 0)))]
+    for f, (state, stunned) in enumerate(gap, 2):
+        struck = counterhit and f >= 3
+        attacker = (DMG_STATE, 7, 17, 4, True, 1) if struck else quiet
+        frames.append((f, (attacker, (state, 10, 0, 4, stunned, 0))))
+    frames.append((len(gap) + 2, (attack, (DMG_STATE, 20, 0, 4, True, 0))))
+    return _fight(tmp_path, frames, old=old)
+
+
+@pytest.mark.parametrize(("state", "stunned", "old"), [
+    (0x4F, True, False),   # grounded hitstun
+    (0x1D, True, False),   # hitstun flag even outside damage animations
+    (0x4F, False, True),   # pre-2.0 damage-state fallback
+    (0x5A, False, False),  # tumble after hitstun
+    (0x26, False, False),  # DamageFall
+    (0xB8, False, False),  # missed tech, lying down
+    (0xBB, False, False),  # get-up attack
+    (0xCA, False, False),  # wall tech
+    (0xB5, False, False),  # shield stun
+    (0xE0, False, False),  # held in a grab
+    (0xF0, False, False),  # thrown
+    (0x12F, False, False), # command thrown
+])
+def test_forced_states_keep_the_opener(tmp_path, state, stunned, old):
+    (combo,) = _follow_up(tmp_path, [(state, stunned)] * 60, old=old)
+    assert (combo["start_percent"], combo["end_percent"]) == (0, 20)
+    assert [m["frame"] for m in combo["moves"]] == [1, 62]
+    assert combo["true_combo"]
+
+
+@pytest.mark.parametrize("state", [0x0E, 0x1D, 0xB3, 0x41, 0x4F])
+def test_ground_air_shield_attacks_and_recovered_damage_spend_grace(tmp_path, state):
+    (linked,) = _follow_up(tmp_path, [(state, False)] * 20)
+    assert not linked["true_combo"]
+    split = _follow_up(tmp_path, [(state, False)] * 21)
+    assert [(c["start_percent"], c["end_percent"]) for c in split] == [(0, 10), (10, 20)]
+
+
+def test_shield_stun_cannot_refresh_spent_actionable_frames(tmp_path):
+    gap = [(0xB3, False)] * 11 + [(0xB5, False)] * 20 + [(0xB3, False)] * 10
+    assert [c["start_frame"] for c in _follow_up(tmp_path, gap)] == [1, 43]
+
+
+def test_counterhit_ends_the_exchange_inside_the_grace(tmp_path):
+    assert [c["start_frame"] for c in _follow_up(
+        tmp_path, [(0x41, False)] * 4, counterhit=True)] == [1, 6]
+
+
+def test_dying_defender_keeps_kill_credit_until_stock_loss(tmp_path):
+    idle = (IDLE_STATE, 0, 0, 4, False, 6)
+    blow = (DMG_STATE, 15, 0, 4, True, 0)
+    dying = (0x04, 15, 0, 4, False, 0)  # star KO before stock loss
+    dead = (0x04, 0, 0, 3, False, 0)
+    attacker = (0x45, 0, 17, 4, False, 6)
+    frames = [(0, (idle, idle)), (1, (attacker, blow))]
+    frames += [(f, (idle, dying)) for f in range(2, 62)]
+    frames.append((62, (idle, dead)))
+    (combo,) = _fight(tmp_path, frames)
+    assert (combo["end_frame"], combo["end_percent"], combo["did_kill"]) == (62, 15, True)
+
+
+@pytest.mark.parametrize("continuous_pressure", [False, True])
+def test_falco_fox_kill_with_and_without_the_replay_control_gaps(tmp_path, continuous_pressure):
+    # The reported timing and percents. In the continuous-pressure variant,
+    # Fox remains forced between the early hits instead of resuming neutral.
+    hits = {3919: (11.4, 17), 4001: (21.84, 17), 4137: (28.96, 21),
+            4216: (38.92, 17), 4242: (45.72, 21), 4290: (52.04, 21),
+            4303: (62.12, 17)}
+    pct, move = 0, 0
+    frames = []
+    for f in range(3918, 4351):
+        if f in hits:
+            pct, move = hits[f]
+        state, stunned = 0x5A, True
+        if (f == 3918 or 4281 <= f <= 4289 or (not continuous_pressure
+                and (3940 <= f < 4001 or 4009 <= f < 4137))):
+            state, stunned = 0x1D, False
+        elif 4141 <= f < 4216:
+            state, stunned = 0xBB, False
+        dead = f >= 4345
+        frames.append((f, (
+            (move if f in hits else IDLE_STATE, 81.56, move, 4, False, 6),
+            (0 if dead else state, pct, 0, 2 if dead else 3, stunned and not dead, 0),
+        )))
+    rows = _fight(tmp_path, frames)
+    assert [c["start_frame"] for c in rows] == ([3919] if continuous_pressure else [3919, 4001, 4137])
+    kill = rows[-1]
+    assert (kill["start_percent"], round(kill["end_percent"]), kill["end_frame"]) == (
+        0 if continuous_pressure else 21.8, 62, 4345)
+    assert kill["did_kill"] and not kill["true_combo"]
+    assert [m["frame"] for m in kill["moves"]] == list(hits)[0 if continuous_pressure else 2:]
 
 
 def test_upload_prefers_row_basis(tmp_path):

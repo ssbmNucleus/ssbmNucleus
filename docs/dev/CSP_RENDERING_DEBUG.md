@@ -7,6 +7,24 @@ blob, missing part, blank, wrong eyes — this is the repeatable workflow to loc
 fix it. It came out of the xrunriot batch (Vader/Link-Fox/Tails) and the vault batch
 (Slippy/Falcon/Mario/Luigi/Marth).
 
+## Low-poly meshes
+
+The fighter data's visibility table gives the LowPoly DObj indices for the
+shadow and magnifier. Use the indices from the costume's fighter, even when
+its portrait borrows another fighter's scene. The indices require the costume
+to preserve the DObj layout.
+
+The portrait and stock head-shot paths in
+[generate_csp.py](../../app/utility/tools/processor/generate_csp.py) pass the
+derived indices to HSDRawViewer's `--hide-dobjs`. This replaces the scene's
+visibility list. When the table is unavailable, the scene supplies its own
+`hiddenNodes`.
+
+In game, the same indices select the shadow and magnifier geometry. A whole
+model export/import can collapse the DObjs and invalidate the table. Use
+HSDRawViewer's `--inject-lowpoly` to fill an empty slot with geometry bound to
+the costume skeleton. The low-poly material needs a texture.
+
 ## The pipeline (what produces a CSP)
 
 ```
@@ -80,21 +98,3 @@ holds *different* (sometimes working) versions — diagnosing it gives false res
 Diagnostics: set `CSP_DOBJ_DEBUG=1` in the env before rendering — the renderer then logs a per-render DObj breakdown (`[cspdbg] dobjs=.. noPobj=.. hidden=.. opaPass=.. neither=..`), POBJ build skips, `[texfail]`/`[texdbg]` per texture, and `EnableBuffers FAILED`. Invaluable for D/E/F/G.
 
 Fixed-cause details: see the `csp-renderer-edge-case-fixes` memory.
-
-## Vault batch (installed vault, 2026-06-29)
-
-| Costume | Symptom | Cause | Status |
-|---|---|---|---|
-| Fox `shitslippy-plfxsp` (Slippy) | only the blaster rendered | F (POBJ no NULL terminator) | **FIXED** |
-| Luigi `pllgpg-pllgpg` | blank | F (POBJ no NULL terminator) | **body FIXED**; eyes still wrong (G) |
-| Falcon `plcagr-plcagr01` (Ryu) | flat white silhouette | G (atlas past RenderMode TEX bits) | **FIXED** (hasTEX force) |
-| Mario `plmrnr-plmrnr01` | flat black silhouette | G (`DF_ALL` phantom units) + H (`RGB_MASK` grey overcoat) | **FIXED** |
-| Marth `plmsgr-plmsgr01` (Lyn) | dark body + flat-grey pauldrons/armor | G (hasTEX) fixed the body/mask; **H (`RGB_MASK` alpha vs rgb)** the grey armor | **FIXED** |
-
-Cause **G** (flat white/dark body) was resolved by the `hasTEX` fixes (see the memory). The
-remaining flat-grey **armor / pauldrons** on the Marth "Lyn" skin and the black overcoat on
-`plmrnr` were cause **H**: the `RGB_MASK` colormap op was mixing by the texture's alpha instead
-of its RGB (per the decomp), so an opaque grey/tint mask fully replaced the skin beneath.
-Whole-vault scan: only **4 costumes** use `RGB_MASK` (`plmsgr01/10`, `plmrnr01/09`) — **zero
-vanilla** — so the shader fix is safe; all 4 render correctly now. Re-render (Manage CSPs /
-re-import) to apply; the packaged app needs a `build.bat` rebuild to ship the shader.

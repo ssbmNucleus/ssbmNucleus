@@ -10,7 +10,6 @@ import re
 import base64
 import time
 import shutil
-import threading
 import zipfile
 import tempfile
 import logging
@@ -24,6 +23,8 @@ from core.viewer_tools import (
     custom_character_based_on, extract_custom_character_aj, extract_custom_character_data,
     find_aj_file, find_fighter_data_file, find_scene_file,
     find_vanilla_costume_file,
+    new_viewer_folder as _new_viewer_folder,
+    viewer_folders as _made, viewer_folders_lock as _made_lock,
 )
 
 logger = logging.getLogger(__name__)
@@ -261,22 +262,12 @@ CHECKPOINT_COPY_SECONDS = 3600
 # the plain prefix (the scratch is every feature's temp folder, so never any viewer_*), any after
 # the two longer ones.
 _VIEWER_FOLDER = re.compile(r'^viewer_(?:(?:checkpoint|vault)_[a-z0-9_]+|[a-z0-9_]{8})$')
-_made = set()           # this backend's viewer folders, removed when it shuts down
-_made_lock = threading.Lock()
 
 
 def _is_link(path):
     """A symlink or a Windows junction (os.path.isjunction: Python 3.12+): a sweep never follows one."""
     isjunction = getattr(os.path, 'isjunction', None)
     return path.is_symlink() or bool(isjunction and isjunction(path))
-
-
-def _new_viewer_folder(prefix):
-    """A fresh viewer folder in the data scratch, kept as this backend's (``_made``)."""
-    folder = Path(tempfile.mkdtemp(prefix=prefix))
-    with _made_lock:
-        _made.add(folder)
-    return folder
 
 
 def _prune_checkpoint_copies(keep_seconds=CHECKPOINT_COPY_SECONDS):
@@ -394,6 +385,12 @@ def get_viewer_paths_vault():
         if not zip_path.exists():
             return jsonify({'success': False, 'error': f'Costume not found in vault: {costume_id}'}), 404
 
+        # Pin the revision before extracting any paint sources. Recovery must
+        # finish first so a reopened editor sees the same files as Undo.
+        edit = {}
+        if data.get('paintEdit'):
+            from vault.skin_editor import inspect_skin
+            edit['skinEdit'] = inspect_skin(character, costume_id)
         temp_dir, dat_path = extract_costume_archive(zip_path, VAULT_PREFIX)
         if not dat_path or not dat_path.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -431,6 +428,7 @@ def get_viewer_paths_vault():
 
         return jsonify({
             'success': True,
+            **edit,
             **({'members': _paint_members(dat_path, costume_id=costume_id, output_dir=temp_dir,
                                          include_bytes=bool(data.get('paintPair')))}
                if character in ('Ice Climbers', 'Nana') else {}),

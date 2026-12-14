@@ -24,6 +24,16 @@ A pack stays lossless where you have not touched it: unreplaced sounds keep thei
 - Zelda and Sheik share one sound bank — a pack for one is a pack for both.
 - Custom characters have sound banks too, browsable from their detail view.
 
+## A sound pack for one skin
+
+Go to **Vault → open a skin → Sound pack**. Choose an existing Vault pack or add a fighter `.ssm` or ZIP with one bank. Unlocked keeps its own `.sem` scripts. For individual audio files, make a pack in **Sounds** first.
+
+The bank must match the fighter's sound IDs and channel counts and fit 640 KiB of samples. Keep the vanilla ISO available for both languages. The game uses stock sounds when the audio language differs. A failed replacement leaves the previous pack in place.
+
+Search voices and effects by move (try **Taunt** or **Side B**), sample name or numeric ID. Hover over the sample ID to see the sound script IDs. When the game has no known name or move, the sound gets a number. **Vanilla** and **Pack** play up to four seconds from the first channel.
+
+The skin gets a copy. **Replace** and **Remove** affect that copy only. Install the updated skin into the project and run **Add Unlocked Game** again to hear changes. Nucleus-built ISOs ignore this attachment. Skin ZIPs and Vault backups include the copy.
+
 ## Stage Music
 
 Each of the six tournament stages (Battlefield, Final Destination, Yoshi's Story, Dream Land, Pokémon Stadium, Fountain of Dreams) has its own music playlist in the open project. On the Install page's stage view, the music note button on the stage's panel opens its editor:
@@ -71,7 +81,7 @@ Adding a batch is one selection, not one click per file. A song that can't be co
 
 ## What Ships In A Build
 
-Installed sound packs and music playlists are part of the project, so they ride along in ISO exports, patches, and bundles like any other installed mod.
+Fighter-wide sound packs and music playlists are part of the project, so they ride along in ISO exports, patches, and bundles like any other installed mod.
 
 ## Related Pages
 

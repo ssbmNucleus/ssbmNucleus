@@ -33,16 +33,46 @@ with no player names in the replay metadata, Tracker reads names and connect cod
 ![The Replays list](../img/08-replays.png)
 
 **Lite** plays it in the app as a 2D view, no Dolphin: play, seek, jump between conversions, save a GIF.
+Each player's percent, stock icons and series emblem sit in their port's place along the bottom, drawn with the game's own digits (read from your Melee disc) and coloured by damage as in the game.
+Under the controllers, **Combos & kills** lists the game's combos and lost stocks in play order (doubles and free-for-all list the lost stocks); click one to jump there.
+To save only part of the game, click **Start** and **End** beside the scrubber (or press **I** and **O**) at the two moments, or drag along the conversion strip, then **Export section GIF**. While the playhead is inside the section, playback loops it; **✕** clears it.
 
 ![Lite playback](../img/08-watch-lite.png)
 
-**Watch** plays the real replay in Dolphin with Vault skins of your choice on each player and a stage variant, and can record it. On Windows, Dolphin shows inside the app.
+**Watch** plays the real replay in Dolphin with Vault skins of your choice on each player and a stage variant, and can record it. On Windows, Dolphin shows inside the app. When you watch without recording, click or drag the seek bar under the game to jump to another point.
+**▶ MU** opens a start page for watching the replay in Nucleus Unlocked with your clean Melee disc.
+On clients that support **Speed**, choose **1x**, **0.5x**, **0.25x**, **0.2x** or **0.1x**, then click
+**Start**. Tracker remembers your last choice. Older clients show only **Start**.
 
 ## Combos
 
-Combos found in your replays. Filter by character, opponent, move count and damage, or **Kills only**. Multiple hits from one move count as one move.
+Combos found in your replays. Filter by character, opponent, move count and damage, or **Kills only**. Multiple hits from one move count as one move. A long combo's moves scroll sideways inside its row: use the mouse wheel over them, drag them, or swipe on a trackpad.
+
+Tracker keeps follow-ups together through hitstun, tumble, knockdowns, techs, shield stun, and grabs or throws. A sustained return to control or a counterattack starts a separate exchange. Use **Analyze now** to apply the updated detection to previously analyzed replays. Existing results stay available as games are reanalyzed.
 
 ![The Combos page](../img/08-combos.png)
+
+## Combo Video
+
+Open **Tracker → Combo Video**. Click **Add combo** to search your combos or choose **Replay ranges** and enter the first and last frames to keep. Point at a result to watch it in the light preview beside the list, then click **Add to timeline**, or **Add to bin** to keep it for later. The search remembers its filters until you leave the page. Clips in the bin have **+ Timeline**.
+
+Drag clips into order. Select a clip to trim its in and out frames, duplicate it, or remove it. The preview follows the trim controls. At a cut, choose **Fade through black** to soften the transition. Fades keep the same total length.
+
+In the **Music** lane, pick or add a song. The offset skips the start of the song. Set the volume and how many seconds the music should fade before the video ends. Play or scrub through the whole edit in the preview.
+
+Select a clip and click **Render this clip** to record just that clip. The preview then plays its real footage while the other clips stay light. Each clip on the timeline shows its render status and progress. A clip turns stale when you change its recording settings. Render it again or delete the render to free its disk space. A failed render keeps its reason on the clip until you click **Try again** or **Dismiss**. **Render this clip** saves the project first. A second render waits for the first, and **Cancel** stops either one. Renders are saved with the project.
+
+A clip can also set its own **Camera for real renders**: **Fixed framing** moves the game's camera closer or farther, around the action, higher, or to the side for the whole clip; **Move** goes from a start framing to an end framing across the clip. **Path** flies a free camera through keyframes you place: scrub the preview to a moment, press **Add keyframe**, and set where the camera looks, its distance, orbit, height and field of view (**Frame the fighters** starts from the preview's own view). The keyframes show as diamonds on the clip; click one to change it, drag it (or use the arrow keys) to move it in time, or delete it. Between keyframes the camera follows a smooth curve through every one of them, without stopping or swinging past them, and it holds before the first and after the last. The preview plays the path's pan and zoom, and the real render plays the same path. A path your own AI set over MCP may have keyframes that frame the fighters or follow one of them: the editor keeps them and shows the camera they give; moving such a keyframe's pan or distance by hand makes it an ordinary keyframe. The tracked cameras follow the fighters themselves, fitted to keep both in frame: **Follow**, **Close on me** (weighted to the player doing the combo, tighter), **Sweep** (a slow turn around them) and **Finisher** (after the last hit it moves onto the opponent and pulls back to watch them fly). With a tracked camera, **Freeze on the last hit** holds the moment for 80 frames while the camera swings around it; the clip gets that much longer. A clip with no camera of its own uses the project's **Camera style**, set in **Render for real** (the game's camera unless you pick one). The light preview shows the zoom and pan of a framing or a path only and cannot show a tracked camera, so render the clip to see the real angle. Changing the camera marks a rendered clip stale. A clip with its own camera records in a Dolphin run of its own that plays the replay from the start, so a clip late in a long game takes longer.
+
+Real renders can dress each character in a Vault skin and the stage in a stage skin. **Project skins…** sets them for the whole project; under **Skins for real renders** a clip can keep the project's choice, pick **Vanilla** or pick its own. The light preview draws outlines in port colors and cannot show skins.
+
+Under **Speed and impact**, set a clip's **Speed** from 0.25× to 2×. Dolphin repeats frames in slow motion. The freeze on the last hit always plays at normal speed. **End N frames after the last hit** cuts the clip a set time after its last hit of 3% or more (34 frames, a little over half a second, unless you change it); **Apply to all clips** does the same for every clip, and dragging the Out frame yourself turns it off for that clip. **Impact effects** puts a zoom punch, a white flash and a shake on the clip's biggest hits, at most four, the kill strongest: choose **Off**, **Subtle** or **Strong** for the project in the timeline header, and let a clip keep the project's choice or set its own. In the **Music** lane, **Sync hits to the beat** nudges each clip's speed between its hits, from 0.85× to 1.15×, so the hits land on the song's beats or half beats (the song's tempo is shown beside it; its beats are found once, when it is added). A speed or beat sync change reuses Dolphin footage. The preview approximates impact effects and **Render for real** draws them exactly.
+
+On Windows, with a recording-capable Nucleus Unlocked client and a vanilla Melee ISO, set the clip below **1×** and turn on **Real slow motion (Nucleus Unlocked)** to record in-between frames. It starts off for each clip and requires the game camera and vanilla skins. Changing the speed or beat sync marks the Unlocked footage stale. If Unlocked cannot record the replay, the clip shows a **Dolphin fallback** note and uses Dolphin's frame-repeat slow motion. Unlocked recording needs temporary disk space for the frames.
+
+Click **Save project** to reopen it later. **Quick export (light)** saves the Watch Lite view as an MP4, with the real footage of rendered clips. **Render for real** records missing footage using each clip's settings, reuses up-to-date recordings, and puts the video together. Dolphin recording needs Slippi playback Dolphin and a vanilla Melee disc image.
+
+![Combo Video with replay clips and a music track](../img/08-combo-video.png)
 
 ## Stats
 
@@ -50,11 +80,46 @@ Win rates, matchups, stage results and character-specific stats, with baseline c
 
 ![The Stats page](../img/08-stats.png)
 
-## Tournaments
+## Ask about your replays and stats
 
-Link your start.gg profile (**Link start.gg** on the page, or **Settings → Account**). Nucleus pulls your brackets and matches your replays to your sets.
+Open **Tracker → AI** and select **Link Patreon** to chat with Randall. Join the Patreon campaign as a free member for a limited amount of chat. Paid memberships include a monthly allowance. If you just joined, select **Check again** in the AI tab.
 
-![The Tournaments page](../img/08-tournaments.png)
+Ask a question in plain English, such as “How often do I win after losing the first stock?” Add and scan your replay folders in **Settings → Tracker → Replays**, then add any missing Slippi connect codes on **Replays**.
+
+The usage meter in chat history shows when your allowance refills. If you reach the session limit, restart Nucleus to continue.
+
+## Lucky Stats
+
+Open **Tracker → Lucky Stats → Me** for **My tournaments**. Use **Link start.gg** or **Settings → Account**
+to link your start.gg profile. Your placements, runs, brackets, set details and matched local Slippi replays
+are free and work without a Lucky Stats API key.
+
+To add ratings and standings, create a key through **Account Settings** in the **Connect Lucky Stats** card.
+Paste it into **API key**, click **Check key**, then search for your tag and select **This is me**.
+
+- **Me** shows your saved profile, Elo title, Player Class, Lucky Rank, mains, advanced stats and event totals.
+  Advanced stats show top-percent captions when Lucky Stats provides them. Use **View on Lucky Stats** to open
+  your profile for full history and premium analytics, or **Find an event** to check the top standings for your tag.
+- **Players** compares head-to-head records, win probabilities and projected Elo changes. Turn on
+  **Include online sets** to include those sets in the record. Tracker labels rating estimates and shows
+  a dash when odds are unavailable. Premium and Power User keys can look up several player IDs at once.
+- **Events** searches Lucky Stats for tournaments and shows standings, upset counts and sibling brackets.
+  Select a player in the standings to open their card. Opening an event in **My tournaments** takes you
+  to its bracket here. When a start.gg event ID or full event slug matches, standings and the bracket appear
+  together. Select a bracket set to see its details and any matched local replays.
+- **Region** opens your saved player's regional rankings and highlights your row. Choose a **PR season**
+  to see its published or provisional standings. Choose **Show 50** for a longer list or **View Lucky Stats region**
+  to open the full rankings on Lucky Stats. Use **View another region** to search by name and
+  **Back to my region** to return. If you have no saved player or public region, Region opens the search.
+- **Fantasy** lists contests by status and shows each pool and the API key owner's saved draft. Load the global
+  leaderboard or enter the ID of a league you belong to. For an open contest, choose **Enter on Lucky Stats**
+  or **Edit my draft on Lucky Stats** to open the draft in your browser.
+
+Player search, Compare, and standings show a picture when Lucky Stats supplies one and initials otherwise.
+
+The **LuckyStats.gg** badge in the top right opens the website. The header shows the last reported hourly and
+daily request counts. Use **Disconnect** to remove the saved key and profile from this computer. Reconnecting
+the same key during a rate-limit cooldown keeps the original retry time.
 
 ## Share
 

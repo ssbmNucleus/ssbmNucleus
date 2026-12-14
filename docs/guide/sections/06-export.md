@@ -22,19 +22,25 @@ and go to **Install → Export**. Expand **Name, description and cover** to set 
 
 Character skins can bring their portraits, stock icons and voices. Paired Ice Climbers skins,
 Pokémon Stadium skins with their four transformations, other stage skins, compatible effects and
-complete pause screens can also carry over. Custom fighters need confirmed C source in the Vault
-and a matching fighter kit and compiler in **Settings**. A supported custom fighter sound pack
-comes with the fighter. Use the game's **Mods** menu to switch installed mods. Open
+complete pause screens can also carry over. **Left out** shows how many custom fighters the export skipped.
+Their sounds and announcer calls stay in your project. Custom fighters still work in ISO builds.
+Use the game's **Mods** menu
+to switch installed mods. Open
 **Mods → Manage → Stages** to see a stage skin's Nucleus screenshot on the pedestal when one is
 available. A Stadium set shows its base skin's screenshot.
+
+Use **Replace** on a retail costume in the project to keep that color slot with the new look.
+Character select skips removed colors. Zelda and Sheik share the same removed colors. Teams
+keeps its team color slots, and a fighter with every retail color removed keeps Default.
+Online opponents and replay viewers see the retail costume for the slot you picked. Unlocked
+lists refused replacements and shared-model costumes with an unknown retail color under **Left out**.
 
 The export result and the Games card show **Left out** for project changes the game couldn't add,
 such as edited playlists, changed team colors, stage buttons, installed menu and HUD mods, code
 patches, and unsupported changes to stage, fighter and menu records. Nucleus uses the project's
 menu install records to detect edits to menu graphics that m-ex rebuilds when you save. The first
 export may take a few minutes while Nucleus prepares a clean project for comparison. **Changed** shows
-costumes that move to a different color slot and older fighter installs built from the Vault's
-current source.
+costumes that move to a different color slot.
 
 Export the project again to refresh the same card, even after moving or renaming it. Nucleus swaps
 in the new Mods catalog after a completed export. You can cancel until the final shelf save starts.

@@ -41,9 +41,8 @@ def _costume_zip(path):
 
 # ------------------------------------------------------------------ the 3D viewer's folders
 
-def test_the_start_sweeps_the_viewer_folders_an_earlier_run_left_and_keeps_a_live_viewers(scratch, tmp_path,
-                                                                                        monkeypatch):
-    monkeypatch.setattr(viewer_routes, '_made', set())
+def test_the_start_sweeps_the_viewer_folders_an_earlier_run_left_and_keeps_a_live_viewers(
+        scratch, tmp_path, monkeypatch, isolated_viewer_folders):
     # an earlier run's: the costume viewer's folder the build 4 smoke found, a vault editor's, a workbench copy
     earlier = ['viewer_w_0czxgc', 'viewer_vault_k2j4h6g8', 'viewer_checkpoint_e4rl1er8']
     for name in earlier:

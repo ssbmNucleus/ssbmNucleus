@@ -11,7 +11,8 @@ owns those modules, `electron/main.js` and `preload.js`.
    single-instance lock. Only the primary instance may run storage preparation.
 2. The storage host constructs `StorageLocationManager` from `electron/storage/storage-location.js` with
    `{bootstrapDir: app.getPath('userData'), defaultRoot: defaultDataRoot(),
-   migrate: createMigrationRunner({command, args, cwd, env}), onProgress}`.
+   migrate: createMigrationRunner({command, args, cwd, env}),
+   acquireLease: createLeaseRunner({command, args, cwd, env}), onProgress}`.
    Bootstrap remains in this stable profile; do not relocate Electron userData.
    `command/args/cwd` use the same backend executable selection as normal startup;
    development uses the Python command with `[absoluteMexApiPath]` as args.
@@ -27,10 +28,16 @@ owns those modules, `electron/main.js` and `preload.js`.
    reports `{phase, files?, bytes?}` to `onProgress`; expose progress in the
    startup window, which must not claim the backend has started yet.
 5. A preparation error blocks backend startup. Show its message and explicit
-   recovery actions: retry after reconnecting the drive; cancel the failed
-   pending move and use the retained current/original root; or use the previous
-   root (`rollback`) when available. Do not automatically fall back. Rollback is
-   startup-only and must not be exposed as a live root-switch operation. For
+   recovery actions: retry after reconnecting the drive, cancel the failed
+   pending move and use the retained current/original root, or use the previous
+   root (`rollback`) when available. **Use this folder** is available for an
+   identity mismatch at an existing writable active root with a valid marker and
+   ordinary `storage` and `projects` directories. Its confirmation shows the
+   path, latest activity from known files, and Vault skin and project counts.
+   After confirmation the manager takes the exclusive data-root lease,
+   rechecks the profile and marker, and updates the active identity. A scheduled
+   move stays scheduled during recovery and runs after the source is rechecked.
+   Recovery and rollback are startup-only. For
    failed copies, cancel then schedule a new empty destination for a future
    attempt. Partial stages and published-but-unselected copies are retained.
 
@@ -58,6 +65,9 @@ activation over stdin and awaits worker exit. Source/SQLite locks stay held
 through publication. Failure sends abort; host death closes stdin and releases
 locks without selecting or deleting data. Custom migration callbacks must
 implement this same lease lifetime when they run real data copies.
+For first use and identity recovery, `--storage-maintenance --lease-root ROOT`
+holds the same exclusive root lease until Electron finishes the profile write
+and closes stdin. Normal backend startup then takes its shared lifetime lease.
 Dispatch must occur after multiprocessing freeze support/safe streams but before
 Flask/core imports, including config. Core's package initializer imports config,
 so the maintenance module deliberately lives outside `core`.
@@ -84,7 +94,14 @@ consumer; SQLite locks and source rechecks provide additional protection.
 Known absolute references are rebased only when the referenced source entry was
 actually copied. Unknown arbitrary text/history is never string-replaced.
 The bootstrap pointer changes atomically after verified staging publication;
-selected roots carry a library identity marker. Source/destination overlap,
+selected roots carry a library identity marker. The worker writes an incomplete
+flag before copying and skips the source identity marker. Electron writes the
+new identity and clears the flag only after verification. Startup refuses both
+flagged roots and roots named `.nucleus-move-*`. A profile opening its default
+root for the first time preserves an existing marker and uses its identity.
+When needed, the manager writes a complete temporary marker and renames it
+under the exclusive lease, including on filesystems such as exFAT.
+Source/destination overlap,
 linked paths, unrelated destination contents, insufficient space and changed
 sources fail closed. No original data or partial stage is automatically deleted.
 

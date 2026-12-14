@@ -114,7 +114,7 @@ class Key:
         return {**feed, 'signature': {'algorithm': 'ed25519', 'value': base64.b64encode(value).decode()}}
 
     def source(self):
-        return client_feed.Source(client_feed.CLIENT_FEED_URL, self.public, 'https', client_feed.RELEASES_HOST,
+        return client_feed.Source(client_feed.CLIENT_FEED_URL, (self.public,), 'https', client_feed.RELEASES_HOST,
                                   443, client_feed.CLIENT_PATH_PREFIX, False)
 
 
@@ -193,11 +193,32 @@ def test_a_signature_whose_s_is_not_reduced_is_refused():
     assert ed25519.verify(public, b'', signature[:32] + s.to_bytes(32, 'little')) is False
 
 
-def test_the_embedded_key_is_the_app_update_key():
-    """One trust scheme: the client feed is checked with the key electron/updates/updater.js uses."""
-    pem = (APP / 'electron' / 'updates' / 'update-public-key.pem').read_text(encoding='ascii')
-    assert ed25519.public_key_from_pem(pem) == ed25519.public_key_from_pem(client_feed.PRODUCTION_PUBLIC_KEY_PEM)
-    assert client_feed.production_source().public_key == ed25519.public_key_from_pem(pem)
+def test_client_feed_uses_bundled_keys_during_rotation(tmp_path, monkeypatch):
+    current, next_key, unknown = Key(), Key(), Key()
+    keys_dir = tmp_path / 'electron' / 'updates'
+    keys_dir.mkdir(parents=True)
+    primary_path = keys_dir / 'update-public-key.pem'
+    next_path = keys_dir / 'update-public-key-next.pem'
+    primary_path.write_text(current.pem, encoding='ascii')
+    next_path.write_text(next_key.pem, encoding='ascii')
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
+
+    zip_bytes, sidecar_bytes, sidecar = make_release()
+    offer = make_feed(zip_bytes, sidecar_bytes, sidecar)
+    src = client_feed.source()
+    for key in (current, next_key):
+        assert client_feed.read_feed(encoded(key.sign(offer)), src).version == offer['version']
+    for feed in (unknown.sign(offer), {**next_key.sign(offer), 'version': '9.9.9'}):
+        with pytest.raises(client_feed.FeedError, match='not signed by Nucleus'):
+            client_feed.read_feed(encoded(feed), src)
+
+    primary_path.write_text(next_key.pem, encoding='ascii')
+    next_path.unlink()
+    src = client_feed.source()
+    with pytest.raises(client_feed.FeedError, match='not signed by Nucleus'):
+        client_feed.read_feed(encoded(current.sign(offer)), src)
+    assert client_feed.read_feed(encoded(next_key.sign(offer)), src).version == offer['version']
 
 
 def _function_from(path, name):
@@ -340,7 +361,7 @@ def test_a_test_feed_needs_loopback_and_a_key_and_never_in_a_packaged_build(tmp_
     good = {client_feed.TEST_FEED_ENV: 'http://127.0.0.1:8765/client/windows/latest.json',
             client_feed.TEST_KEY_ENV: str(pem)}
     src = client_feed.source(good)
-    assert src.test is True and src.public_key == key.public and src.port == 8765
+    assert src.test is True and src.public_keys == (key.public,) and src.port == 8765
     for url in ('https://127.0.0.1:8765/x.json', 'http://localhost:8765/x.json', 'http://127.0.0.2:8765/x.json',
                 'http://evil.example/x.json', 'http://127.0.0.1/x.json', 'http://u:p@127.0.0.1:8765/x.json'):
         assert client_feed.source({**good, client_feed.TEST_FEED_ENV: url}).test is False, url
@@ -348,6 +369,7 @@ def test_a_test_feed_needs_loopback_and_a_key_and_never_in_a_packaged_build(tmp_
     assert client_feed.source({client_feed.TEST_FEED_ENV: good[client_feed.TEST_FEED_ENV]}).test is False
     # A frozen (packaged) backend never reads either variable.
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(APP), raising=False)
     assert client_feed.source(good) == client_feed.production_source()
     # And a stand-in's own origin is the only one its feed may name.
     monkeypatch.delattr(sys, 'frozen')
@@ -446,7 +468,7 @@ def test_a_cancel_ends_the_download_at_once_while_the_server_sends_nothing(relea
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         port = server.server_address[1]
-        src = client_feed.Source(f'http://127.0.0.1:{port}/latest.json', Key().public, 'http', '127.0.0.1',
+        src = client_feed.Source(f'http://127.0.0.1:{port}/latest.json', (Key().public,), 'http', '127.0.0.1',
                                  port, '/', True)
         monkeypatch.setattr(client_feed.Fetcher, 'TIMEOUT', (5, 5))
         stop, stopped_at = threading.Event(), []
@@ -484,7 +506,7 @@ def test_a_read_can_close_the_socket_during_the_tls_handshake(cancel):
         listener.settimeout(3)
         port = listener.getsockname()[1]
         url = f'https://127.0.0.1:{port}/latest.json'
-        src = client_feed.Source(url, Key().public, 'https', '127.0.0.1', port, '/', True)
+        src = client_feed.Source(url, (Key().public,), 'https', '127.0.0.1', port, '/', True)
 
         def stall_handshake():
             peer, _ = listener.accept()

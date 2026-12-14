@@ -16,6 +16,26 @@ logger = logging.getLogger(__name__)
 # not a lock: the user can disable it in the Codes menu. Injected via `mexcli
 # add-code`, which skips if a code with the same name already exists -- enabled
 # OR disabled -- so a project whose codes.ini carries it disabled keeps it off.
+#
+# Slippi Nintendont's "Convenience: Tournament" (and "Friendlies") option adds
+# Stage Striking, a hook at 80259C40 in the stage-select think that, on the
+# SSS's 19th frame and on X, writes 512.0 to +0x38 of each locked or struck
+# stage's icon JObj, read from the vanilla icon table at 803F06D0. m-ex builds
+# its own stage icons and leaves every pointer in that table null, so on a
+# console the store goes to address 0x38 and the game dies with a DSI
+# (tracker #79: DAR 0x38 at 80193750, which is that store's place in
+# Nintendont's code list in the tournament-mode region; Dolphin maps the write
+# to physical 0x38 and carries on). Nintendont installs its codes once during
+# _start; m-ex loads codes.gct later, so this one-line write of the original
+# instruction (`cmplwi r0,0`) removes the hook before the SSS ever runs. On
+# Slippi Dolphin and on a console without that option the word is already the
+# original, so the write changes nothing.
+STAGE_STRIKING_HOOK = 0x80259C40
+STAGE_STRIKING_ORIGINAL = 0x28000000
+NINTENDONT_SSS_GUARD_HEADER = "Slippi Nintendont Stage Select Fix [SSBM Nucleus]"
+NINTENDONT_SSS_GUARD_SOURCE = (
+    f"{0x04000000 | (STAGE_STRIKING_HOOK & 0x01FFFFFF):08X} {STAGE_STRIKING_ORIGINAL:08X}")
+
 REQUIRED_GECKO_CODES = [
     ("Skip Slippi SSS [KELLZ]",
      "C20166B4 00000016\n"
@@ -64,7 +84,14 @@ REQUIRED_GECKO_CODES = [
      "BA810008 80010104\n"
      "38210100 7C0803A6\n"
      "7FC3F378 00000000"),
+    (NINTENDONT_SSS_GUARD_HEADER, NINTENDONT_SSS_GUARD_SOURCE),
 ]
+
+# What the Codes manager says under each default code (the header, lowercased).
+REQUIRED_CODE_NOTES = {
+    REQUIRED_GECKO_CODES[0][0].lower(): 'Needed for Slippi Dolphin',
+    NINTENDONT_SSS_GUARD_HEADER.lower(): 'Needed for Slippi Nintendont (console)',
+}
 
 
 # Codes a NEW project starts with, enabled. Unlike REQUIRED_GECKO_CODES these are

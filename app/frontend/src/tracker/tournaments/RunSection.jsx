@@ -26,7 +26,8 @@ function SetRow({ set, replays, onOpenSet }) {
         >
           ▶ {replays.length}
         </button>
-      ) : <span className="tg-watch tg-watch--none" />}
+      ) : <button type="button" className="tg-link tg-watch--none" onMouseEnter={playHoverSound}
+        onClick={() => { playSound('boop'); onOpenSet(set) }}>Details</button>}
     </div>
   )
 }
@@ -53,7 +54,7 @@ function lossQuality(run) {
 }
 
 // The hero: your latest (or selected) bracket run, set by set.
-export default function RunSection({ run, replayMap, onOpenSet, onBracket, bracketOpen }) {
+export default function RunSection({ run, replayMap, onOpenSet, onViewEvent }) {
   const ev = run.event
   const matched = run.sets.reduce((n, s) => n + (replayMap.get(s.id)?.length || 0), 0)
   const quality = lossQuality(run)
@@ -68,13 +69,13 @@ export default function RunSection({ run, replayMap, onOpenSet, onBracket, brack
           <span>{ev.name}</span>
         </div>
         <div className="tg-run-links">
-          <button
-            type="button" className={`tg-btn${bracketOpen ? ' tg-btn--active' : ''}`}
+          {onViewEvent && <button
+            type="button" className="tg-btn"
             onMouseEnter={playHoverSound}
-            onClick={() => { playSound('boop'); onBracket() }}
+            onClick={() => { playSound('boop'); onViewEvent() }}
           >
-            {bracketOpen ? 'hide bracket' : 'view bracket'}
-          </button>
+            View bracket
+          </button>}
           {ev.slug && (
             <button
               type="button" className="tg-link"

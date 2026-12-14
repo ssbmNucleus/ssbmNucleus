@@ -361,6 +361,7 @@ def check_setup_status():
         return jsonify({
             'success': True,
             **status,
+            'unlockedFighters': gates.enabled('unlocked_fighters'),
         })
     except Exception as e:
         logger.error(f"Setup status check error: {str(e)}", exc_info=True)

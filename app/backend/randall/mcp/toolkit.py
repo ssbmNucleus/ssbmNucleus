@@ -12,7 +12,8 @@ Instead the app forwards those two tools to a checkout the user sets up once (``
 * **Set up:** the call goes to a child process, ``<toolkit python> <toolkit>/tools/harness/harness_mcp.py`` over
   stdio, kept alive across calls (initialized once, restarted when it died), and its result comes back as it is.
   Only these two names are ever forwarded. The child gets the app's environment without its NUCLEUS_* settings
-  (data root, tokens) or a frozen Python's variables: it is a checkout with its own data, not this app.
+  (data root, tokens) or a frozen Python's variables: it is a checkout with its own data, not this app. The one
+  thing it is told is where the vanilla Melee disc is, when it records none (``share_vanilla_disc``).
 
 The folder is saved in ``<storage>/assistant/mcp.json`` once the person in the app's window allowed it
 (``window.confirm``): connecting it means running its Python, so the AI client's own approval prompt is not enough.
@@ -34,6 +35,7 @@ from pathlib import Path
 from core import config
 from core.child_env import child_environment
 from core.path_safety import NotLocalPath, is_network_path, local_path
+from shared.game_path_record import write_record
 
 from . import content, window
 from .toolkit_schemas import TOOLS as HARNESS_TOOLS
@@ -66,6 +68,7 @@ _PROBE = ('import importlib.util, json; '
 INIT_SECONDS = 180
 CALL_SECONDS = 4 * 3600
 PROTOCOL = '2025-06-18'
+VANILLA_RECORD = 'app/storage/vanilla_iso.json'     # where a checkout's own backend keeps its vanilla disc
 
 _log = logging.getLogger(__name__)
 
@@ -338,6 +341,25 @@ _child = None
 _child_lock = threading.Lock()
 
 
+def share_vanilla_disc(folder):
+    """Record this app's vanilla Melee disc in a toolkit that has none.
+
+    A port makes its project from the vanilla disc its checkout's backend records (``VANILLA_RECORD``, vanilla_refs),
+    and a toolkit checkout never runs the app that would record it: every port stopped at preflight ("the app has no
+    vanilla Melee disc recorded"), whatever game it read (Discord bug #147). A record already there, a cleared one
+    included, is left as it is."""
+    record = Path(folder) / VANILLA_RECORD
+    if record.exists():
+        return
+    from shared.vanilla_extract.vanilla_refs import known_vanilla_iso
+    iso = known_vanilla_iso()
+    if iso is not None:
+        try:
+            write_record(record, {'path': str(iso)})
+        except OSError as exc:
+            _log.warning('creation toolkit: could not record the vanilla disc in %s: %s', record, exc)
+
+
 def _running_child(report):
     """The child for ``report``'s folder, started (or restarted) when needed."""
     global _child
@@ -346,6 +368,7 @@ def _running_child(report):
             _child.stop()
             _child = None
         if _child is None:
+            share_vanilla_disc(report['path'])
             _child = _Child(report)
         return _child
 
@@ -387,7 +410,8 @@ def connect(arguments):
     allowed = window.confirm(
         'creation_toolkit', title='Connect a creation toolkit?',
         message=(f"Your AI asks to connect the creation toolkit in {report['path']}. Nucleus will run the Python in "
-                 f"that folder ({report['python']}) for native_port and stage_workbench. Allow it only for a "
+                 f"that folder ({report['python']}) for native_port and stage_workbench, and tell it where your "
+                 'vanilla Melee disc is. Allow it only for a '
                  'Nucleus checkout you set up yourself.'),
         detail={'path': report['path'], 'python': report['python']}, confirm_text='Allow',
         timeout=CONFIRM_SECONDS)

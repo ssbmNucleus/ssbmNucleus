@@ -140,7 +140,7 @@ def building_progress(report, *, start, span):
 def decode_patch(source_iso, patch, output, *, progress=None, should_stop=None):
     """Build `output` from the vanilla disc `source_iso` and an xdelta `patch`
     (xdelta3 -d -f -s), the one decode every "build this patch" path uses: Play in
-    Dolphin for a patch and a bundle, and adding one to Play's shelf (play/adding.py).
+    Dolphin for a patch and a bundle.
 
     xdelta3 is resolved by require_xdelta_exe, run from an argument list and owned
     (core/child_procs.py), so it ends with Nucleus. `progress(fraction)` hears how much

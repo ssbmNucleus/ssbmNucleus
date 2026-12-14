@@ -3,8 +3,8 @@
 `tests/backend/test_gates.py` covers the gate table. This covers the contract that
 matters on the second PC: what a packaged preview build actually puts in the
 backend's environment. The assistant ships in every package since 0.9.0.
-Since 0.10.0 the Windows stable manifest opens Play through releaseFeatures, and since
-0.10.1 the Linux one does too (macOS never).
+Stable manifests for Windows, Linux, and Apple silicon Macs on macOS 15 or later
+open Play through releaseFeatures.
 
 The review (`backend/artifacts/harness-experiment-20260922/ASTRA-INTEGRATION.md`)
 names four switches by hand. They are asserted literally here on purpose — a
@@ -99,9 +99,15 @@ def test_a_held_back_assistant_is_opened_by_a_preview_package_alone(monkeypatch)
 def test_a_package_without_feature_metadata_closes_packaged_off_gates():
     env = gates.policy_env(preview=False)
     assert set(env.values()) == {"0"}
-    # The Tracker coach and Combo Video stay off in every package.
-    assert env["NUCLEUS_RANDALL"] == "0" and env["NUCLEUS_COMBO_VIDEO"] == "0"
-    assert gates.preview_policy_env()["NUCLEUS_RANDALL"] == "0"
+    assert env["NUCLEUS_PLAY"] == "0"
+
+
+@pytest.mark.parametrize("name,env", [("randall", "NUCLEUS_RANDALL"),
+                                      ("combo_video", "NUCLEUS_COMBO_VIDEO")])
+def test_tracker_features_ship_without_feature_metadata(name, env):
+    assert gates.GATES[name].packaged_off is False
+    for preview in (False, True):
+        assert env not in gates.policy_env(preview=preview)
 
 
 def test_policy_env_covers_every_packaged_off_gate():
@@ -181,39 +187,84 @@ def test_play_opens_only_in_a_package_that_asks_for_it_by_name():
     for features in (None, "", "assistant", "display", "playground", "play-preview"):
         assert gates.policy_env(features=features)["NUCLEUS_PLAY"] == "0", features
     assert gates.policy_env(preview=True)["NUCLEUS_PLAY"] == "0"
-    # A Play test build opens Play and nothing else: the coach and the write paths stay shut.
+    # A Play test build adds Play to the default package policy.
     open_gates = {k for k, v in gates.policy_env(features="assistant,play").items() if v == "1"}
     assert open_gates == {"NUCLEUS_PLAY"}
     for key, value in REVIEW_PREVIEW_POLICY.items():
         assert gates.policy_env(features="play")[key] == value
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the Electron policy")
+def test_electron_checks_the_mac_it_runs_on():
+    import json
+    import subprocess
+
+    src = MAIN_JS.read_text(encoding="utf-8")
+    start = src.index("function packagedPreviewFeatures(")
+    end = src.index("// --- the Flask backend", start)
+    policy = src[start:end]
+    script = '''
+        const host = JSON.parse(process.argv[1]);
+        function run(arch, translated, version, isDev, releaseFeatures) {
+          const process = { platform: 'darwin', arch, getSystemVersion: () => version, env: {} };
+          const app = { runningUnderARM64Translation: translated, getVersion: () => '0.10.1' };
+          const require = () => ({ releaseFeatures, previewFeatures: isDev ? '' : host.preview });
+          const backendToken = 'test', uiApprovalKey = 'test';
+    ''' + policy + '''
+          return [backendEnvironment().NUCLEUS_PLAY !== '0', macPlayBlock];
+        }
+        console.log(JSON.stringify(host.cases.map(args => run(...args))));
+    '''
+    cases = [
+        ['arm64', False, '15.0', False, 'play'], ['arm64', False, '14.9', False, 'play'],
+        ['x64', False, '15.0', False, 'play'], ['x64', True, '15.0', False, 'play'],
+        ['arm64', False, '14.9', True, ''], ['arm64', False, '27.0', True, ''],
+    ]
+    run = subprocess.run(["node", "-e", script, json.dumps({"cases": cases, "preview": ""})],
+                         capture_output=True, text=True, timeout=60, check=True)
+    values = json.loads(run.stdout)
+    assert [enabled for enabled, _ in values] == [True, False, False, False, False, True]
+    assert "Rosetta" in values[3][1] and "natively" in values[3][1]
+    assert "playEnabled: backendEnvironment().NUCLEUS_PLAY !== '0'" in src
+    assert "playEnabled: rendererSecrets?.playEnabled" in MAIN_JS.with_name("preload.js").read_text(encoding="utf-8")
+
+
 # --------------------------------------------------------------------------
 # Play in stable builds
 # --------------------------------------------------------------------------
 
-def test_the_release_opens_play_on_windows_and_linux_only():
+def test_the_release_opens_play_on_supported_build_hosts():
     assert gates.PLAY_IN_STABLE is True
     assert gates.GATES["play"].packaged_off is True
-    assert gates.release_features("win32") == {"play"}
-    assert gates.release_features("linux") == {"play"}
-    assert gates.release_features("darwin") == set() and gates.release_features("freebsd14") == set()
-    # A stable Windows or Linux package then opens Play and nothing else.
-    for host in ("win32", "linux"):
-        env = gates.policy_env(release=gates.release_features(host))
+    for host in ("win32", "linux", "darwin"):
+        release = gates.release_features(host, machine="arm64", mac_version="15.0")
+        assert release == {"play"}
+        env = gates.policy_env(release=release)
         assert {k for k, v in env.items() if v == "1"} == {"NUCLEUS_PLAY"}
+        assert {"NUCLEUS_COMBO_VIDEO", "NUCLEUS_RANDALL"}.isdisjoint(env)
         for key, value in REVIEW_PREVIEW_POLICY.items():
             assert env[key] == value
-    # A macOS package opens nothing.
-    assert "1" not in gates.policy_env(release=gates.release_features("darwin")).values()
+    assert gates.release_features("freebsd14") == set()
 
 
 def test_play_ships_exactly_where_there_is_a_game_client():
     """The build hosts whose stable builds carry Play are the ones play/platforms.py has a client for."""
     from play import platforms
-    for host in ("win32", "linux", "darwin", "cygwin", "freebsd14"):
-        assert (host in gates.PLAY_PLATFORMS) is (platforms.for_system(host) is not None), host
-    assert {platforms.for_system(host).key for host in gates.PLAY_PLATFORMS} == {"windows-x86_64", "linux-x86_64"}
+    for host, machine, version in (("win32", "amd64", ""), ("linux", "x86_64", ""),
+                                   ("darwin", "arm64", "15.0"), ("darwin", "x86_64", "15.0"),
+                                   ("darwin", "arm64", "14.9"), ("cygwin", "x86_64", "")):
+        hardware = dict(machine=machine, mac_version=version)
+        assert bool(gates.release_features(host, **hardware)) is (platforms.for_system(host, **hardware) is not None)
+
+
+def test_build_macos_passes_the_play_gate_to_the_frontend_and_package_manifest():
+    src = (BUILD_BAT.parent / "build-macos.sh").read_text(encoding="utf-8")
+    assert src.index('ship_guard.py" gate play --stable') < src.index("npm run build")
+    assert src.index("export VITE_PLAY_PREVIEW=1") < src.index("npm run build")
+    assert "RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)" in src
+    assert '    ${RELEASE_FEATURES_OVERRIDE[@]+"${RELEASE_FEATURES_OVERRIDE[@]}"}' in src
+    spec = (BUILD_BAT.parent / "mex_backend.spec").read_text(encoding="utf-8")
+    assert "if GATE_SHIPS['play']:\n    hiddenimports += collect_submodules('play')" in spec
 
 
 def test_build_linux_writes_releaseFeatures_as_build_bat_does():
@@ -222,8 +273,6 @@ def test_build_linux_writes_releaseFeatures_as_build_bat_does():
     assert "RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)" in src
     packaging = next(line for line in src.splitlines() if "electron-builder --linux" in line)
     assert "RELEASE_FEATURES_OVERRIDE[@]" in packaging
-    # macOS writes none: its stable builds leave Play out.
-    assert "releaseFeatures" not in (BUILD_BAT.parent / "build-macos.sh").read_text(encoding="utf-8")
 
 
 def test_holding_play_back_reaches_every_layer(monkeypatch):
@@ -234,7 +283,7 @@ def test_holding_play_back_reaches_every_layer(monkeypatch):
     finally:
         sys.path.pop(0)
     monkeypatch.delenv("NUCLEUS_PREVIEW_FEATURES", raising=False)
-    assert ship_guard.gate_ships_in_stable("play") is (sys.platform in ("win32", "linux"))
+    assert ship_guard.gate_ships_in_stable("play") is bool(gates.release_features())
     real = ship_guard._gates_table
 
     def held_back():
@@ -295,6 +344,7 @@ def test_the_play_flag_is_dev_or_set_by_the_windows_build():
     expr = re.search(r"export const PLAY_ENABLED = (.+?)\n\n|export const PLAY_ENABLED = (.+)$", text, re.S)
     expr = (expr.group(1) or expr.group(2)) if expr else ""
     assert expr.startswith("(import.meta.env.DEV || PLAY_PREVIEW) && !SHIP_GATES"), expr
+    assert "window?.electron?.playEnabled !== false" in expr
     app = (NUCLEUS / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
     assert ("const loadPlay = (import.meta.env.DEV || import.meta.env.VITE_PLAY_PREVIEW === '1') "
             "&& PLAY_ENABLED") in app

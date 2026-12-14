@@ -6,7 +6,8 @@ import remarkGfm from 'remark-gfm'
 import { api, authenticatedFetch } from '../../shared/transport/api'
 import { backendMediaUrl } from '../../shared/config/config'
 import { readAssistantStream } from './stream'
-import { applyPendingInput, applyTurnProgress, mergeTranscript, orderedMessageParts, showWorkingBubble } from './transcript'
+import { applyPendingInput, applyTurnProgress, mergeTranscript, orderedMessageParts, repairTool, repairTranscript, showWorkingBubble } from './transcript'
+import ErrorBoundary from '../../shared/ui/ErrorBoundary'
 import { assistantAccess, lowUsageWarning } from './access'
 import { activityLabel, INTERMEDIATE_TOOLS } from './activity'
 import { DecisionCard, FailureNotice, ResultCard } from './TaskCards'
@@ -67,6 +68,33 @@ const NOT_IMPORTABLE = ['Ice Climbers']
 const keyOf = (item) => `${item.character}:${item.id}`
 const Markdown = ({ children }) => <ReactMarkdown remarkPlugins={[remarkGfm]}
   components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{children}</ReactMarkdown>
+// What the panel reads off the whole transcript (the workbench, the import's context, the website cards) is read
+// beside the render, outside any boundary: a reading that throws gives `fallback` instead of a blank window.
+const readSafely = (read, fallback) => {
+  try { return read() } catch (error) { console.error('[Randall] could not read this chat:', error); return fallback }
+}
+const EMPTY_WORKBENCH = workbenchState([])
+const EMPTY_STUDIO = studioContext([])
+// One turn that cannot be drawn: said in its place, the rest of the chat stays.
+const TurnFallback = () => <article className="coach-turn coach-turn--assistant">
+  <p className="assistant-error" role="alert">This part of the conversation could not be shown.</p>
+</article>
+
+// The whole conversation could not be drawn: the history beside it still works, and these say what to do.
+export function ChatFallback({ onNew, onDelete, onHistory, onRetry, deleting }) {
+  return <div className="assistant-chat-fallback" role="alert">
+    <strong>This conversation could not be shown.</strong>
+    <p>Something saved in it is damaged, possibly because the app closed while Randall was working. Your other chats
+      and your vault are fine.</p>
+    <div className="assistant-settings-actions">
+      <button type="button" className="assistant-secondary" onClick={onNew}>Start a new chat</button>
+      {onDelete && <button type="button" className="assistant-secondary" disabled={deleting} onClick={onDelete}>
+        {deleting ? 'Deleting…' : 'Delete this conversation'}</button>}
+      <button type="button" className="assistant-secondary" onClick={onHistory}>Open another chat</button>
+      <button type="button" className="assistant-secondary" onClick={onRetry}>Try again</button>
+    </div>
+  </div>
+}
 
 // Exported for ToolCard.test.js.
 export function ToolCard({ tool, selection, toggleSelection, onOpenVault, onOpenProject, onUndo, onDecision, onDownload, onDownloadMany, cards, account, busy, downloadBusy, directDownload, chatId, visible, liveGameTool, gameInPanel, onAsk, onActivation, studio }) {
@@ -202,9 +230,12 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
   const [messages, setMessages] = useState([])
   const liveGameTool = messages.flatMap(message => message.tools || []).filter(tool => tool.result?.game_test).at(-1)?.id
   // What Randall is making, shown beside the chat (not in the Texture Lab sidebar).
-  const workbench = useMemo(() => workbenchState(messages, liveGameTool), [messages, liveGameTool])
+  const workbench = useMemo(() => readSafely(() => workbenchState(messages, liveGameTool), EMPTY_WORKBENCH),
+    [messages, liveGameTool])
   // What the chat's model imports say beyond each reply: fighters, pictures by path.
-  const studio = useMemo(() => studioContext(messages), [messages])
+  const studio = useMemo(() => readSafely(() => studioContext(messages), EMPTY_STUDIO), [messages])
+  // The backend mended this chat when it opened it (store.repair): said once above the conversation.
+  const [repairedChat, setRepairedChat] = useState(false)
   const [workbenchOpen, setWorkbenchOpen] = useWorkbenchOpen()
   const inEditor = Boolean(editorBridge?.editor)
   const gameInPanel = workbench.game && workbenchOpen && !inEditor ? workbench.game : null
@@ -250,7 +281,7 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
   const downloadApproval = modalApproval?.website_mods?.length ? modalApproval : null
   const slippiApproval = modalApproval?.slippi_review ? modalApproval : null
   const [vaultPresence, setVaultPresence] = useState({})
-  const websiteCards = collectWebsiteCards(messages, vaultPresence)
+  const websiteCards = readSafely(() => collectWebsiteCards(messages, vaultPresence), new Map())
   const websitePostIds = [...websiteCards.keys()].sort((a, b) => a - b).join(',')
   const downloadRevision = messages.flatMap(message => (message.tools || []).filter(tool =>
     ['download_website_mod', 'download_website_mods'].includes(tool.name)).map(tool =>
@@ -330,13 +361,16 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
     }
   }
   const receiveChat = data => {
-    notifyProjectChanges(data.messages.flatMap(message => message.tools || []))
+    // Whatever a saved chat holds, the panel gets messages it can draw (transcript.repairTranscript).
+    const stored = repairTranscript(data.messages)
+    setRepairedChat(Boolean(data.repaired) || stored !== data.messages)
+    notifyProjectChanges(stored.flatMap(message => message.tools || []))
     const accepted = data.reply_run_id ? (data.pending_inputs || []).filter(item => item.mode === 'steer') : []
-    const incoming = [...data.messages, ...accepted.filter(item => !data.messages.some(message => message.id === item.id))
-      .map(item => ({ ...item, role: 'user', input_kind: 'steer' }))]
+    const incoming = repairTranscript([...stored, ...accepted.filter(item => !stored.some(message => message.id === item.id))
+      .map(item => ({ ...item, role: 'user', input_kind: 'steer' }))])
     setMessages(previous => mergeTranscript(previous, incoming, streamingMessage.current))
     const active = Boolean(data.active_run_id || controller.current)
-    const downloading = Boolean(data.download_run_ids?.length || data.messages.some(message =>
+    const downloading = Boolean(data.download_run_ids?.length || stored.some(message =>
       message.tools?.some(tool => ['download_website_mod', 'download_website_mods'].includes(tool.name) && ['running', 'awaiting_approval'].includes(tool.status))))
     downloadRef.current = downloading; setDownloadBusy(downloading)
     busyRef.current = active; setBusy(active); setRecovering(Boolean(data.active_run_id))
@@ -351,7 +385,7 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
     try {
       const data = await api.get(`${ROOT}/chats/${id}`)
       if (version !== loadVersion.current) return
-      setChatId(id); remember(id); receiveChat(data); setTask(taskOf(data, data.messages)); setSelection([]); setAttachedFiles([]); setShowHistory(false)
+      setChatId(id); remember(id); receiveChat(data); setTask(taskOf(data, repairTranscript(data.messages))); setSelection([]); setAttachedFiles([]); setShowHistory(false)
       setStartPick(null)
       follow.current = true
     } catch (err) {
@@ -567,20 +601,23 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
         } else if (event.type === 'inputs_changed') {
           setPendingInputs(event.pending_inputs || [])
         } else if (event.type === 'turn_done') {
-          updateAnswer(event.message.id, () => event.message)
+          updateAnswer(event.message.id, message => repairTranscript([event.message])[0] || message)
         } else if (event.type === 'turn_progress') {
           updateAnswer(event.message_id, message => applyTurnProgress(message, event))
         } else if (event.type === 'delta') {
-          updateStreamAnswer(message => ({ ...message, content: message.content + event.content }))
+          updateStreamAnswer(message => ({ ...message, content: (message.content || '') + (event.content || '') }))
         } else if (event.type === 'tool_start') {
-          updateStreamAnswer(message => ({ ...message, tools: [...message.tools, event.tool] }))
+          const tool = repairTool(event.tool)
+          if (tool) updateStreamAnswer(message => ({ ...message, tools: [...(message.tools || []), tool] }))
         } else if (['tool_result', 'approval_requested', 'approval_update'].includes(event.type)) {
-          updateStreamAnswer(message => ({ ...message, tools: message.tools.map(t => t.id === event.tool.id ? event.tool : t) }))
-          if (event.tool.result?.action_id || event.tool.result?.vault_changed) onRefresh()
-          publishSkinCheckpoint(event.tool.result)
-          notifyProjectChanges([event.tool])
+          const tool = repairTool(event.tool)
+          if (!tool) return
+          updateStreamAnswer(message => ({ ...message, tools: (message.tools || []).map(t => t.id === tool.id ? tool : t) }))
+          if (tool.result?.action_id || tool.result?.vault_changed) onRefresh()
+          publishSkinCheckpoint(tool.result)
+          notifyProjectChanges([tool])
         } else if (event.type === 'done') {
-          updateStreamAnswer(() => event.message)
+          updateStreamAnswer(message => repairTranscript([event.message])[0] || message)
         }
       })
     } catch (err) {
@@ -657,7 +694,7 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
     if (busyRef.current || uploading || changingInputRef.current) return
     ++loadVersion.current; setLoadingChat(false); setChatId(null); remember(null)
     setMessages([]); setSelection([]); setAttachedFiles([]); setError(''); setDraft(nextDraft); setTask(nextTask); setShowHistory(false); setShowSettings(false)
-    setStartPick(null)
+    setStartPick(null); setRepairedChat(false)
     setPendingInputs([]); setReplyRunId(null); setResumeInput(null); inputRetry.current = null
     inputRef.current?.focus()
   }
@@ -746,8 +783,19 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
         }}>
           {/* An empty chat has nothing here: its greeting and starting points sit
               around the composer, in the middle of the page (Composer `start`). */}
+          {/* A chat that cannot be drawn shows what to do instead of blanking the window (issue 110): one turn
+              in its own place (TurnFallback), anything else as the whole conversation (ChatFallback). The
+              history sidebar and the message bar sit outside, so another chat can be opened or this one deleted. */}
+          <ErrorBoundary name="chat" resetKey={chatId} fallback={(_, retry) => <ChatFallback onNew={() => newChat()}
+            onDelete={chatId ? () => deleteChat({ id: chatId }) : null} deleting={deletingChat === chatId}
+            onHistory={() => setShowHistory(true)} onRetry={retry} />}>
+          {repairedChat && !loadingChat && <p className="assistant-muted assistant-repaired-note" role="status">
+            Some of this conversation could not be read back as it was saved, so a few steps may be left out or
+            shown as failed. You can keep chatting.</p>}
           {loadingChat ? <div className="app-panel-loading" role="status"><HexagonLoader size={72} decorative /><p>Loading conversation…</p></div>
-            : messages.map((message, index) => <Fragment key={message.id || index}><article className={`coach-turn coach-turn--${message.role}`}>
+            : messages.map((message, index) => <Fragment key={message.id || index}>
+            <ErrorBoundary name="turn" resetKey={message} fallback={() => <TurnFallback />}>
+            <article className={`coach-turn coach-turn--${message.role}`}>
             {message.role === 'assistant' && <RandallIdentity />}
             {message.role === 'user' && message.input_kind === 'steer' && <div className="steered-tag">↳ steered</div>}
             {message.role === 'user' && contextNotes(message.context).map(note => <small key={note} className="randall-sent-note">{note}</small>)}
@@ -793,10 +841,12 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
                 followUp={followUpFor(task, terminalReceipt(task, message))} onFollowUp={text => { setDraft(text); inputRef.current?.focus() }} />}
             </>
           })()}
+          </ErrorBoundary>
           </Fragment>)}
           <QueuedPrompts items={pendingInputs.filter(item => !replyRunId || item.mode !== 'steer')} running={Boolean(replyRunId)} disabled={changingInput || uploading || loadingChat || !access.ready}
             onEdit={editPending} onRemove={id => changePending(id)} onClear={() => batchPending(pendingInputs, 'clear')}
             onSend={items => batchPending(items, 'send')} />
+          </ErrorBoundary>
         </div>
         <Composer start={startScreen} tasks={tasks} ready={statusSettled} starters={STARTERS}
           task={task} locked={taskLocked} picker={picker} pick={startPick}
@@ -840,7 +890,10 @@ export default function AssistantPanel({ visible, context, account, vaultMetadat
             onChange={event => { attachFiles(event.target.files); event.target.value = '' }} />
         </Composer>
       </div>
-      {!inEditor && <WorkbenchPanel state={workbench} visible={visible} open={workbenchOpen} onOpenChange={setWorkbenchOpen}
-        gameTool={gameTool} chatId={chatId} onAttach={attachExisting} />}
+      {/* The workbench beside the chat: one that cannot be drawn is left out, the chat stays. */}
+      {!inEditor && <ErrorBoundary name="workbench" resetKey={chatId} fallback={() => null}>
+        <WorkbenchPanel state={workbench} visible={visible} open={workbenchOpen} onOpenChange={setWorkbenchOpen}
+          gameTool={gameTool} chatId={chatId} onAttach={attachExisting} />
+      </ErrorBoundary>}
   </ChatLayout>
 }

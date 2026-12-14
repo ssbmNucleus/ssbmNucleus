@@ -536,14 +536,14 @@ export const SHOTS = [
     const slug = process.env.GUIDE_STARTGG_SLUG || "";
     if (slug) {
       await h.page.evaluate((v) => localStorage.setItem("nucleus.startgg.slug", v), slug);
-      // Tournaments may already be mounted behind its tab and reads the slug on
+      // My tournaments reads the linked start.gg slug on
       // mount. Reload so a one-shot capture reliably sees the seeded profile.
       await h.page.reload();
       await h.page.waitForSelector(".app-tabs", { timeout: 60000 });
       await h.sleep(1500);
       await tracker(h);
     }
-    await h.tab("Tournaments");
+    await h.tab("Lucky Stats");
     await h.sleep(slug ? 6000 : 0);
     await h.shot("08-tournaments", { settle: 2500 });
   } },

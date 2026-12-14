@@ -198,7 +198,7 @@ def patch_matrix_colors(data, new_color=None, color_format="RGBY", vanilla_color
     return bytes(result)
 
 
-def patch_shine_color_slots(dat_path, type_config, modifications):
+def patch_shine_color_slots(dat_path, type_config, modifications, *, vanilla_path=None):
     """Write shine colors by vanilla vertex identity, independent of current hue.
 
     Matching current colors loses the distinction between edge/fill or the
@@ -216,7 +216,7 @@ def patch_shine_color_slots(dat_path, type_config, modifications):
         raise ValueError('Shine colors must contain exactly two RGBY bytes')
     if not selected:
         return 0
-    ref = ensure_vanilla_ref(type_config['target_file'])
+    ref = vanilla_path or ensure_vanilla_ref(type_config['target_file'])
     if not ref:
         raise ValueError('A vanilla reference is required to identify shine color slots')
     vanilla_data = Path(ref).read_bytes()

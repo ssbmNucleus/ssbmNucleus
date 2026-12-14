@@ -1,8 +1,23 @@
 """
 Extra types configuration for character-specific mods.
 Each extra type defines editable properties that modify specific dat file offsets.
-Python mirror of frontend config with additional patching information.
+Source registry for patching and the generated frontend Extras data.
 """
+
+def _rgb_at(start):
+    return {"start": start, "size": 3, "format": "RGB"}
+
+
+def _rgb_offsets(offsets):
+    return {"format": "RGB", "offsets": offsets}
+
+
+def _rgb_pair(primary, secondary):
+    return [
+        {"id": "color1", "name": "Primary", "description": primary, "format": "RGB"},
+        {"id": "color2", "name": "Secondary", "description": secondary, "format": "RGB"},
+    ]
+
 
 # Extra type definitions per character
 # NOTE: Offsets are character-specific - do not copy between characters
@@ -18,8 +33,8 @@ EXTRA_TYPES = {
             "target_file": "EfCaData.dat",
             "offsets": {
                 # 07 07 07 04 block at 0x202EC: two RGB tip colors
-                "color1": {"start": 0x202F0, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x202F4, "size": 3, "format": "RGB"},
+                "color1": _rgb_at(0x202F0),
+                "color2": _rgb_at(0x202F4),
                 # Lens-flare extending lines (0x22E30 is an 07 07 07 07
                 # variant; colors still at marker+4/+8). The _c1/_c2 suffixes
                 # make DualColorEditorModal fan the two pickers out to these.
@@ -29,8 +44,8 @@ EXTRA_TYPES = {
                                 0x23160, 0x2322C, 0x232F8, 0x233C4, 0x23490]
                 },
                 # 42_48 material diffuse slots (RGB only; alpha byte kept)
-                "flare_small_c1": {"start": 0x22D0C, "size": 3, "format": "RGB"},
-                "flare_big_c1": {"start": 0x235D0, "size": 3, "format": "RGB"},
+                "flare_small_c1": _rgb_at(0x22D0C),
+                "flare_big_c1": _rgb_at(0x235D0),
                 # CF particle scripts (color at marker+2)
                 "smoke": {"format": "CF", "offsets": [0x918, 0x925, 0x956]},
                 "trail_smoke": {"format": "CF", "offsets": [0x1D8, 0x1E5, 0x216]},
@@ -48,10 +63,9 @@ EXTRA_TYPES = {
                 "wing_smoke": "FEFFE1",
                 "dots": "FF051A"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Main punch fire color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Punch fire secondary color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Main punch fire color",
+                "Punch fire secondary color")
         },
         {
             # NEW 2026-07 from the reference 🔴 list; every offset verified by
@@ -72,9 +86,9 @@ EXTRA_TYPES = {
             "description": "Falcon Kick fire, trail smoke, and spark colors",
             "target_file": "EfCaData.dat",
             "offsets": {
-                "color1": {"start": 0x1DE04, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x1DE08, "size": 3, "format": "RGB"},
-                "front_c1": {"format": "RGB", "offsets": [0x6AF, 0x6B6]},
+                "color1": _rgb_at(0x1DE04),
+                "color2": _rgb_at(0x1DE08),
+                "front_c1": _rgb_offsets([0x6AF, 0x6B6]),
                 "trail_c1": {"format": "RGB",
                              "offsets": [0x12F, 0x149, 0x159, 0x16C, 0x17C,
                                          0x58F, 0x5A9, 0x5B9, 0x5CC, 0x5DC,
@@ -97,10 +111,9 @@ EXTRA_TYPES = {
                 "dots_c1": "FF290C",
                 "dots_c2": "FFFF82"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Kick fire core and trail color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Glow halo and trail fade color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Kick fire core and trail color",
+                "Glow halo and trail fade color")
         },
         {
             # NEW 2026-07, same provenance as falcon_kick. 07 07 07 04 marker
@@ -127,17 +140,17 @@ EXTRA_TYPES = {
             "description": "Raptor Boost fist flare and hit fire/smoke colors",
             "target_file": "EfCaData.dat",
             "offsets": {
-                "color1": {"start": 0x24B78, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x24B7C, "size": 3, "format": "RGB"},
+                "color1": _rgb_at(0x24B78),
+                "color2": _rgb_at(0x24B7C),
                 "hit_smoke_c1": {"format": "RGB",
                                  "offsets": [0x76F, 0x77F, 0x78F, 0x79F,
                                              0x8A0, 0x8AE, 0x8BC]},
                 "hit_smoke_c2": {"format": "RGB",
                                  "offsets": [0x776, 0x786, 0x796, 0x7A6,
                                              0x8A7, 0x8B5, 0x8C3]},
-                "hit_dots_c1": {"format": "RGB", "offsets": [0x82C, 0x83C]},
-                "hit_dots_c2": {"format": "RGB", "offsets": [0x833, 0x843]},
-                "hit_mat_c1": {"format": "RGB", "offsets": [0x25440]}
+                "hit_dots_c1": _rgb_offsets([0x82C, 0x83C]),
+                "hit_dots_c2": _rgb_offsets([0x833, 0x843]),
+                "hit_mat_c1": _rgb_offsets([0x25440])
             },
             "vanilla": {
                 "color1": "F9FFB2",     # pale-yellow flare core
@@ -148,10 +161,9 @@ EXTRA_TYPES = {
                 "hit_dots_c2": "FFFF82",
                 "hit_mat_c1": "808080"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Fist flare core and hit fire color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Flare glow and hit smoke fade color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Fist flare core and hit fire color",
+                "Flare glow and hit smoke fade color")
         },
         {
             # Audit 2026-07: the dominant Falcon Punch fire (bird body, wing
@@ -329,17 +341,16 @@ EXTRA_TYPES = {
             "sharedWith": ["Young Link"],
             "owner": "Link",
             "offsets": {
-                "color1": {"start": 0x5510, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x5514, "size": 3, "format": "RGB"}
+                "color1": _rgb_at(0x5510),
+                "color2": _rgb_at(0x5514)
             },
             "vanilla": {
                 "color1": "FFFFFF",
                 "color2": "0000FF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Up-B trail bright core", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Up-B trail tint/glow", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Up-B trail bright core",
+                "Up-B trail tint/glow")
         }
     ],
     "Peach": [
@@ -397,17 +408,16 @@ EXTRA_TYPES = {
             # entry below.
             # 07 07 07 04 format at 0xC354
             "offsets": {
-                "color1": {"start": 0xC358, "size": 3, "format": "RGB"},
-                "color2": {"start": 0xC35C, "size": 3, "format": "RGB"}
+                "color1": _rgb_at(0xC358),
+                "color2": _rgb_at(0xC35C)
             },
             "vanilla": {
                 "color1": "FFFFFF",  # White
                 "color2": "FFFF00"   # Yellow
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Main bolt color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Bolt glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Main bolt color",
+                "Bolt glow color")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/pikachu.md
@@ -426,15 +436,15 @@ EXTRA_TYPES = {
             "description": "Aerial neutral-B thunder jolt starburst and lens-flare colors",
             "target_file": "EfPkData.dat",
             "offsets": {
-                "jolt_air_mid_c1": {"format": "RGB", "offsets": [0x168]},
-                "jolt_air_mid_c2": {"format": "RGB", "offsets": [0x16F]},
-                "jolt_air_outerflare_c1": {"format": "RGB", "offsets": [0x1D0]},
-                "jolt_air_outerflare_c2": {"format": "RGB", "offsets": [0x1D7]},
-                "jolt_air_midflare_c1": {"format": "RGB", "offsets": [0x238]},
-                "jolt_air_midflare_c2": {"format": "RGB", "offsets": [0x23F]},
-                "jolt_air_innerborder_c1": {"format": "RGB", "offsets": [0x2A0]},
-                "jolt_air_innerborder_c2": {"format": "RGB", "offsets": [0x2A7]},
-                "jolt_air_innertri_c1": {"format": "RGB", "offsets": [0x2AD]}
+                "jolt_air_mid_c1": _rgb_offsets([0x168]),
+                "jolt_air_mid_c2": _rgb_offsets([0x16F]),
+                "jolt_air_outerflare_c1": _rgb_offsets([0x1D0]),
+                "jolt_air_outerflare_c2": _rgb_offsets([0x1D7]),
+                "jolt_air_midflare_c1": _rgb_offsets([0x238]),
+                "jolt_air_midflare_c2": _rgb_offsets([0x23F]),
+                "jolt_air_innerborder_c1": _rgb_offsets([0x2A0]),
+                "jolt_air_innerborder_c2": _rgb_offsets([0x2A7]),
+                "jolt_air_innertri_c1": _rgb_offsets([0x2AD])
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -449,10 +459,9 @@ EXTRA_TYPES = {
                 "jolt_air_innerborder_c2": "FB9E14",
                 "jolt_air_innertri_c1": "FFFFFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Starburst core and inner triangle color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Outer/mid lens-flare glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Starburst core and inner triangle color",
+                "Outer/mid lens-flare glow color")
         },
         {
             # WIRE 2026-07-02, same mission as pikachu_thunder_jolt_air.
@@ -468,15 +477,15 @@ EXTRA_TYPES = {
             "description": "Grounded neutral-B thunder jolt traveling bolt colors",
             "target_file": "PlPk.dat",
             "offsets": {
-                "jolt_gnd_a_c1": {"format": "RGB", "offsets": [0x14E00]},
-                "jolt_gnd_a_c2": {"format": "RGB", "offsets": [0x14E04]},
-                "jolt_gnd_b_c1": {"format": "RGB", "offsets": [0x14ECC]},
-                "jolt_gnd_b_c2": {"format": "RGB", "offsets": [0x14ED0]},
-                "jolt_gnd_c_c1": {"format": "RGB", "offsets": [0x14F98]},
-                "jolt_gnd_c_c2": {"format": "RGB", "offsets": [0x14F9C]},
-                "jolt_gnd_d_c1": {"format": "RGB", "offsets": [0x15064]},
-                "jolt_gnd_d_c2": {"format": "RGB", "offsets": [0x15068]},
-                "jolt_gnd_head_c1": {"format": "RGB", "offsets": [0x151F4]}
+                "jolt_gnd_a_c1": _rgb_offsets([0x14E00]),
+                "jolt_gnd_a_c2": _rgb_offsets([0x14E04]),
+                "jolt_gnd_b_c1": _rgb_offsets([0x14ECC]),
+                "jolt_gnd_b_c2": _rgb_offsets([0x14ED0]),
+                "jolt_gnd_c_c1": _rgb_offsets([0x14F98]),
+                "jolt_gnd_c_c2": _rgb_offsets([0x14F9C]),
+                "jolt_gnd_d_c1": _rgb_offsets([0x15064]),
+                "jolt_gnd_d_c2": _rgb_offsets([0x15068]),
+                "jolt_gnd_head_c1": _rgb_offsets([0x151F4])
             },
             "vanilla": {
                 "color1": "B2E5FF",
@@ -491,10 +500,9 @@ EXTRA_TYPES = {
                 "jolt_gnd_d_c2": "0000FF",
                 "jolt_gnd_head_c1": "004CFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Traveling bolt core and spawn head color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Traveling bolt glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Traveling bolt core and spawn head color",
+                "Traveling bolt glow color")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/pikachu.md.
@@ -509,14 +517,14 @@ EXTRA_TYPES = {
             "description": "Forward smash electric arc and ball colors",
             "target_file": "EfPkData.dat",
             "offsets": {
-                "fsmash_pre_c1": {"format": "RGB", "offsets": [0x148E0]},
-                "fsmash_pre_c2": {"format": "RGB", "offsets": [0x148E4]},
-                "fsmash_aura1_c1": {"format": "RGB", "offsets": [0x14C84]},
-                "fsmash_aura1_c2": {"format": "RGB", "offsets": [0x14C88]},
-                "fsmash_aura2_c1": {"format": "RGB", "offsets": [0x14D50]},
-                "fsmash_aura2_c2": {"format": "RGB", "offsets": [0x14D54]},
-                "fsmash_ball_c1": {"format": "RGB", "offsets": [0x14E10]},
-                "fsmash_ball_c2": {"format": "RGB", "offsets": [0x14E14]}
+                "fsmash_pre_c1": _rgb_offsets([0x148E0]),
+                "fsmash_pre_c2": _rgb_offsets([0x148E4]),
+                "fsmash_aura1_c1": _rgb_offsets([0x14C84]),
+                "fsmash_aura1_c2": _rgb_offsets([0x14C88]),
+                "fsmash_aura2_c1": _rgb_offsets([0x14D50]),
+                "fsmash_aura2_c2": _rgb_offsets([0x14D54]),
+                "fsmash_ball_c1": _rgb_offsets([0x14E10]),
+                "fsmash_ball_c2": _rgb_offsets([0x14E14])
             },
             "vanilla": {
                 "color1": "CCE5FF",
@@ -530,10 +538,9 @@ EXTRA_TYPES = {
                 "fsmash_ball_c1": "FFFFFF",
                 "fsmash_ball_c2": "004CFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Arc core and ball color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Arc glow and ball glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Arc core and ball color",
+                "Arc glow and ball glow color")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/efcodata.md §6b
@@ -606,65 +613,65 @@ EXTRA_TYPES = {
             "owner": "Pikachu",
             "offsets": {
                 # script 0 (5 records: 1 primary + 4 additional)
-                "elec_s0_a_c1": {"format": "RGB", "offsets": [0xDC5]},
-                "elec_s0_b_c2": {"format": "RGB", "offsets": [0xDDB]},
-                "elec_s0_c_c2": {"format": "RGB", "offsets": [0xDF1]},
-                "elec_s0_d_c2": {"format": "RGB", "offsets": [0xE0F]},
-                "elec_s0_e_c2": {"format": "RGB", "offsets": [0xE1D]},
+                "elec_s0_a_c1": _rgb_offsets([0xDC5]),
+                "elec_s0_b_c2": _rgb_offsets([0xDDB]),
+                "elec_s0_c_c2": _rgb_offsets([0xDF1]),
+                "elec_s0_d_c2": _rgb_offsets([0xE0F]),
+                "elec_s0_e_c2": _rgb_offsets([0xE1D]),
                 # script 1
-                "elec_s1_c1": {"format": "RGB", "offsets": [0xEAD]},
+                "elec_s1_c1": _rgb_offsets([0xEAD]),
                 # script 13 (4 records: 1 primary + 3 additional)
-                "elec_s13_a_c1": {"format": "RGB", "offsets": [0x1384]},
-                "elec_s13_b_c2": {"format": "RGB", "offsets": [0x13AB]},
-                "elec_s13_c_c2": {"format": "RGB", "offsets": [0x13BA]},
-                "elec_s13_d_c2": {"format": "RGB", "offsets": [0x13D7]},
+                "elec_s13_a_c1": _rgb_offsets([0x1384]),
+                "elec_s13_b_c2": _rgb_offsets([0x13AB]),
+                "elec_s13_c_c2": _rgb_offsets([0x13BA]),
+                "elec_s13_d_c2": _rgb_offsets([0x13D7]),
                 # script 14
-                "elec_s14_c1": {"format": "RGB", "offsets": [0x1425]},
+                "elec_s14_c1": _rgb_offsets([0x1425]),
                 # script 16
-                "elec_s16_c1": {"format": "RGB", "offsets": [0x14F5]},
+                "elec_s16_c1": _rgb_offsets([0x14F5]),
                 # script 17
-                "elec_s17_c1": {"format": "RGB", "offsets": [0x1560]},
+                "elec_s17_c1": _rgb_offsets([0x1560]),
                 # script 18
-                "elec_s18_c1": {"format": "RGB", "offsets": [0x15BA]},
+                "elec_s18_c1": _rgb_offsets([0x15BA]),
                 # script 19
-                "elec_s19_c1": {"format": "RGB", "offsets": [0x1609]},
+                "elec_s19_c1": _rgb_offsets([0x1609]),
                 # script 29 (2 records)
-                "elec_s29_a_c1": {"format": "RGB", "offsets": [0x1C17]},
-                "elec_s29_b_c2": {"format": "RGB", "offsets": [0x1C24]},
+                "elec_s29_a_c1": _rgb_offsets([0x1C17]),
+                "elec_s29_b_c2": _rgb_offsets([0x1C24]),
                 # script 30 (2 records)
-                "elec_s30_a_c1": {"format": "RGB", "offsets": [0x1C8D]},
-                "elec_s30_b_c2": {"format": "RGB", "offsets": [0x1C9A]},
+                "elec_s30_a_c1": _rgb_offsets([0x1C8D]),
+                "elec_s30_b_c2": _rgb_offsets([0x1C9A]),
                 # script 31
-                "elec_s31_c1": {"format": "RGB", "offsets": [0x1CFF]},
+                "elec_s31_c1": _rgb_offsets([0x1CFF]),
                 # script 73
-                "elec_s73_c1": {"format": "RGB", "offsets": [0x2F15]},
+                "elec_s73_c1": _rgb_offsets([0x2F15]),
                 # script 161
-                "elec_s161_c1": {"format": "RGB", "offsets": [0x5550]},
+                "elec_s161_c1": _rgb_offsets([0x5550]),
                 # script 162
-                "elec_s162_c1": {"format": "RGB", "offsets": [0x55B1]},
+                "elec_s162_c1": _rgb_offsets([0x55B1]),
                 # script 268 (2 records)
-                "elec_s268_a_c1": {"format": "RGB", "offsets": [0x854E]},
-                "elec_s268_b_c2": {"format": "RGB", "offsets": [0x855B]},
+                "elec_s268_a_c1": _rgb_offsets([0x854E]),
+                "elec_s268_b_c2": _rgb_offsets([0x855B]),
                 # script 269
-                "elec_s269_c1": {"format": "RGB", "offsets": [0x85B6]},
+                "elec_s269_c1": _rgb_offsets([0x85B6]),
                 # script 270
-                "elec_s270_c1": {"format": "RGB", "offsets": [0x860E]},
+                "elec_s270_c1": _rgb_offsets([0x860E]),
                 # script 306
-                "elec_s306_c1": {"format": "RGB", "offsets": [0x9779]},
+                "elec_s306_c1": _rgb_offsets([0x9779]),
                 # script 332
-                "elec_s332_c1": {"format": "RGB", "offsets": [0xA1DD]},
+                "elec_s332_c1": _rgb_offsets([0xA1DD]),
                 # script 423
-                "elec_s423_c1": {"format": "RGB", "offsets": [0xCDB7]},
+                "elec_s423_c1": _rgb_offsets([0xCDB7]),
                 # script 424
-                "elec_s424_c1": {"format": "RGB", "offsets": [0xCE18]},
+                "elec_s424_c1": _rgb_offsets([0xCE18]),
                 # script 425
-                "elec_s425_c1": {"format": "RGB", "offsets": [0xCE84]},
+                "elec_s425_c1": _rgb_offsets([0xCE84]),
                 # script 426
-                "elec_s426_c1": {"format": "RGB", "offsets": [0xCEEF]},
+                "elec_s426_c1": _rgb_offsets([0xCEEF]),
                 # script 448
-                "elec_s448_c1": {"format": "RGB", "offsets": [0xD87D]},
+                "elec_s448_c1": _rgb_offsets([0xD87D]),
                 # script 537
-                "elec_s537_c1": {"format": "RGB", "offsets": [0x10019]}
+                "elec_s537_c1": _rgb_offsets([0x10019])
             },
             "vanilla": {
                 "color1": "FFF305",
@@ -705,10 +712,9 @@ EXTRA_TYPES = {
                 "elec_s448_c1": "0E07D9",
                 "elec_s537_c1": "70F6FF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Electric spark burst color (every script's primary record)", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Additional spark records in the multi-record scripts", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Electric spark burst color (every script's primary record)",
+                "Additional spark records in the multi-record scripts")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/efcodata.md §6b.
@@ -748,9 +754,9 @@ EXTRA_TYPES = {
             # grayscale-family ambient tones so sharing one picker is a
             # faithful grouping, not a lossy one.
             "offsets": {
-                "jolt_spark_a_c1": {"format": "RGB", "offsets": [0x391A]},
-                "jolt_spark_a_c2": {"format": "RGB", "offsets": [0x3921]},
-                "jolt_spark_b_c2": {"format": "RGB", "offsets": [0x3930]}
+                "jolt_spark_a_c1": _rgb_offsets([0x391A]),
+                "jolt_spark_a_c2": _rgb_offsets([0x3921]),
+                "jolt_spark_b_c2": _rgb_offsets([0x3930])
             },
             "vanilla": {
                 "color1": "EAE7E9",
@@ -759,10 +765,9 @@ EXTRA_TYPES = {
                 "jolt_spark_a_c2": "6E6E6E",
                 "jolt_spark_b_c2": "575757"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Cheek spark core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Cheek spark ambient/glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Cheek spark core color",
+                "Cheek spark ambient/glow color")
         }
     ],
     "Pichu": [
@@ -774,17 +779,16 @@ EXTRA_TYPES = {
             "format": "07_07_07",
             # Same 07 07 07 04 block as Pikachu's, at Pichu's own offset 0xBF14
             "offsets": {
-                "color1": {"start": 0xBF18, "size": 3, "format": "RGB"},
-                "color2": {"start": 0xBF1C, "size": 3, "format": "RGB"}
+                "color1": _rgb_at(0xBF18),
+                "color2": _rgb_at(0xBF1C)
             },
             "vanilla": {
                 "color1": "FFFFFF",  # White
                 "color2": "FFFF00"   # Yellow
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Main bolt color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Bolt glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Main bolt color",
+                "Bolt glow color")
         }
     ],
     "Ness": [
@@ -807,20 +811,20 @@ EXTRA_TYPES = {
             "description": "Down-B PSI Magnet absorb aura core and glow colors",
             "target_file": "EfNsData.dat",
             "offsets": {
-                "psimag_a_c1": {"format": "RGB", "offsets": [0x163B8]},
-                "psimag_a_c2": {"format": "RGB", "offsets": [0x163BC]},
-                "psimag_b_c1": {"format": "RGB", "offsets": [0x16478]},
-                "psimag_b_c2": {"format": "RGB", "offsets": [0x1647C]},
-                "psimag_c_c1": {"format": "RGB", "offsets": [0x16538]},
-                "psimag_c_c2": {"format": "RGB", "offsets": [0x1653C]},
-                "psimag_d_c1": {"format": "RGB", "offsets": [0x165F8]},
-                "psimag_d_c2": {"format": "RGB", "offsets": [0x165FC]},
-                "psimag_e_c1": {"format": "RGB", "offsets": [0x166B8]},
-                "psimag_e_c2": {"format": "RGB", "offsets": [0x166BC]},
-                "psimag_f_c1": {"format": "RGB", "offsets": [0x16778]},
-                "psimag_f_c2": {"format": "RGB", "offsets": [0x1677C]},
-                "psimag_g_c1": {"format": "RGB", "offsets": [0x16838]},
-                "psimag_g_c2": {"format": "RGB", "offsets": [0x1683C]}
+                "psimag_a_c1": _rgb_offsets([0x163B8]),
+                "psimag_a_c2": _rgb_offsets([0x163BC]),
+                "psimag_b_c1": _rgb_offsets([0x16478]),
+                "psimag_b_c2": _rgb_offsets([0x1647C]),
+                "psimag_c_c1": _rgb_offsets([0x16538]),
+                "psimag_c_c2": _rgb_offsets([0x1653C]),
+                "psimag_d_c1": _rgb_offsets([0x165F8]),
+                "psimag_d_c2": _rgb_offsets([0x165FC]),
+                "psimag_e_c1": _rgb_offsets([0x166B8]),
+                "psimag_e_c2": _rgb_offsets([0x166BC]),
+                "psimag_f_c1": _rgb_offsets([0x16778]),
+                "psimag_f_c2": _rgb_offsets([0x1677C]),
+                "psimag_g_c1": _rgb_offsets([0x16838]),
+                "psimag_g_c2": _rgb_offsets([0x1683C])
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -840,10 +844,9 @@ EXTRA_TYPES = {
                 "psimag_g_c1": "FFFFFF",
                 "psimag_g_c2": "007FFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Absorb aura bright core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Absorb aura electric-blue arc glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Absorb aura bright core color",
+                "Absorb aura electric-blue arc glow color")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/ness.md. PK
@@ -865,16 +868,16 @@ EXTRA_TYPES = {
             "description": "Up-B PK Thunder ball flare and tail/bolt colors",
             "target_file": "PlNs.dat",
             "offsets": {
-                "tip_c1": {"format": "RGB", "offsets": [0x2403C]},
-                "tail1_c1": {"format": "RGB", "offsets": [0x2C3FC]},
-                "tail2_c1": {"format": "RGB", "offsets": [0x2C77C]},
-                "tail_main_c1": {"format": "RGB", "offsets": [0x2CAFC]},
-                "ball_flare1_c2": {"format": "RGB", "offsets": [0x2D3D0]},
-                "ball_flare2_c2": {"format": "RGB", "offsets": [0x2D530]},
-                "lightning1_c1": {"format": "RGB", "offsets": [0x2D5F0]},
-                "lightning2_c1": {"format": "RGB", "offsets": [0x2D6B0]},
-                "lightning3_c1": {"format": "RGB", "offsets": [0x2D770]},
-                "lightning4_c1": {"format": "RGB", "offsets": [0x2D830]}
+                "tip_c1": _rgb_offsets([0x2403C]),
+                "tail1_c1": _rgb_offsets([0x2C3FC]),
+                "tail2_c1": _rgb_offsets([0x2C77C]),
+                "tail_main_c1": _rgb_offsets([0x2CAFC]),
+                "ball_flare1_c2": _rgb_offsets([0x2D3D0]),
+                "ball_flare2_c2": _rgb_offsets([0x2D530]),
+                "lightning1_c1": _rgb_offsets([0x2D5F0]),
+                "lightning2_c1": _rgb_offsets([0x2D6B0]),
+                "lightning3_c1": _rgb_offsets([0x2D770]),
+                "lightning4_c1": _rgb_offsets([0x2D830])
             },
             "vanilla": {
                 "color1": "004CFF",
@@ -926,12 +929,12 @@ EXTRA_TYPES = {
             "description": "Side-B PK Fire pillar's hit-ring and aura accent colors (the orange fire body itself is texture)",
             "target_file": "PlNs.dat",
             "offsets": {
-                "pillar_ring_in_c1": {"format": "RGB", "offsets": [0x11A90]},
-                "pillar_ring_in_c2": {"format": "RGB", "offsets": [0x11A94]},
-                "pillar_aura_c1": {"format": "RGB", "offsets": [0x11B5C]},
-                "pillar_aura_c2": {"format": "RGB", "offsets": [0x11B60]},
-                "pillar_ring_out_c1": {"format": "RGB", "offsets": [0x11DFC]},
-                "pillar_ring_out_c2": {"format": "RGB", "offsets": [0x11E00]}
+                "pillar_ring_in_c1": _rgb_offsets([0x11A90]),
+                "pillar_ring_in_c2": _rgb_offsets([0x11A94]),
+                "pillar_aura_c1": _rgb_offsets([0x11B5C]),
+                "pillar_aura_c2": _rgb_offsets([0x11B60]),
+                "pillar_ring_out_c1": _rgb_offsets([0x11DFC]),
+                "pillar_ring_out_c2": _rgb_offsets([0x11E00])
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -966,10 +969,10 @@ EXTRA_TYPES = {
             # out from the same two pickers via the _c1/_c2 suffixes
             # (DualColorEditorModal convention, like falcon_punch).
             "offsets": {
-                "color1": {"start": 0x100B0, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x100B4, "size": 3, "format": "RGB"},
-                "charge_c1": {"start": 0x105D0, "size": 3, "format": "RGB"},
-                "charge_c2": {"start": 0x105D4, "size": 3, "format": "RGB"},
+                "color1": _rgb_at(0x100B0),
+                "color2": _rgb_at(0x100B4),
+                "charge_c1": _rgb_at(0x105D0),
+                "charge_c2": _rgb_at(0x105D4),
                 "bolts_c1": {"format": "RGB",
                              "offsets": [0x102D0, 0x10390, 0x10450, 0x10510]},
                 "bolts_c2": {"format": "RGB",
@@ -983,10 +986,9 @@ EXTRA_TYPES = {
                 "bolts_c1": "FFFFFF",
                 "bolts_c2": "007FFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Center flash and bolt color (charging + thrown)", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Inner glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Center flash and bolt color (charging + thrown)",
+                "Inner glow color")
         },
         {
             # Up-smash (Galaxy Force) swirl colors -- EfMtData 07 07 07 04
@@ -999,17 +1001,16 @@ EXTRA_TYPES = {
             "target_file": "EfMtData.dat",
             "format": "direct_rgb",
             "offsets": {
-                "color1": {"start": 0xC758, "size": 3, "format": "RGB"},
-                "color2": {"start": 0xC75C, "size": 3, "format": "RGB"}
+                "color1": _rgb_at(0xC758),
+                "color2": _rgb_at(0xC75C)
             },
             "vanilla": {
                 "color1": "6600CC",  # Purple
                 "color2": "000000"   # Black
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Main swirl color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Swirl secondary color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Main swirl color",
+                "Swirl secondary color")
         }
     ],
     "Fox": [
@@ -1214,10 +1215,10 @@ EXTRA_TYPES = {
             "description": "Fox's rising flame puffs and thin wisps while charging Firefox. Uses a common-bank effect triggered by Fox's charge.",
             "target_file": "EfCoData.dat",
             "offsets": {
-                "flame_c1": {"format": "RGB", "offsets": [0x93C4, 0x93D1, 0x93ED, 0x93FA]},
-                "flame_c2": {"format": "RGB", "offsets": [0x93CB, 0x93D8, 0x93F4, 0x9401]},
-                "wisp_c1": {"format": "RGB", "offsets": [0x945A, 0x9467, 0x947A]},
-                "wisp_c2": {"format": "RGB", "offsets": [0x9461, 0x946E, 0x9481]},
+                "flame_c1": _rgb_offsets([0x93C4, 0x93D1, 0x93ED, 0x93FA]),
+                "flame_c2": _rgb_offsets([0x93CB, 0x93D8, 0x93F4, 0x9401]),
+                "wisp_c1": _rgb_offsets([0x945A, 0x9467, 0x947A]),
+                "wisp_c2": _rgb_offsets([0x9461, 0x946E, 0x9481]),
             },
             "vanilla": {
                 "flame_c1": "FEF3A0", "flame_c2": "FC885A",
@@ -1329,8 +1330,8 @@ EXTRA_TYPES = {
             "sharedWith": ["Falco"],
             "owner": "Fox",
             "offsets": {
-                "color1": {"start": 0x1D2FC, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x1D300, "size": 3, "format": "RGB"},
+                "color1": _rgb_at(0x1D2FC),
+                "color2": _rgb_at(0x1D300),
                 # FObj trackType bytes -- 00 disables the flash animation so
                 # the static colors above take effect (required; verified
                 # in-game 2026-07: with these left vanilla, custom colors do
@@ -1416,12 +1417,12 @@ EXTRA_TYPES = {
             "owner": "Fox",
             "offsets": {
                 # s11 -- leading connect spark
-                "finisher_lead_c1": {"format": "RGB", "offsets": [0x12AF]},
+                "finisher_lead_c1": _rgb_offsets([0x12AF]),
                 # s15 -- electric burst body (2 records)
-                "finisher_burst_a_c2": {"format": "RGB", "offsets": [0x148D]},
-                "finisher_burst_b_c2": {"format": "RGB", "offsets": [0x14A1]},
+                "finisher_burst_a_c2": _rgb_offsets([0x148D]),
+                "finisher_burst_b_c2": _rgb_offsets([0x14A1]),
                 # s91 -- cyan flash
-                "finisher_flash_c2": {"format": "RGB", "offsets": [0x376F]}
+                "finisher_flash_c2": _rgb_offsets([0x376F])
             },
             "vanilla": {
                 "color1": "0554FF",
@@ -1431,10 +1432,9 @@ EXTRA_TYPES = {
                 "finisher_burst_b_c2": "0509FF",
                 "finisher_flash_c2": "75DBEB"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Leading connect spark (s11)", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Electric burst body + cyan flash (s15/s91)", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Leading connect spark (s11)",
+                "Electric burst body + cyan flash (s15/s91)")
         },
         {
             # WIRE 2026-07-10 from research/docs-research/effect-maps/common-shield.md.
@@ -1517,10 +1517,9 @@ EXTRA_TYPES = {
                 "warm_swirl_c1": "FFFF8A",
                 "warm_swirl_c2": "FF4C00"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Swirl and arc cores", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Swirl and arc outer glow", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Swirl and arc cores",
+                "Swirl and arc outer glow")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/samus.md. Missile
@@ -1540,10 +1539,10 @@ EXTRA_TYPES = {
             "description": "Side-B missile contrail smoke and launch back-blast colors",
             "target_file": "EfSsData.dat",
             "offsets": {
-                "contrail_c1": {"format": "RGB", "offsets": [0x470, 0x47D]},
-                "contrail_c2": {"format": "RGB", "offsets": [0x477, 0x484]},
-                "backblast_c1": {"format": "RGB", "offsets": [0x61F, 0x62D]},
-                "backblast_c2": {"format": "RGB", "offsets": [0x626, 0x634]}
+                "contrail_c1": _rgb_offsets([0x470, 0x47D]),
+                "contrail_c2": _rgb_offsets([0x477, 0x484]),
+                "backblast_c1": _rgb_offsets([0x61F, 0x62D]),
+                "backblast_c2": _rgb_offsets([0x626, 0x634])
             },
             "vanilla": {
                 "color1": "C27742",
@@ -1553,10 +1552,9 @@ EXTRA_TYPES = {
                 "backblast_c1": "D3ABA1",
                 "backblast_c2": "51231F"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Contrail smoke and back-blast puff core", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Contrail and back-blast sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Contrail smoke and back-blast puff core",
+                "Contrail and back-blast sustained tint")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/samus.md. Neutral-B
@@ -1571,8 +1569,8 @@ EXTRA_TYPES = {
             "description": "Neutral-B charging spark needle colors",
             "target_file": "EfSsData.dat",
             "offsets": {
-                "needles_c1": {"start": 0x2E9, "size": 3, "format": "RGB"},
-                "needles_c2": {"start": 0x2F0, "size": 3, "format": "RGB"}
+                "needles_c1": _rgb_at(0x2E9),
+                "needles_c2": _rgb_at(0x2F0)
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -1580,10 +1578,9 @@ EXTRA_TYPES = {
                 "needles_c1": "FFFFFF",
                 "needles_c2": "090087"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Radiating charge spark-needle lines", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Needle secondary tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Radiating charge spark-needle lines",
+                "Needle secondary tint")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/samus.md
@@ -1651,9 +1648,9 @@ EXTRA_TYPES = {
             "description": "Neutral-B fireball body and aura color",
             "target_file": "PlLg.dat",
             "offsets": {
-                "fb_aura_42_c1": {"format": "RGB", "offsets": [0xF42C]},
-                "fb_aura_07_c1": {"format": "RGB", "offsets": [0xF3BC]},
-                "fb_body_42_c1": {"format": "RGB", "offsets": [0xF4CC]}
+                "fb_aura_42_c1": _rgb_offsets([0xF42C]),
+                "fb_aura_07_c1": _rgb_offsets([0xF3BC]),
+                "fb_body_42_c1": _rgb_offsets([0xF4CC])
             },
             "vanilla": {
                 "color1": "00FF00",
@@ -1686,22 +1683,22 @@ EXTRA_TYPES = {
                                     "offsets": [0x186, 0x194, 0x1A7, 0x1B4]},
                 "fb_smoke_s1_c2": {"format": "RGB",
                                     "offsets": [0x18D, 0x19B, 0x1AE, 0x1BB]},
-                "fb_smoke_s0a_c1": {"format": "RGB", "offsets": [0xFF]},
-                "fb_smoke_s0a_c2": {"format": "RGB", "offsets": [0x106]},
-                "fb_smoke_s0b_c1": {"format": "RGB", "offsets": [0x10C]},
-                "fb_smoke_s0b_c2": {"format": "RGB", "offsets": [0x113]},
-                "fb_smoke_s3_c1": {"format": "RGB", "offsets": [0x26D]},
-                "fb_smoke_s3_c2": {"format": "RGB", "offsets": [0x281]},
-                "fb_smoke_s4_c1": {"format": "RGB", "offsets": [0x2DD]},
-                "fb_smoke_s4_c2": {"format": "RGB", "offsets": [0x2F1]},
-                "fb_dust_s5_c1": {"format": "RGB", "offsets": [0x352]},
-                "fb_dust_s5_c2": {"format": "RGB", "offsets": [0x372]},
-                "fb_particle_s6_c1": {"format": "RGB", "offsets": [0x3FE]},
-                "fb_particle_s6_c2": {"format": "RGB", "offsets": [0x40E]},
-                "hand_ring_42_c1": {"format": "RGB", "offsets": [0x11260]},
-                "hand_ring_42_c2": {"format": "RGB", "offsets": [0x11264]},
-                "hand_ring_07_c1": {"format": "RGB", "offsets": [0x111F0]},
-                "hand_ring_07_c2": {"format": "RGB", "offsets": [0x111F4]}
+                "fb_smoke_s0a_c1": _rgb_offsets([0xFF]),
+                "fb_smoke_s0a_c2": _rgb_offsets([0x106]),
+                "fb_smoke_s0b_c1": _rgb_offsets([0x10C]),
+                "fb_smoke_s0b_c2": _rgb_offsets([0x113]),
+                "fb_smoke_s3_c1": _rgb_offsets([0x26D]),
+                "fb_smoke_s3_c2": _rgb_offsets([0x281]),
+                "fb_smoke_s4_c1": _rgb_offsets([0x2DD]),
+                "fb_smoke_s4_c2": _rgb_offsets([0x2F1]),
+                "fb_dust_s5_c1": _rgb_offsets([0x352]),
+                "fb_dust_s5_c2": _rgb_offsets([0x372]),
+                "fb_particle_s6_c1": _rgb_offsets([0x3FE]),
+                "fb_particle_s6_c2": _rgb_offsets([0x40E]),
+                "hand_ring_42_c1": _rgb_offsets([0x11260]),
+                "hand_ring_42_c2": _rgb_offsets([0x11264]),
+                "hand_ring_07_c1": _rgb_offsets([0x111F0]),
+                "hand_ring_07_c2": _rgb_offsets([0x111F4])
             },
             "vanilla": {
                 "color1": "93A394",
@@ -1725,10 +1722,9 @@ EXTRA_TYPES = {
                 "hand_ring_07_c1": "CCFFE5",
                 "hand_ring_07_c2": "19B200"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Hand-spawn smoke puff and hand ring core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Smoke sustained tint and hand ring glow", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Hand-spawn smoke puff and hand ring core color",
+                "Smoke sustained tint and hand ring glow")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/luigi.md. Down-B
@@ -1751,26 +1747,26 @@ EXTRA_TYPES = {
                 # force col1==col2). Same technique as falcon_kick's
                 # top-level color1/color2. Spec's "col1/col2 off" ARE the
                 # marker+4/marker+8 byte positions already (marker = col1-4).
-                "torn_outer_c1": {"start": 0x11A80, "size": 3, "format": "RGB"},
-                "torn_outer_c2": {"start": 0x11A84, "size": 3, "format": "RGB"},
-                "torn_upper_c1": {"start": 0x11B4C, "size": 3, "format": "RGB"},
-                "torn_upper_c2": {"start": 0x11B50, "size": 3, "format": "RGB"},
-                "torn_inner1_c1": {"start": 0x11C18, "size": 3, "format": "RGB"},
-                "torn_inner1_c2": {"start": 0x11C1C, "size": 3, "format": "RGB"},
-                "torn_inner2_c1": {"start": 0x11CE4, "size": 3, "format": "RGB"},
-                "torn_inner2_c2": {"start": 0x11CE8, "size": 3, "format": "RGB"},
-                "torn_under_c1": {"start": 0x11DB0, "size": 3, "format": "RGB"},
-                "torn_under_c2": {"start": 0x11DB4, "size": 3, "format": "RGB"},
-                "torn_outer_fin_c1": {"format": "RGB", "offsets": [0x11AF0]},
-                "torn_outer_fin_c2": {"format": "RGB", "offsets": [0x11AF4]},
-                "torn_fin_c1": {"format": "RGB", "offsets": [0x11BBC]},
-                "torn_fin_c2": {"format": "RGB", "offsets": [0x11BC0]},
-                "torn_fin_s1_c1": {"format": "RGB", "offsets": [0x11C88]},
-                "torn_fin_s1_c2": {"format": "RGB", "offsets": [0x11C8C]},
-                "torn_fin_s2_c1": {"format": "RGB", "offsets": [0x11D54]},
-                "torn_fin_s2_c2": {"format": "RGB", "offsets": [0x11D58]},
-                "torn_below_c1": {"format": "RGB", "offsets": [0x11E20]},
-                "torn_below_c2": {"format": "RGB", "offsets": [0x11E24]}
+                "torn_outer_c1": _rgb_at(0x11A80),
+                "torn_outer_c2": _rgb_at(0x11A84),
+                "torn_upper_c1": _rgb_at(0x11B4C),
+                "torn_upper_c2": _rgb_at(0x11B50),
+                "torn_inner1_c1": _rgb_at(0x11C18),
+                "torn_inner1_c2": _rgb_at(0x11C1C),
+                "torn_inner2_c1": _rgb_at(0x11CE4),
+                "torn_inner2_c2": _rgb_at(0x11CE8),
+                "torn_under_c1": _rgb_at(0x11DB0),
+                "torn_under_c2": _rgb_at(0x11DB4),
+                "torn_outer_fin_c1": _rgb_offsets([0x11AF0]),
+                "torn_outer_fin_c2": _rgb_offsets([0x11AF4]),
+                "torn_fin_c1": _rgb_offsets([0x11BBC]),
+                "torn_fin_c2": _rgb_offsets([0x11BC0]),
+                "torn_fin_s1_c1": _rgb_offsets([0x11C88]),
+                "torn_fin_s1_c2": _rgb_offsets([0x11C8C]),
+                "torn_fin_s2_c1": _rgb_offsets([0x11D54]),
+                "torn_fin_s2_c2": _rgb_offsets([0x11D58]),
+                "torn_below_c1": _rgb_offsets([0x11E20]),
+                "torn_below_c2": _rgb_offsets([0x11E24])
             },
             "vanilla": {
                 "color1": "FFFFB2",
@@ -1796,10 +1792,9 @@ EXTRA_TYPES = {
                 "torn_below_c1": "FFFFE3",
                 "torn_below_c2": "FFFFFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Tornado swirl and finish ring core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Tornado glow and finish ring highlight", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Tornado swirl and finish ring core color",
+                "Tornado glow and finish ring highlight")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/luigi.md
@@ -1823,8 +1818,8 @@ EXTRA_TYPES = {
             "description": "On-hit melee contact flash inner burst color",
             "target_file": "EfLgData.dat",
             "offsets": {
-                "hitspark_s11_c1": {"format": "RGB", "offsets": [0x60A]},
-                "hitspark_s11_c2": {"format": "RGB", "offsets": [0x611]}
+                "hitspark_s11_c1": _rgb_offsets([0x60A]),
+                "hitspark_s11_c2": _rgb_offsets([0x611])
             },
             "vanilla": {
                 "color1": "B5F6FF",
@@ -1832,10 +1827,9 @@ EXTRA_TYPES = {
                 "hitspark_s11_c1": "B5F6FF",
                 "hitspark_s11_c2": "0C17D7"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Contact-flash inner burst core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Contact-flash inner burst glow color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Contact-flash inner burst core color",
+                "Contact-flash inner burst glow color")
         }
     ],
     "Mario": [
@@ -1866,39 +1860,39 @@ EXTRA_TYPES = {
             "description": "Neutral-B fireball smoke, trail, particle, and hand-ring colors",
             "target_file": "EfMrData.dat",
             "offsets": {
-                "hand_smoke_a_c1": {"format": "RGB", "offsets": [0x162]},
-                "hand_smoke_a_c2": {"format": "RGB", "offsets": [0x169]},
-                "hand_smoke_b_c1": {"format": "RGB", "offsets": [0x177]},
-                "hand_smoke_b_c2": {"format": "RGB", "offsets": [0x17E]},
-                "hand_smoke_c_c1": {"format": "RGB", "offsets": [0x184]},
-                "hand_smoke_c_c2": {"format": "RGB", "offsets": [0x18B]},
-                "trailing_fire_a_c1": {"format": "RGB", "offsets": [0x20C]},
-                "trailing_fire_a_c2": {"format": "RGB", "offsets": [0x213]},
-                "trailing_fire_b_c1": {"format": "RGB", "offsets": [0x21F]},
-                "trailing_fire_b_c2": {"format": "RGB", "offsets": [0x226]},
-                "trailing_fire_c_c1": {"format": "RGB", "offsets": [0x22C]},
-                "trailing_fire_c_c2": {"format": "RGB", "offsets": [0x233]},
-                "ball_particles_a_c1": {"format": "RGB", "offsets": [0x2E5]},
-                "ball_particles_a_c2": {"format": "RGB", "offsets": [0x2EC]},
-                "ball_particles_b_c1": {"format": "RGB", "offsets": [0x2F2]},
-                "ball_particles_b_c2": {"format": "RGB", "offsets": [0x2F9]},
-                "ball_particles_c_c1": {"format": "RGB", "offsets": [0x355]},
-                "ball_particles_c_c2": {"format": "RGB", "offsets": [0x35C]},
-                "ball_particles_d_c1": {"format": "RGB", "offsets": [0x362]},
-                "ball_particles_d_c2": {"format": "RGB", "offsets": [0x369]},
-                "landing_dust_a_c1": {"format": "RGB", "offsets": [0x3CA]},
-                "landing_dust_a_c2": {"format": "RGB", "offsets": [0x3D1]},
-                "landing_dust_b_c1": {"format": "RGB", "offsets": [0x3DD]},
-                "landing_dust_b_c2": {"format": "RGB", "offsets": [0x3E4]},
-                "landing_dust_c_c1": {"format": "RGB", "offsets": [0x3EA]},
-                "landing_dust_c_c2": {"format": "RGB", "offsets": [0x3F1]},
-                "square_particles_a_c1": {"format": "RGB", "offsets": [0x476]},
-                "square_particles_a_c2": {"format": "RGB", "offsets": [0x47D]},
-                "square_particles_b_c1": {"format": "RGB", "offsets": [0x486]},
-                "square_particles_b_c2": {"format": "RGB", "offsets": [0x48D]},
-                "hand_ring_07_c1": {"format": "RGB", "offsets": [0x11AF8]},
-                "hand_ring_07_c2": {"format": "RGB", "offsets": [0x11AFC]},
-                "hand_ring_42_c1": {"format": "RGB", "offsets": [0x11B68]}
+                "hand_smoke_a_c1": _rgb_offsets([0x162]),
+                "hand_smoke_a_c2": _rgb_offsets([0x169]),
+                "hand_smoke_b_c1": _rgb_offsets([0x177]),
+                "hand_smoke_b_c2": _rgb_offsets([0x17E]),
+                "hand_smoke_c_c1": _rgb_offsets([0x184]),
+                "hand_smoke_c_c2": _rgb_offsets([0x18B]),
+                "trailing_fire_a_c1": _rgb_offsets([0x20C]),
+                "trailing_fire_a_c2": _rgb_offsets([0x213]),
+                "trailing_fire_b_c1": _rgb_offsets([0x21F]),
+                "trailing_fire_b_c2": _rgb_offsets([0x226]),
+                "trailing_fire_c_c1": _rgb_offsets([0x22C]),
+                "trailing_fire_c_c2": _rgb_offsets([0x233]),
+                "ball_particles_a_c1": _rgb_offsets([0x2E5]),
+                "ball_particles_a_c2": _rgb_offsets([0x2EC]),
+                "ball_particles_b_c1": _rgb_offsets([0x2F2]),
+                "ball_particles_b_c2": _rgb_offsets([0x2F9]),
+                "ball_particles_c_c1": _rgb_offsets([0x355]),
+                "ball_particles_c_c2": _rgb_offsets([0x35C]),
+                "ball_particles_d_c1": _rgb_offsets([0x362]),
+                "ball_particles_d_c2": _rgb_offsets([0x369]),
+                "landing_dust_a_c1": _rgb_offsets([0x3CA]),
+                "landing_dust_a_c2": _rgb_offsets([0x3D1]),
+                "landing_dust_b_c1": _rgb_offsets([0x3DD]),
+                "landing_dust_b_c2": _rgb_offsets([0x3E4]),
+                "landing_dust_c_c1": _rgb_offsets([0x3EA]),
+                "landing_dust_c_c2": _rgb_offsets([0x3F1]),
+                "square_particles_a_c1": _rgb_offsets([0x476]),
+                "square_particles_a_c2": _rgb_offsets([0x47D]),
+                "square_particles_b_c1": _rgb_offsets([0x486]),
+                "square_particles_b_c2": _rgb_offsets([0x48D]),
+                "hand_ring_07_c1": _rgb_offsets([0x11AF8]),
+                "hand_ring_07_c2": _rgb_offsets([0x11AFC]),
+                "hand_ring_42_c1": _rgb_offsets([0x11B68])
             },
             "vanilla": {
                 "color1": "FFA217",
@@ -1937,10 +1931,9 @@ EXTRA_TYPES = {
                 "hand_ring_07_c2": "FF6600",
                 "hand_ring_42_c1": "FFFF99"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Fireball smoke/trail/particle core color and hand ring", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Fireball sustained tint / glow", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Fireball smoke/trail/particle core color and hand ring",
+                "Fireball sustained tint / glow")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/mario.md. Fireball
@@ -1960,10 +1953,10 @@ EXTRA_TYPES = {
             "description": "Fireball glow halo and body material color",
             "target_file": "PlMr.dat",
             "offsets": {
-                "aura_07_c1": {"format": "RGB", "offsets": [0xFA44]},
-                "aura_07_c2": {"format": "RGB", "offsets": [0xFA48]},
-                "aura_42_c1": {"format": "RGB", "offsets": [0xFAB4]},
-                "body_42_c1": {"format": "RGB", "offsets": [0xFB54]}
+                "aura_07_c1": _rgb_offsets([0xFA44]),
+                "aura_07_c2": _rgb_offsets([0xFA48]),
+                "aura_42_c1": _rgb_offsets([0xFAB4]),
+                "body_42_c1": _rgb_offsets([0xFB54])
             },
             "vanilla": {
                 "color1": "FF6600",
@@ -1973,10 +1966,9 @@ EXTRA_TYPES = {
                 "aura_42_c1": "FF4C00",
                 "body_42_c1": "FFFFFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Aura glow halo core and body material color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Aura glow halo outer tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Aura glow halo core and body material color",
+                "Aura glow halo outer tint")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/mario.md. Side-B
@@ -2003,11 +1995,11 @@ EXTRA_TYPES = {
             "sharedWith": ["Dr. Mario"],
             "owner": "Mario",
             "offsets": {
-                "sparkle_a_c1": {"format": "RGB", "offsets": [0x4E0]},
-                "sparkle_a_c2": {"format": "RGB", "offsets": [0x4E7]},
-                "sparkle_b_c1": {"format": "RGB", "offsets": [0x4ED]},
-                "sparkle_c_c1": {"format": "RGB", "offsets": [0x505]},
-                "sparkle_trail_c1": {"format": "RGB", "offsets": [0x569]}
+                "sparkle_a_c1": _rgb_offsets([0x4E0]),
+                "sparkle_a_c2": _rgb_offsets([0x4E7]),
+                "sparkle_b_c1": _rgb_offsets([0x4ED]),
+                "sparkle_c_c1": _rgb_offsets([0x505]),
+                "sparkle_trail_c1": _rgb_offsets([0x569])
             },
             "vanilla": {
                 "color1": "6BFDFF",
@@ -2018,10 +2010,9 @@ EXTRA_TYPES = {
                 "sparkle_c_c1": "BF09A1",
                 "sparkle_trail_c1": "000000"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Cape sparkle star colors (subtle -- vanilla is multi-hue)", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Sparkle secondary tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Cape sparkle star colors (subtle -- vanilla is multi-hue)",
+                "Sparkle secondary tint")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/mario.md. Mario
@@ -2034,8 +2025,8 @@ EXTRA_TYPES = {
             "description": "Side-B cape cloth color",
             "target_file": "PlMr.dat",
             "offsets": {
-                "cloth_c1": {"format": "RGB", "offsets": [0x14EAC]},
-                "cloth_c2": {"format": "RGB", "offsets": [0x14EB0]}
+                "cloth_c1": _rgb_offsets([0x14EAC]),
+                "cloth_c2": _rgb_offsets([0x14EB0])
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -2043,10 +2034,9 @@ EXTRA_TYPES = {
                 "cloth_c1": "FFFFFF",
                 "cloth_c2": "FFFFFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Cape cloth color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Cape cloth secondary/shading color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Cape cloth color",
+                "Cape cloth secondary/shading color")
         },
         {
             # WIRE 2026-07 from research/docs-research/effect-maps/mario.md. Down-B
@@ -2069,21 +2059,21 @@ EXTRA_TYPES = {
             "sharedWith": ["Dr. Mario"],
             "owner": "Mario",
             "offsets": {
-                "outer_swirl1_c1": {"format": "RGB", "offsets": [0x12380]},
-                "outer_swirl1_c2": {"format": "RGB", "offsets": [0x12384]},
-                "outer_swirl2_c1": {"format": "RGB", "offsets": [0x1244C]},
-                "outer_swirl2_c2": {"format": "RGB", "offsets": [0x12450]},
-                "inner_side1_c1": {"format": "RGB", "offsets": [0x12518]},
-                "inner_side1_c2": {"format": "RGB", "offsets": [0x1251C]},
-                "inner_side2_c1": {"format": "RGB", "offsets": [0x125E4]},
-                "inner_side2_c2": {"format": "RGB", "offsets": [0x125E8]},
-                "underneath_c1": {"format": "RGB", "offsets": [0x126B0]},
-                "underneath_c2": {"format": "RGB", "offsets": [0x126B4]},
-                "ground_ripple1_42_c1": {"format": "RGB", "offsets": [0x123F0]},
-                "ground_ripple2_42_c1": {"format": "RGB", "offsets": [0x124BC]},
-                "spin_haze1_42_c1": {"format": "RGB", "offsets": [0x12588]},
-                "spin_haze2_42_c1": {"format": "RGB", "offsets": [0x12654]},
-                "ground_haze_42_c1": {"format": "RGB", "offsets": [0x12720]}
+                "outer_swirl1_c1": _rgb_offsets([0x12380]),
+                "outer_swirl1_c2": _rgb_offsets([0x12384]),
+                "outer_swirl2_c1": _rgb_offsets([0x1244C]),
+                "outer_swirl2_c2": _rgb_offsets([0x12450]),
+                "inner_side1_c1": _rgb_offsets([0x12518]),
+                "inner_side1_c2": _rgb_offsets([0x1251C]),
+                "inner_side2_c1": _rgb_offsets([0x125E4]),
+                "inner_side2_c2": _rgb_offsets([0x125E8]),
+                "underneath_c1": _rgb_offsets([0x126B0]),
+                "underneath_c2": _rgb_offsets([0x126B4]),
+                "ground_ripple1_42_c1": _rgb_offsets([0x123F0]),
+                "ground_ripple2_42_c1": _rgb_offsets([0x124BC]),
+                "spin_haze1_42_c1": _rgb_offsets([0x12588]),
+                "spin_haze2_42_c1": _rgb_offsets([0x12654]),
+                "ground_haze_42_c1": _rgb_offsets([0x12720])
             },
             "vanilla": {
                 "color1": "B2FFFF",
@@ -2104,10 +2094,9 @@ EXTRA_TYPES = {
                 "spin_haze2_42_c1": "FFFFD0",
                 "ground_haze_42_c1": "FFFFE3"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Tornado vortex core and ground haze color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Tornado glow halo", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Tornado vortex core and ground haze color",
+                "Tornado glow halo")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/items.md (items
@@ -2177,8 +2166,8 @@ EXTRA_TYPES = {
             "description": "Side-B cape cloth color",
             "target_file": "PlDr.dat",
             "offsets": {
-                "cloth_c1": {"format": "RGB", "offsets": [0x19CAC]},
-                "cloth_c2": {"format": "RGB", "offsets": [0x19CB0]}
+                "cloth_c1": _rgb_offsets([0x19CAC]),
+                "cloth_c2": _rgb_offsets([0x19CB0])
             },
             "vanilla": {
                 "color1": "FFFFFF",
@@ -2186,10 +2175,9 @@ EXTRA_TYPES = {
                 "cloth_c1": "FFFFFF",
                 "cloth_c2": "FFFFFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Cape cloth color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Cape cloth secondary/shading color", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Cape cloth color",
+                "Cape cloth secondary/shading color")
         }
     ],
     "Zelda": [
@@ -2328,9 +2316,9 @@ EXTRA_TYPES = {
             "target_file": "EfZdData.dat",
             "offsets": {
                 # farore_c1 = the 4 PRIMCOL records (grnd s2 #0 + air s3 #0/#1/#2)
-                "farore_c1": {"format": "RGB", "offsets": [0x257, 0x2B8, 0x2C5, 0x2CC]},
+                "farore_c1": _rgb_offsets([0x257, 0x2B8, 0x2C5, 0x2CC]),
                 # farore_c2 = the 2 ENVCOL records (grnd s2 + air s3)
-                "farore_c2": {"format": "RGB", "offsets": [0x25E, 0x2BF]}
+                "farore_c2": _rgb_offsets([0x25E, 0x2BF])
             },
             "vanilla": {
                 # Grouped vanilla strings below are for the editor's reset
@@ -2367,9 +2355,9 @@ EXTRA_TYPES = {
             "owner": "Zelda",
             "offsets": {
                 # transform_c1 = core+secondary PRIMCOL, s6 then s9 (byte-identical)
-                "transform_c1": {"format": "RGB", "offsets": [0x371, 0x37E, 0x67B, 0x688]},
+                "transform_c1": _rgb_offsets([0x371, 0x37E, 0x67B, 0x688]),
                 # transform_c2 = core+secondary ENVCOL, s6 then s9 (byte-identical)
-                "transform_c2": {"format": "RGB", "offsets": [0x378, 0x385, 0x682, 0x68F]}
+                "transform_c2": _rgb_offsets([0x378, 0x385, 0x682, 0x68F])
             },
             "vanilla": {
                 "transform_c1": "6D68FF",
@@ -2413,23 +2401,23 @@ EXTRA_TYPES = {
             "description": "Neutral-B fire breath flame puff colors",
             "target_file": "EfKpData.dat",
             "offsets": {
-                "fb_s5_a_c1": {"format": "RGB", "offsets": [0x3E2]},
-                "fb_s5_a_c2": {"format": "RGB", "offsets": [0x3E9]},
-                "fb_s5_x_c1": {"format": "RGB", "offsets": [0x3FB]},
-                "fb_s5_b_c1": {"format": "RGB", "offsets": [0x40F]},
-                "fb_s6_a_c1": {"format": "RGB", "offsets": [0x490]},
-                "fb_s6_a_c2": {"format": "RGB", "offsets": [0x497]},
-                "fb_s6_b_c1": {"format": "RGB", "offsets": [0x49D]},
-                "fb_s6_b_c2": {"format": "RGB", "offsets": [0x4A4]},
-                "fb_s6_c_c1": {"format": "RGB", "offsets": [0x4BB]},
-                "fb_s7_a_c1": {"format": "RGB", "offsets": [0x566]},
-                "fb_s7_a_c2": {"format": "RGB", "offsets": [0x56D]},
-                "fb_s7_b_c1": {"format": "RGB", "offsets": [0x573]},
-                "fb_s7_b_c2": {"format": "RGB", "offsets": [0x57A]},
-                "fb_s7_c_c1": {"format": "RGB", "offsets": [0x587]},
-                "fb_s8_a_c1": {"format": "RGB", "offsets": [0x5EE]},
-                "fb_s8_b_c1": {"format": "RGB", "offsets": [0x609]},
-                "fb_s8_c_c1": {"format": "RGB", "offsets": [0x628]}
+                "fb_s5_a_c1": _rgb_offsets([0x3E2]),
+                "fb_s5_a_c2": _rgb_offsets([0x3E9]),
+                "fb_s5_x_c1": _rgb_offsets([0x3FB]),
+                "fb_s5_b_c1": _rgb_offsets([0x40F]),
+                "fb_s6_a_c1": _rgb_offsets([0x490]),
+                "fb_s6_a_c2": _rgb_offsets([0x497]),
+                "fb_s6_b_c1": _rgb_offsets([0x49D]),
+                "fb_s6_b_c2": _rgb_offsets([0x4A4]),
+                "fb_s6_c_c1": _rgb_offsets([0x4BB]),
+                "fb_s7_a_c1": _rgb_offsets([0x566]),
+                "fb_s7_a_c2": _rgb_offsets([0x56D]),
+                "fb_s7_b_c1": _rgb_offsets([0x573]),
+                "fb_s7_b_c2": _rgb_offsets([0x57A]),
+                "fb_s7_c_c1": _rgb_offsets([0x587]),
+                "fb_s8_a_c1": _rgb_offsets([0x5EE]),
+                "fb_s8_b_c1": _rgb_offsets([0x609]),
+                "fb_s8_c_c1": _rgb_offsets([0x628])
             },
             "vanilla": {
                 "fb_s5_a_c1": "FFFFFF",
@@ -2450,10 +2438,9 @@ EXTRA_TYPES = {
                 "fb_s8_b_c1": "FFFFFF",
                 "fb_s8_c_c1": "FFD9B8"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Fire breath flame puff primary color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Fire breath sustained puff tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Fire breath flame puff primary color",
+                "Fire breath sustained puff tint")
         },
         {
             # WIRE 2026-07-03, the bowser.md "texture lead" shipped. The fire
@@ -2533,12 +2520,12 @@ EXTRA_TYPES = {
             "description": "Up-B Sing musical note colors (red/blue/green, each independently themeable)",
             "target_file": "EfPrData.dat",
             "offsets": {
-                "note_red_core": {"start": 0x5444, "size": 3, "format": "RGB"},
-                "note_red_glow": {"start": 0x5448, "size": 3, "format": "RGB"},
-                "note_blue_core": {"start": 0x5504, "size": 3, "format": "RGB"},
-                "note_blue_glow": {"start": 0x5508, "size": 3, "format": "RGB"},
-                "note_green_core": {"start": 0x55C4, "size": 3, "format": "RGB"},
-                "note_green_glow": {"start": 0x55C8, "size": 3, "format": "RGB"}
+                "note_red_core": _rgb_at(0x5444),
+                "note_red_glow": _rgb_at(0x5448),
+                "note_blue_core": _rgb_at(0x5504),
+                "note_blue_glow": _rgb_at(0x5508),
+                "note_green_core": _rgb_at(0x55C4),
+                "note_green_glow": _rgb_at(0x55C8)
             },
             "vanilla": {
                 "note_red_core": "FFFFFF",
@@ -2585,18 +2572,18 @@ EXTRA_TYPES = {
             "description": "Warlock Punch dark aura and fist-explosion colors (best seen on contact)",
             "target_file": "EfGnData.dat",
             "offsets": {
-                "punch_a_c1": {"format": "RGB", "offsets": [0x154]},
-                "punch_a_c2": {"format": "RGB", "offsets": [0x15B]},
-                "punch_b_c1": {"format": "RGB", "offsets": [0x161]},
-                "punch_b_c2": {"format": "RGB", "offsets": [0x168]},
-                "punch_c_c1": {"format": "RGB", "offsets": [0x192]},
-                "punch_c_c2": {"format": "RGB", "offsets": [0x199]},
-                "fist_a_c1": {"format": "RGB", "offsets": [0x224]},
-                "fist_a_c2": {"format": "RGB", "offsets": [0x22B]},
-                "fist_b_c1": {"format": "RGB", "offsets": [0x231]},
-                "fist_b_c2": {"format": "RGB", "offsets": [0x238]},
-                "fist_c_c1": {"format": "RGB", "offsets": [0x262]},
-                "fist_c_c2": {"format": "RGB", "offsets": [0x269]}
+                "punch_a_c1": _rgb_offsets([0x154]),
+                "punch_a_c2": _rgb_offsets([0x15B]),
+                "punch_b_c1": _rgb_offsets([0x161]),
+                "punch_b_c2": _rgb_offsets([0x168]),
+                "punch_c_c1": _rgb_offsets([0x192]),
+                "punch_c_c2": _rgb_offsets([0x199]),
+                "fist_a_c1": _rgb_offsets([0x224]),
+                "fist_a_c2": _rgb_offsets([0x22B]),
+                "fist_b_c1": _rgb_offsets([0x231]),
+                "fist_b_c2": _rgb_offsets([0x238]),
+                "fist_c_c1": _rgb_offsets([0x262]),
+                "fist_c_c2": _rgb_offsets([0x269])
             },
             "vanilla": {
                 "punch_a_c1": "280021",
@@ -2612,10 +2599,9 @@ EXTRA_TYPES = {
                 "fist_c_c1": "000000",
                 "fist_c_c2": "540775"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Dark aura core and fist-explosion primary color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Dark aura and fist-explosion sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Dark aura core and fist-explosion primary color",
+                "Dark aura and fist-explosion sustained tint")
         },
         {
             # WIRE 2026-07-02, same spec. Wizard's Foot (down-B) foot-fire --
@@ -2634,17 +2620,16 @@ EXTRA_TYPES = {
             "description": "Wizard's Foot dash foot-fire streak colors",
             "target_file": "EfGnData.dat",
             "offsets": {
-                "color1": {"start": 0x4CF, "size": 3, "format": "RGB"},
-                "color2": {"start": 0x4D6, "size": 3, "format": "RGB"}
+                "color1": _rgb_at(0x4CF),
+                "color2": _rgb_at(0x4D6)
             },
             "vanilla": {
                 "color1": "FFDEFF",
                 "color2": "3D0261"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Foot-fire streak core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Foot-fire streak sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Foot-fire streak core color",
+                "Foot-fire streak sustained tint")
         },
         {
             # WIRE 2026-07-02 from research/docs-research/effect-maps/ganondorf.md
@@ -2679,35 +2664,35 @@ EXTRA_TYPES = {
             "target_file": "EfGnData.dat",
             "offsets": {
                 # script 12 (0x76C-0x7B6)
-                "s12_a_c1": {"format": "RGB", "offsets": [0x76C]},
-                "s12_a_c2": {"format": "RGB", "offsets": [0x773]},
-                "s12_b_c1": {"format": "RGB", "offsets": [0x779]},
-                "s12_b_c2": {"format": "RGB", "offsets": [0x780]},
-                "s12_c_c1": {"format": "RGB", "offsets": [0x7AF]},
-                "s12_c_c2": {"format": "RGB", "offsets": [0x7B6]},
+                "s12_a_c1": _rgb_offsets([0x76C]),
+                "s12_a_c2": _rgb_offsets([0x773]),
+                "s12_b_c1": _rgb_offsets([0x779]),
+                "s12_b_c2": _rgb_offsets([0x780]),
+                "s12_c_c1": _rgb_offsets([0x7AF]),
+                "s12_c_c2": _rgb_offsets([0x7B6]),
                 # script 14 (0x875-0x8BD)
-                "s14_a_c1": {"format": "RGB", "offsets": [0x875]},
-                "s14_a_c2": {"format": "RGB", "offsets": [0x87C]},
-                "s14_b_c1": {"format": "RGB", "offsets": [0x885]},
-                "s14_b_c2": {"format": "RGB", "offsets": [0x88C]},
-                "s14_c_c1": {"format": "RGB", "offsets": [0x895]},
-                "s14_c_c2": {"format": "RGB", "offsets": [0x89C]},
-                "s14_d_c1": {"format": "RGB", "offsets": [0x8A5]},
-                "s14_d_c2": {"format": "RGB", "offsets": [0x8AC]},
-                "s14_e_c1": {"format": "RGB", "offsets": [0x8B6]},
-                "s14_e_c2": {"format": "RGB", "offsets": [0x8BD]},
+                "s14_a_c1": _rgb_offsets([0x875]),
+                "s14_a_c2": _rgb_offsets([0x87C]),
+                "s14_b_c1": _rgb_offsets([0x885]),
+                "s14_b_c2": _rgb_offsets([0x88C]),
+                "s14_c_c1": _rgb_offsets([0x895]),
+                "s14_c_c2": _rgb_offsets([0x89C]),
+                "s14_d_c1": _rgb_offsets([0x8A5]),
+                "s14_d_c2": _rgb_offsets([0x8AC]),
+                "s14_e_c1": _rgb_offsets([0x8B6]),
+                "s14_e_c2": _rgb_offsets([0x8BD]),
                 # script 15 (0x92C-0x943)
-                "s15_a_c1": {"format": "RGB", "offsets": [0x92C]},
-                "s15_a_c2": {"format": "RGB", "offsets": [0x933]},
-                "s15_b_c1": {"format": "RGB", "offsets": [0x93C]},
-                "s15_b_c2": {"format": "RGB", "offsets": [0x943]},
+                "s15_a_c1": _rgb_offsets([0x92C]),
+                "s15_a_c2": _rgb_offsets([0x933]),
+                "s15_b_c1": _rgb_offsets([0x93C]),
+                "s15_b_c2": _rgb_offsets([0x943]),
                 # script 16 (0x9A0-0x9C3)
-                "s16_a_c1": {"format": "RGB", "offsets": [0x9A0]},
-                "s16_a_c2": {"format": "RGB", "offsets": [0x9A7]},
-                "s16_b_c1": {"format": "RGB", "offsets": [0x9AE]},
-                "s16_b_c2": {"format": "RGB", "offsets": [0x9B5]},
-                "s16_c_c1": {"format": "RGB", "offsets": [0x9BC]},
-                "s16_c_c2": {"format": "RGB", "offsets": [0x9C3]}
+                "s16_a_c1": _rgb_offsets([0x9A0]),
+                "s16_a_c2": _rgb_offsets([0x9A7]),
+                "s16_b_c1": _rgb_offsets([0x9AE]),
+                "s16_b_c2": _rgb_offsets([0x9B5]),
+                "s16_c_c1": _rgb_offsets([0x9BC]),
+                "s16_c_c2": _rgb_offsets([0x9C3])
             },
             "vanilla": {
                 "s12_a_c1": "F2D1FF", "s12_a_c2": "2D0359",
@@ -2724,10 +2709,9 @@ EXTRA_TYPES = {
                 "s16_b_c1": "2D0047", "s16_b_c2": "220133",
                 "s16_c_c1": "D1C3DE", "s16_c_c2": "000000"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Gerudo Dragon flame aura core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Gerudo Dragon flame aura sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Gerudo Dragon flame aura core color",
+                "Gerudo Dragon flame aura sustained tint")
         }
     ],
     "Ice Climbers": [
@@ -2770,23 +2754,23 @@ EXTRA_TYPES = {
             "target_file": "EfIcData.dat",
             "offsets": {
                 # script 0 -- birth flash
-                "birth_a_c1": {"format": "RGB", "offsets": [0xE2]},
-                "birth_a_c2": {"format": "RGB", "offsets": [0xE9]},
-                "birth_b_c1": {"format": "RGB", "offsets": [0xEF]},
-                "birth_b_c2": {"format": "RGB", "offsets": [0xF6]},
-                "birth_c_c1": {"format": "RGB", "offsets": [0x103]},
+                "birth_a_c1": _rgb_offsets([0xE2]),
+                "birth_a_c2": _rgb_offsets([0xE9]),
+                "birth_b_c1": _rgb_offsets([0xEF]),
+                "birth_b_c2": _rgb_offsets([0xF6]),
+                "birth_c_c1": _rgb_offsets([0x103]),
                 # Family A sparkle (scripts 2,6,8,12) -- identical vanilla
                 # bytes across all four generators, one key each
-                "sparkle_c1": {"format": "RGB", "offsets": [0x1A5, 0x335, 0x3EC, 0x58C]},
-                "sparkle_c2": {"format": "RGB", "offsets": [0x1AC, 0x33C, 0x3F3, 0x593]},
-                "sparkle2_c1": {"format": "RGB", "offsets": [0x1B2, 0x342, 0x3F9, 0x599]},
+                "sparkle_c1": _rgb_offsets([0x1A5, 0x335, 0x3EC, 0x58C]),
+                "sparkle_c2": _rgb_offsets([0x1AC, 0x33C, 0x3F3, 0x593]),
+                "sparkle2_c1": _rgb_offsets([0x1B2, 0x342, 0x3F9, 0x599]),
                 # scripts 3/4 -- block-glow variants
-                "variant_a_c1": {"format": "RGB", "offsets": [0x20E]},
-                "variant_a_c2": {"format": "RGB", "offsets": [0x215]},
-                "variant_b_c1": {"format": "RGB", "offsets": [0x21B]},
-                "variant_c_c1": {"format": "RGB", "offsets": [0x276]},
-                "variant_c_c2": {"format": "RGB", "offsets": [0x27D]},
-                "variant_d_c1": {"format": "RGB", "offsets": [0x283]}
+                "variant_a_c1": _rgb_offsets([0x20E]),
+                "variant_a_c2": _rgb_offsets([0x215]),
+                "variant_b_c1": _rgb_offsets([0x21B]),
+                "variant_c_c1": _rgb_offsets([0x276]),
+                "variant_c_c2": _rgb_offsets([0x27D]),
+                "variant_d_c1": _rgb_offsets([0x283])
             },
             "vanilla": {
                 "birth_a_c1": "79B8F7",
@@ -2804,10 +2788,9 @@ EXTRA_TYPES = {
                 "variant_c_c2": "2E17FF",
                 "variant_d_c1": "82EBFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Ice Shot birth swirl and sparkle core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Ice Shot sustained blue tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Ice Shot birth swirl and sparkle core color",
+                "Ice Shot sustained blue tint")
         }
     ],
     "Kirby": [
@@ -2841,22 +2824,22 @@ EXTRA_TYPES = {
             "target_file": "EfKbData.dat",
             "offsets": {
                 # s8 transform dust (dominant)
-                "dust_a_c1": {"format": "RGB", "offsets": [0x51E]},
-                "dust_b_c1": {"format": "RGB", "offsets": [0x52B]},
-                "dust_c_c1": {"format": "RGB", "offsets": [0x532]},
+                "dust_a_c1": _rgb_offsets([0x51E]),
+                "dust_b_c1": _rgb_offsets([0x52B]),
+                "dust_c_c1": _rgb_offsets([0x532]),
                 # s9 grey dust + teal env (dominant)
-                "s9_a_c1": {"format": "RGB", "offsets": [0x58B]},
-                "s9_a_c2": {"format": "RGB", "offsets": [0x592]},
-                "s9_b_c1": {"format": "RGB", "offsets": [0x598]},
-                "s9_c_c1": {"format": "RGB", "offsets": [0x59F]},
+                "s9_a_c1": _rgb_offsets([0x58B]),
+                "s9_a_c2": _rgb_offsets([0x592]),
+                "s9_b_c1": _rgb_offsets([0x598]),
+                "s9_c_c1": _rgb_offsets([0x59F]),
                 # s14 stone-break dust (dominant)
-                "brk_a_c1": {"format": "RGB", "offsets": [0x796]},
-                "brk_b_c1": {"format": "RGB", "offsets": [0x7A3]},
+                "brk_a_c1": _rgb_offsets([0x796]),
+                "brk_b_c1": _rgb_offsets([0x7A3]),
                 # s5 ground-transform starburst (secondary, subtler)
-                "ground_a_c1": {"format": "RGB", "offsets": [0x381]},
-                "ground_b_c1": {"format": "RGB", "offsets": [0x38E]},
-                "ground_c_c1": {"format": "RGB", "offsets": [0x3A9]},
-                "ground_d_c1": {"format": "RGB", "offsets": [0x3AF]}
+                "ground_a_c1": _rgb_offsets([0x381]),
+                "ground_b_c1": _rgb_offsets([0x38E]),
+                "ground_c_c1": _rgb_offsets([0x3A9]),
+                "ground_d_c1": _rgb_offsets([0x3AF])
             },
             "vanilla": {
                 "dust_a_c1": "FFFFFF",
@@ -2873,10 +2856,9 @@ EXTRA_TYPES = {
                 "ground_c_c1": "FFFFFF",
                 "ground_d_c1": "FFFF00"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Transform-burst dust and rock-debris core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Dust sustained teal tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Transform-burst dust and rock-debris core color",
+                "Dust sustained teal tint")
         },
         # --- Copy Abilities (WIRE 2026-07-02, research/docs-research/effect-maps/kirby.md
         # section 6). Kirby's copy abilities load a per-donor EfKb<XX>.dat whose
@@ -2925,18 +2907,18 @@ EXTRA_TYPES = {
             "description": "Copied Warlock Punch dark aura and fist-explosion colors (twins the donor Ganondorf warlock_punch extra, 12/12 records)",
             "target_file": "EfKbGn.dat",
             "offsets": {
-                "punch_a_c1": {"format": "RGB", "offsets": [0xE4]},
-                "punch_a_c2": {"format": "RGB", "offsets": [0xEB]},
-                "punch_b_c1": {"format": "RGB", "offsets": [0xF1]},
-                "punch_b_c2": {"format": "RGB", "offsets": [0xF8]},
-                "punch_c_c1": {"format": "RGB", "offsets": [0x122]},
-                "punch_c_c2": {"format": "RGB", "offsets": [0x129]},
-                "fist_a_c1": {"format": "RGB", "offsets": [0x1B4]},
-                "fist_a_c2": {"format": "RGB", "offsets": [0x1BB]},
-                "fist_b_c1": {"format": "RGB", "offsets": [0x1C1]},
-                "fist_b_c2": {"format": "RGB", "offsets": [0x1C8]},
-                "fist_c_c1": {"format": "RGB", "offsets": [0x1F2]},
-                "fist_c_c2": {"format": "RGB", "offsets": [0x1F9]}
+                "punch_a_c1": _rgb_offsets([0xE4]),
+                "punch_a_c2": _rgb_offsets([0xEB]),
+                "punch_b_c1": _rgb_offsets([0xF1]),
+                "punch_b_c2": _rgb_offsets([0xF8]),
+                "punch_c_c1": _rgb_offsets([0x122]),
+                "punch_c_c2": _rgb_offsets([0x129]),
+                "fist_a_c1": _rgb_offsets([0x1B4]),
+                "fist_a_c2": _rgb_offsets([0x1BB]),
+                "fist_b_c1": _rgb_offsets([0x1C1]),
+                "fist_b_c2": _rgb_offsets([0x1C8]),
+                "fist_c_c1": _rgb_offsets([0x1F2]),
+                "fist_c_c2": _rgb_offsets([0x1F9])
             },
             "vanilla": {
                 "punch_a_c1": "280021",
@@ -2952,10 +2934,9 @@ EXTRA_TYPES = {
                 "fist_c_c1": "000000",
                 "fist_c_c2": "540775"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Copied dark aura core and fist-explosion primary color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Copied dark aura and fist-explosion sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Copied dark aura core and fist-explosion primary color",
+                "Copied dark aura and fist-explosion sustained tint")
         },
         {
             "id": "kirby_copy_iceclimbers",
@@ -2963,20 +2944,20 @@ EXTRA_TYPES = {
             "description": "Copied Ice Shot birth swirl and block-glow colors (twins the donor Ice Climbers ice_shot extra, 17 of 19 copy records matching shipped donor layers)",
             "target_file": "EfKbIc.dat",
             "offsets": {
-                "birth_a_c1": {"format": "RGB", "offsets": [0xBA]},
-                "birth_a_c2": {"format": "RGB", "offsets": [0xC1]},
-                "birth_b_c1": {"format": "RGB", "offsets": [0xC7]},
-                "birth_b_c2": {"format": "RGB", "offsets": [0xCE]},
-                "birth_c_c1": {"format": "RGB", "offsets": [0xDB]},
-                "sparkle_c1": {"format": "RGB", "offsets": [0x17D, 0x30D]},
-                "sparkle_c2": {"format": "RGB", "offsets": [0x184, 0x314]},
-                "sparkle2_c1": {"format": "RGB", "offsets": [0x18A, 0x31A]},
-                "variant_a_c1": {"format": "RGB", "offsets": [0x1E6]},
-                "variant_a_c2": {"format": "RGB", "offsets": [0x1ED]},
-                "variant_b_c1": {"format": "RGB", "offsets": [0x1F3]},
-                "variant_c_c1": {"format": "RGB", "offsets": [0x24E]},
-                "variant_c_c2": {"format": "RGB", "offsets": [0x255]},
-                "variant_d_c1": {"format": "RGB", "offsets": [0x25B]}
+                "birth_a_c1": _rgb_offsets([0xBA]),
+                "birth_a_c2": _rgb_offsets([0xC1]),
+                "birth_b_c1": _rgb_offsets([0xC7]),
+                "birth_b_c2": _rgb_offsets([0xCE]),
+                "birth_c_c1": _rgb_offsets([0xDB]),
+                "sparkle_c1": _rgb_offsets([0x17D, 0x30D]),
+                "sparkle_c2": _rgb_offsets([0x184, 0x314]),
+                "sparkle2_c1": _rgb_offsets([0x18A, 0x31A]),
+                "variant_a_c1": _rgb_offsets([0x1E6]),
+                "variant_a_c2": _rgb_offsets([0x1ED]),
+                "variant_b_c1": _rgb_offsets([0x1F3]),
+                "variant_c_c1": _rgb_offsets([0x24E]),
+                "variant_c_c2": _rgb_offsets([0x255]),
+                "variant_d_c1": _rgb_offsets([0x25B])
             },
             "vanilla": {
                 "birth_a_c1": "79B8F7",
@@ -2994,10 +2975,9 @@ EXTRA_TYPES = {
                 "variant_c_c2": "2E17FF",
                 "variant_d_c1": "82EBFF"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Copied Ice Shot birth swirl and sparkle core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Copied Ice Shot sustained blue tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Copied Ice Shot birth swirl and sparkle core color",
+                "Copied Ice Shot sustained blue tint")
         },
         {
             "id": "kirby_copy_bowser",
@@ -3005,23 +2985,23 @@ EXTRA_TYPES = {
             "description": "Copied fire breath flame puff colors (twins the donor Bowser bowser_fire_breath extra, 17/17 records)",
             "target_file": "EfKbKp.dat",
             "offsets": {
-                "fb_s5_a_c1": {"format": "RGB", "offsets": [0xA2]},
-                "fb_s5_a_c2": {"format": "RGB", "offsets": [0xA9]},
-                "fb_s5_x_c1": {"format": "RGB", "offsets": [0xBB]},
-                "fb_s5_b_c1": {"format": "RGB", "offsets": [0xCF]},
-                "fb_s6_a_c1": {"format": "RGB", "offsets": [0x150]},
-                "fb_s6_a_c2": {"format": "RGB", "offsets": [0x157]},
-                "fb_s6_b_c1": {"format": "RGB", "offsets": [0x15D]},
-                "fb_s6_b_c2": {"format": "RGB", "offsets": [0x164]},
-                "fb_s6_c_c1": {"format": "RGB", "offsets": [0x17B]},
-                "fb_s7_a_c1": {"format": "RGB", "offsets": [0x226]},
-                "fb_s7_a_c2": {"format": "RGB", "offsets": [0x22D]},
-                "fb_s7_b_c1": {"format": "RGB", "offsets": [0x233]},
-                "fb_s7_b_c2": {"format": "RGB", "offsets": [0x23A]},
-                "fb_s7_c_c1": {"format": "RGB", "offsets": [0x247]},
-                "fb_s8_a_c1": {"format": "RGB", "offsets": [0x2AE]},
-                "fb_s8_b_c1": {"format": "RGB", "offsets": [0x2C9]},
-                "fb_s8_c_c1": {"format": "RGB", "offsets": [0x2E8]}
+                "fb_s5_a_c1": _rgb_offsets([0xA2]),
+                "fb_s5_a_c2": _rgb_offsets([0xA9]),
+                "fb_s5_x_c1": _rgb_offsets([0xBB]),
+                "fb_s5_b_c1": _rgb_offsets([0xCF]),
+                "fb_s6_a_c1": _rgb_offsets([0x150]),
+                "fb_s6_a_c2": _rgb_offsets([0x157]),
+                "fb_s6_b_c1": _rgb_offsets([0x15D]),
+                "fb_s6_b_c2": _rgb_offsets([0x164]),
+                "fb_s6_c_c1": _rgb_offsets([0x17B]),
+                "fb_s7_a_c1": _rgb_offsets([0x226]),
+                "fb_s7_a_c2": _rgb_offsets([0x22D]),
+                "fb_s7_b_c1": _rgb_offsets([0x233]),
+                "fb_s7_b_c2": _rgb_offsets([0x23A]),
+                "fb_s7_c_c1": _rgb_offsets([0x247]),
+                "fb_s8_a_c1": _rgb_offsets([0x2AE]),
+                "fb_s8_b_c1": _rgb_offsets([0x2C9]),
+                "fb_s8_c_c1": _rgb_offsets([0x2E8])
             },
             "vanilla": {
                 "fb_s5_a_c1": "FFFFFF",
@@ -3042,10 +3022,9 @@ EXTRA_TYPES = {
                 "fb_s8_b_c1": "FFFFFF",
                 "fb_s8_c_c1": "FFD9B8"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Copied fire breath flame puff primary color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Copied fire breath sustained puff tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Copied fire breath flame puff primary color",
+                "Copied fire breath sustained puff tint")
         },
         {
             "id": "kirby_copy_luigi",
@@ -3053,22 +3032,22 @@ EXTRA_TYPES = {
             "description": "Copied fireball hand-spawn smoke colors (twins the donor Luigi luigi_fireball_smoke extra, 20 of 24 copy records matching shipped donor layers -- the 4 misses are Luigi's model-region green-fire blocks a ptcl copy can't carry)",
             "target_file": "EfKbLg.dat",
             "offsets": {
-                "fb_smoke_s0a_c1": {"format": "RGB", "offsets": [0xC7]},
-                "fb_smoke_s0a_c2": {"format": "RGB", "offsets": [0xCE]},
-                "fb_smoke_s0b_c1": {"format": "RGB", "offsets": [0xD4]},
-                "fb_smoke_s0b_c2": {"format": "RGB", "offsets": [0xDB]},
+                "fb_smoke_s0a_c1": _rgb_offsets([0xC7]),
+                "fb_smoke_s0a_c2": _rgb_offsets([0xCE]),
+                "fb_smoke_s0b_c1": _rgb_offsets([0xD4]),
+                "fb_smoke_s0b_c2": _rgb_offsets([0xDB]),
                 "fb_smoke_s1_c1": {"format": "RGB",
                                     "offsets": [0x14E, 0x15C, 0x16F, 0x17C]},
                 "fb_smoke_s1_c2": {"format": "RGB",
                                     "offsets": [0x155, 0x163, 0x176, 0x183]},
-                "fb_smoke_s3_c1": {"format": "RGB", "offsets": [0x235]},
-                "fb_smoke_s3_c2": {"format": "RGB", "offsets": [0x249]},
-                "fb_smoke_s4_c1": {"format": "RGB", "offsets": [0x2A5]},
-                "fb_smoke_s4_c2": {"format": "RGB", "offsets": [0x2B9]},
-                "fb_dust_s5_c1": {"format": "RGB", "offsets": [0x31A]},
-                "fb_dust_s5_c2": {"format": "RGB", "offsets": [0x33A]},
-                "fb_particle_s6_c1": {"format": "RGB", "offsets": [0x3C6]},
-                "fb_particle_s6_c2": {"format": "RGB", "offsets": [0x3D6]}
+                "fb_smoke_s3_c1": _rgb_offsets([0x235]),
+                "fb_smoke_s3_c2": _rgb_offsets([0x249]),
+                "fb_smoke_s4_c1": _rgb_offsets([0x2A5]),
+                "fb_smoke_s4_c2": _rgb_offsets([0x2B9]),
+                "fb_dust_s5_c1": _rgb_offsets([0x31A]),
+                "fb_dust_s5_c2": _rgb_offsets([0x33A]),
+                "fb_particle_s6_c1": _rgb_offsets([0x3C6]),
+                "fb_particle_s6_c2": _rgb_offsets([0x3D6])
             },
             "vanilla": {
                 "color1": "93A394",
@@ -3088,10 +3067,9 @@ EXTRA_TYPES = {
                 "fb_particle_s6_c1": "1ADC24",
                 "fb_particle_s6_c2": "7CFF70"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Copied fireball hand-spawn smoke puff core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Copied fireball smoke sustained tint", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Copied fireball hand-spawn smoke puff core color",
+                "Copied fireball smoke sustained tint")
         },
         {
             "id": "kirby_copy_mario",
@@ -3099,36 +3077,36 @@ EXTRA_TYPES = {
             "description": "Copied fireball smoke, trail, particle, and dust colors (twins the donor Mario mario_fireball extra, 30 of 33 copy records matching shipped donor layers -- the 3 misses are the 0x11Axx hand-ring model-region blocks a ptcl copy can't carry). NOTE the copy's script 0 clones the donor's script 1 (Mario's own script 0 is not present in the copy bank).",
             "target_file": "EfKbMr.dat",
             "offsets": {
-                "hand_smoke_a_c1": {"format": "RGB", "offsets": [0xB2]},
-                "hand_smoke_a_c2": {"format": "RGB", "offsets": [0xB9]},
-                "hand_smoke_b_c1": {"format": "RGB", "offsets": [0xC7]},
-                "hand_smoke_b_c2": {"format": "RGB", "offsets": [0xCE]},
-                "hand_smoke_c_c1": {"format": "RGB", "offsets": [0xD4]},
-                "hand_smoke_c_c2": {"format": "RGB", "offsets": [0xDB]},
-                "trailing_fire_a_c1": {"format": "RGB", "offsets": [0x15C]},
-                "trailing_fire_a_c2": {"format": "RGB", "offsets": [0x163]},
-                "trailing_fire_b_c1": {"format": "RGB", "offsets": [0x16F]},
-                "trailing_fire_b_c2": {"format": "RGB", "offsets": [0x176]},
-                "trailing_fire_c_c1": {"format": "RGB", "offsets": [0x17C]},
-                "trailing_fire_c_c2": {"format": "RGB", "offsets": [0x183]},
-                "ball_particles_a_c1": {"format": "RGB", "offsets": [0x2A5]},
-                "ball_particles_a_c2": {"format": "RGB", "offsets": [0x2AC]},
-                "ball_particles_b_c1": {"format": "RGB", "offsets": [0x2B2]},
-                "ball_particles_b_c2": {"format": "RGB", "offsets": [0x2B9]},
-                "ball_particles_c_c1": {"format": "RGB", "offsets": [0x235]},
-                "ball_particles_c_c2": {"format": "RGB", "offsets": [0x23C]},
-                "ball_particles_d_c1": {"format": "RGB", "offsets": [0x242]},
-                "ball_particles_d_c2": {"format": "RGB", "offsets": [0x249]},
-                "landing_dust_a_c1": {"format": "RGB", "offsets": [0x31A]},
-                "landing_dust_a_c2": {"format": "RGB", "offsets": [0x321]},
-                "landing_dust_b_c1": {"format": "RGB", "offsets": [0x32D]},
-                "landing_dust_b_c2": {"format": "RGB", "offsets": [0x334]},
-                "landing_dust_c_c1": {"format": "RGB", "offsets": [0x33A]},
-                "landing_dust_c_c2": {"format": "RGB", "offsets": [0x341]},
-                "square_particles_a_c1": {"format": "RGB", "offsets": [0x3C6]},
-                "square_particles_a_c2": {"format": "RGB", "offsets": [0x3CD]},
-                "square_particles_b_c1": {"format": "RGB", "offsets": [0x3D6]},
-                "square_particles_b_c2": {"format": "RGB", "offsets": [0x3DD]}
+                "hand_smoke_a_c1": _rgb_offsets([0xB2]),
+                "hand_smoke_a_c2": _rgb_offsets([0xB9]),
+                "hand_smoke_b_c1": _rgb_offsets([0xC7]),
+                "hand_smoke_b_c2": _rgb_offsets([0xCE]),
+                "hand_smoke_c_c1": _rgb_offsets([0xD4]),
+                "hand_smoke_c_c2": _rgb_offsets([0xDB]),
+                "trailing_fire_a_c1": _rgb_offsets([0x15C]),
+                "trailing_fire_a_c2": _rgb_offsets([0x163]),
+                "trailing_fire_b_c1": _rgb_offsets([0x16F]),
+                "trailing_fire_b_c2": _rgb_offsets([0x176]),
+                "trailing_fire_c_c1": _rgb_offsets([0x17C]),
+                "trailing_fire_c_c2": _rgb_offsets([0x183]),
+                "ball_particles_a_c1": _rgb_offsets([0x2A5]),
+                "ball_particles_a_c2": _rgb_offsets([0x2AC]),
+                "ball_particles_b_c1": _rgb_offsets([0x2B2]),
+                "ball_particles_b_c2": _rgb_offsets([0x2B9]),
+                "ball_particles_c_c1": _rgb_offsets([0x235]),
+                "ball_particles_c_c2": _rgb_offsets([0x23C]),
+                "ball_particles_d_c1": _rgb_offsets([0x242]),
+                "ball_particles_d_c2": _rgb_offsets([0x249]),
+                "landing_dust_a_c1": _rgb_offsets([0x31A]),
+                "landing_dust_a_c2": _rgb_offsets([0x321]),
+                "landing_dust_b_c1": _rgb_offsets([0x32D]),
+                "landing_dust_b_c2": _rgb_offsets([0x334]),
+                "landing_dust_c_c1": _rgb_offsets([0x33A]),
+                "landing_dust_c_c2": _rgb_offsets([0x341]),
+                "square_particles_a_c1": _rgb_offsets([0x3C6]),
+                "square_particles_a_c2": _rgb_offsets([0x3CD]),
+                "square_particles_b_c1": _rgb_offsets([0x3D6]),
+                "square_particles_b_c2": _rgb_offsets([0x3DD])
             },
             "vanilla": {
                 "color1": "FFA217",
@@ -3164,10 +3142,9 @@ EXTRA_TYPES = {
                 "square_particles_b_c1": "FFFF6E",
                 "square_particles_b_c2": "FF0C14"
             },
-            "properties": [
-                {"id": "color1", "name": "Primary", "description": "Copied fireball smoke/trail/particle core color", "format": "RGB"},
-                {"id": "color2", "name": "Secondary", "description": "Copied fireball sustained tint / glow", "format": "RGB"}
-            ]
+            "properties": _rgb_pair(
+                "Copied fireball smoke/trail/particle core color",
+                "Copied fireball sustained tint / glow")
         }
     ]
 }

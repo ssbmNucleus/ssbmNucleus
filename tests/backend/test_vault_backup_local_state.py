@@ -43,15 +43,17 @@ PLANTED = {'nucleome.db': b'ATTACKER-DB', 'nucleome.db-wal': b'ATTACKER-WAL', 'n
 # This computer's Tracker settings and sign-ins.
 MINE = {'vault_app_token': 'LOCAL-TOKEN-7c1f', 'vault_pledge_active': False, 'vault_paid_defaults_applied': True,
         'friends_session': {'access_token': 'LOCAL-ACCESS-55', 'refresh_token': 'LOCAL-REFRESH-55', 'user_id': 'me'},
+        'luckystats_account': {'api_key': 'LOCAL-LUCKY-KEY', 'player': {'id': '101', 'gamerTag': 'Me'}},
         'vault_last_sync_at': '2026-11-18T10:00:00Z', 'vault_codes_base': ['MINE#1'],
         'user_codes': ['MINE#1'], 'auto_sync_on_launch': True}
 # Another account's, in a backup.
 THEIRS = {'vault_app_token': 'ATTACKER-TOKEN-9e2d', 'vault_pledge_active': True,
           'friends_session': {'access_token': 'ATTACKER-ACCESS', 'refresh_token': 'ATTACKER-REFRESH', 'user_id': 'x'},
+          'luckystats_account': {'api_key': 'ATTACKER-LUCKY-KEY', 'player': None},
           'vault_last_sync_at': '2020-01-01T00:00:00Z', 'vault_codes_base': ['THEM#9'],
           'user_codes': ['THEM#9'], 'coach_profile': {'main': 'Fox'}, 'replay_root_override': 'C:/their-replays'}
 SECRETS = ('LOCAL-TOKEN-7c1f', 'LOCAL-ACCESS-55', 'LOCAL-REFRESH-55', 'ATTACKER-TOKEN-9e2d', 'ATTACKER-ACCESS',
-           'ATTACKER-REFRESH')
+           'ATTACKER-REFRESH', 'LOCAL-LUCKY-KEY', 'ATTACKER-LUCKY-KEY')
 
 # This computer's folders, and a crafted backup's (network paths: opening one sends this PC's Windows sign-in there).
 MY_FOLDERS = {'replay_root_override': 'E:/My Replays', 'recording_dir': 'E:/Clips',
@@ -400,17 +402,19 @@ def test_a_restore_keeps_this_computers_folders_and_never_takes_a_backups(vault_
     assert 'C:/replays/theirs.slp' in _games(live)                      # the Tracker data still came
 
 
-def _song_tables(conn):
-    """Combo Video's song tables, where this checkout has Combo Video (a public one leaves it out)."""
+def _song_tables(conn, monkeypatch):
+    """Create Combo Video's tables on the synthetic backup's Tracker connection."""
     if present('combo_video'):
         from tracker.video.combo_video import store as combo_video_store
-        conn.executescript(combo_video_store.SCHEMA)
+        with monkeypatch.context() as patch:
+            patch.setattr(indexer, 'connect', lambda: conn)
+            combo_video_store.connect()
         return True
     return False
 
 
 @pytest.mark.parametrize('mode', ['merge', 'replace'])
-def test_a_restore_never_takes_a_network_path_from_a_backup(vault_env, tmp_path, mode):
+def test_a_restore_never_takes_a_network_path_from_a_backup(vault_env, tmp_path, monkeypatch, mode):
     storage = vault_env.storage_path
     live = storage / 'nucleome.db'
     _write_metadata(storage, {'characters': {}})
@@ -423,7 +427,7 @@ def test_a_restore_never_takes_a_network_path_from_a_backup(vault_env, tmp_path,
                       r'\\evil-host\key': 1})
     conn.executemany('INSERT INTO vault_hashes (path, mtime, size, sha) VALUES (?, 1, 2, ?)',
                      [(path, f'sha:{path}') for path in ('C:/replays/ok.slp', *network)])
-    songs = _song_tables(conn)
+    songs = _song_tables(conn, monkeypatch)
     for song_id, ext in ((1, '.mp3'), (2, r'\..\..\..\Windows\win.ini'), (3, '.MP3')) if songs else ():
         conn.execute('INSERT INTO cv_songs (id, name, ext, created_at) VALUES (?, ?, ?, 1)',
                      (song_id, f'song {song_id}', ext))
@@ -475,7 +479,8 @@ def test_what_counts_as_a_network_path(value, network):
 def test_the_left_out_keys_and_tables_are_the_ones_their_owners_name():
     from shared.account import session
     from tracker.cloud import vault_jobs
-    assert set(tracker_backup.SECRET_KV_KEYS) == {vault_jobs.TOKEN_KEY, session.SESSION_KEY}
+    from tracker.routes import luckystats
+    assert set(tracker_backup.SECRET_KV_KEYS) == {vault_jobs.TOKEN_KEY, session.SESSION_KEY, luckystats.ACCOUNT_KEY}
     assert set(tracker_backup.ACCOUNT_KV_KEYS) == {vault_jobs.PLEDGE_KEY, vault_jobs.PAID_DEFAULTS_KEY}
     from tracker.cloud import vault_client
     assert set(tracker_backup.SYNC_KV_KEYS) == set(vault_jobs._ACCOUNT_STATE_KEYS) | {
@@ -631,7 +636,7 @@ def test_a_replace_onto_a_computer_without_animation_zips_leaves_them_to_the_dow
 
 def test_every_tracker_table_has_a_restore_rule():
     """A new table in nucleome.db needs a line in tracker/store/backup.py: merged, restored by a replace only, or
-    left out with the sign-in."""
+    left out."""
     owners = ('tracker/store/indexer.py', 'tracker/cloud/vault_sync.py', 'tracker/cloud/vault_raw.py',
               'tracker/stats/deep_stats.py', *GATED_TABLE_OWNERS)
     tables = set()
@@ -648,14 +653,15 @@ def test_every_tracker_table_has_a_restore_rule():
         if 'indexer.connect()' in text and 'CREATE TABLE' in text:
             assert path.relative_to(BACKEND).as_posix() in owners, f'{path} makes tables in nucleome.db'
     assert tables == set(tracker_backup.MERGED_TABLES) | set(tracker_backup.NOT_MERGED) | set(
-        tracker_backup.SYNC_TABLES)
+        tracker_backup.EXCLUDED_TABLES)
 
 
 #: The nucleome.db tables of code a public source checkout leaves out (tools/public_drop.py): the restore rules
 #: still name them, since a backup from an app that has them can carry them. Checked against the code where it is.
 GATED_TABLE_OWNERS = {
     'randall/coach/coach_store.py': ('randall', {'coach_chats'}),
-    'tracker/video/combo_video/store.py': ('combo_video', {'cv_songs', 'cv_timelines'}),
+    'tracker/video/combo_video/store.py': ('combo_video', {
+        'cv_songs', 'cv_timelines', 'cv_clip_renders', 'cv_clip_render_failures'}),
 }
 
 

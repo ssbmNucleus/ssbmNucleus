@@ -4,7 +4,7 @@ Nothing here ships in the installer, and the app never imports it.
 
 | Module | What it does |
 |---|---|
-| `fobj_reader.py` | The FOBJ (figatree) track reader: `decode`, `native_value`, `read_figatree`. The Watch Lite audit (`tools/liteaudit/`) reads it |
+| `fobj_reader.py` | The Watch Lite audit's import of the [fighter-port FOBJ reader](../fighterport/fighter_port/compat/fobj_reader.py) |
 
 Importing the package puts `app/backend` on `sys.path` (the readers use `vault.echo`).
 

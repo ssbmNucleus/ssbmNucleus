@@ -211,7 +211,7 @@ def test_electron_hands_the_window_a_key_it_never_prints():
     assert 'const uiApprovalKey = crypto.randomBytes' in main
     assert 'backendEnv.NUCLEUS_UI_APPROVAL_KEY = uiApprovalKey;' in main
     # over IPC, to the app's own page only; never on the renderer's command line (security review 11-19, L1)
-    assert "event.returnValue = { backendToken, uiApprovalKey };" in main
+    assert "event.returnValue = { backendToken, uiApprovalKey, playEnabled:" in main
     assert '--ui-approval-key=' not in main and '--backend-token=' not in main
     # and it is redacted from anything the app reports back
     assert 'secrets: [backendToken, uiApprovalKey]' in main

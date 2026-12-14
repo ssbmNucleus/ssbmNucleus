@@ -31,21 +31,27 @@ sounds folder so both characters see the same packs.
 """
 
 import json
+import zipfile
+import zlib
 import re
 import shutil
 import tempfile
 import logging
 from pathlib import Path
 from datetime import datetime
-from flask import Blueprint, request, jsonify, send_file
+from flask import Blueprint, request, jsonify, send_file, Response
 
 import file_retry
 from core.config import STORAGE_PATH
+from core.metadata import load_metadata, metadata_lock
+from vault.costume_export import costume_file
+from vault.importing import skin_sounds
+from vault.importing.sound_labels import sound_clips
 import mexcli.commands
 from core.state import get_current_project_path
 # The bank tables, name resolution and first-run seeding are the vault sound
 # engine (vault/importing/sound_banks.py); first-run setup uses it too.
-from vault.importing.sound_banks import INSTALL_RECORD, resolve_character, capture_bank_names
+from vault.importing.sound_banks import INSTALL_RECORD, resolve_character, capture_bank_names, project_bank_names
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +101,9 @@ def _load_names(canonical):
     p = _sounds_dir(canonical) / 'names.json'
     if p.exists():
         try:
-            return json.loads(p.read_text(encoding='utf-8'))
-        except (json.JSONDecodeError, OSError):
+            names = json.loads(p.read_text(encoding='utf-8'))
+            return names if isinstance(names, list) else []
+        except (ValueError, OSError):
             pass
     return []
 
@@ -114,6 +121,72 @@ def _pack_meta(pdir):
         return json.loads((pdir / 'pack.json').read_text(encoding='utf-8'))
     except (json.JSONDecodeError, OSError):
         return {}
+
+
+def _chosen_bank(canonical):
+    if request.form.get('pack'):
+        folder = _pack_dir(canonical, request.form['pack'])
+        if folder is None:
+            raise ValueError('That Vault pack is no longer available.')
+        with (folder / 'bank.ssm').open('rb') as stream:
+            return skin_sounds.read_bank(stream, vault_pack=True), _pack_meta(folder).get('name') or folder.name
+    upload = request.files.get('file')
+    suffix = Path(upload.filename or '').suffix.lower() if upload else ''
+    if suffix == '.ssm':
+        return skin_sounds.read_bank(upload.stream), upload.filename
+    if suffix == '.zip':
+        with zipfile.ZipFile(upload.stream) as archive:
+            return skin_sounds.companion(archive, required=True)
+    raise ValueError('Choose a fighter .ssm or a ZIP containing one .ssm. Unlocked keeps its own .sem scripts.')
+
+
+@character_sounds_bp.route('/api/mex/storage/costumes/sound-pack', methods=['GET', 'POST', 'DELETE'])
+def costume_sound_pack():
+    character, skin_id = request.args.get('character'), request.args.get('skinId')
+    canonical, bank = resolve_character(character)
+    if not canonical:
+        return jsonify(success=False, error='Skin sound packs are unavailable.'), 404
+    try:
+        if request.method == 'POST':
+            pack = _chosen_bank(canonical)
+            matched = skin_sounds.match(character, pack[0])
+        with metadata_lock:
+            group = load_metadata(default={}).get('characters', {}).get(character, {})
+            skin = next((s for s in group.get('skins', []) if s.get('id') == skin_id), None)
+            if not skin or not skin_id:
+                return jsonify(success=False, error='Skin not found.'), 404
+            path = costume_file(STORAGE_PATH, character, skin.get('filename') or f'{skin_id}.zip')
+            if request.method in ('GET', 'HEAD'):
+                with zipfile.ZipFile(path) as archive:
+                    pack = skin_sounds.companion(archive)
+            else:
+                if request.method == 'DELETE':
+                    pack = None
+                skin_sounds.replace(path, pack)
+        if not pack:
+            return jsonify(success=True, bank=bank, pack=None)
+        data, name = pack
+        if request.method in ('GET', 'HEAD'):
+            try:
+                matched = skin_sounds.match(character, data)
+            except ValueError as exc:
+                if 'clip' in request.args:
+                    raise
+                return jsonify(success=True, bank=bank, pack=dict(name=name, warning=str(exc), clips=[]))
+        language, original, rows = matched
+        if request.method == 'GET' and 'clip' in request.args:
+            source = original if request.args.get('source') == 'vanilla' else data
+            return Response(skin_sounds.preview(source, int(request.args['clip'])), mimetype='audio/wav',
+                            headers={'Cache-Control': 'no-store'})
+        names = _load_names(canonical)
+        if not names and _project_dir():
+            names = project_bank_names(bank, _project_dir())
+        clips = sound_clips(canonical, language, original, len(rows), names)
+        return jsonify(success=True, bank=bank, pack=dict(name=name, language=language, clips=clips))
+    except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, zlib.error):
+        return jsonify(success=False, error='Could not read the skin or sound pack. Check the file and try again.'), 400
+    except ValueError as exc:
+        return jsonify(success=False, error=str(exc)), 400
 
 
 def _sound_mods(pdir):

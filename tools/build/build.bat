@@ -266,9 +266,9 @@ REM Kept flat on purpose (see the preview-channel checks above).
 set "VITE_ASSISTANT_PREVIEW="
 "%VENV_PYTHON%" "%~dp0ship_guard.py" gate assistant
 if not errorlevel 1 set "VITE_ASSISTANT_PREVIEW=1"
-if defined VITE_ASSISTANT_PREVIEW echo The assistant chat and the app MCP are ENABLED in the frontend bundle ^(the Tracker coach stays off^).
+if defined VITE_ASSISTANT_PREVIEW echo The assistant chat and app MCP are enabled. Tracker's AI tab is included when its source is present.
 if defined VITE_ASSISTANT_PREVIEW echo   Packaged backend policy ^(electron/main.js, backend/core/gates.py, docs/dev/PREVIEW-0.9.0.md^):
-if defined VITE_ASSISTANT_PREVIEW echo     NUCLEUS_RANDALL=0   NUCLEUS_BUILD_COMMIT=0   NUCLEUS_DELIVERY=0   NUCLEUS_WISH_SUBMIT=0
+if defined VITE_ASSISTANT_PREVIEW echo     NUCLEUS_BUILD_COMMIT=0   NUCLEUS_DELIVERY=0   NUCLEUS_WISH_SUBMIT=0
 if defined VITE_ASSISTANT_PREVIEW echo   The backend logs the same switches at startup ^("Feature switches: ..."^).
 if not defined VITE_ASSISTANT_PREVIEW echo The assistant is LEFT OUT of this build ^(its release gate is closed^).
 REM Randall's model import runs rigswap's package (utility/rigswap/app), which ships
@@ -308,6 +308,8 @@ if not exist "%PROJECT_ROOT%\frontend" (
     exit /b 1
 )
 cd /d "%PROJECT_ROOT%\frontend"
+"%VENV_PYTHON%" "%~dp0generate_extra_types.py"
+if errorlevel 1 exit /b 1
 call npm run build
 if %errorlevel% neq 0 (
     echo ERROR: Frontend build failed
@@ -388,8 +390,7 @@ if defined NUCLEUS_BUILD_VERSION echo Packaging as version %NUCLEUS_BUILD_VERSIO
 REM The electron half of NUCLEUS_PREVIEW_FEATURES (see stage 4). Written into
 REM the PACKAGED package.json only, so the tree's manifests stay release-clean;
 REM main.js reads the feature names in previewFeatures and opens NUCLEUS_ASSISTANT
-REM ('assistant') or NUCLEUS_PLAY ('play') for that package alone (the Tracker
-REM coach and the write paths stay off).
+REM ('assistant') or NUCLEUS_PLAY ('play') for that package alone.
 set "PREVIEW_FEATURES_OVERRIDE="
 if defined NUCLEUS_PREVIEW_FEATURES set "PREVIEW_FEATURES_OVERRIDE=--config.extraMetadata.previewFeatures=%NUCLEUS_PREVIEW_FEATURES%"
 if defined NUCLEUS_PREVIEW_FEATURES echo Packaging with preview features: %NUCLEUS_PREVIEW_FEATURES%

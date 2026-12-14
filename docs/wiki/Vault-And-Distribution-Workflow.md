@@ -59,8 +59,8 @@ and retry the backup. Randall's chat history and task records are saved as a
 consistent copy taken while the app runs, so using Randall during a backup does
 not spoil it. Older backups that hold them as raw files still restore.
 
-A backup leaves out your sign-in, this computer's AI-client settings and its
-folders, and keeps everything else. Its copy of the Tracker data (`nucleome.db`:
+A backup leaves out your sign-in and this computer's AI-client settings and
+folders. Its copy of the Tracker data (`nucleome.db`:
 your replay index, combos, stats and Tracker settings) has the sign-ins taken out
 (your Patreon link for cloud sync and your Discord sign-in), and so are the replay
 and recording folders. The AI connection settings (`assistant/mcp.json`), My game
@@ -75,6 +75,8 @@ from a backup: games, replay records and Tracker settings that name one are left
 Replace brings back the backup's Tracker data; merge adds the games and settings
 you don't have yet and keeps yours. After a replace, the next cloud sync checks
 again which replays your cloud library already has.
+Combo Video's saved projects and songs still come back with Replace. Clip render
+history and previous render errors start fresh.
 A backup whose catalog names a file outside the Vault is refused before anything changes.
 
 Restore supports two basic mindsets:
@@ -108,12 +110,18 @@ then click **Add Unlocked Game**. Its card appears under **Unlocked → Games** 
 Melee disc with supported mods from the project's installed files in the game's **Mods** menu.
 A Pokémon Stadium skin and its four transformations appear together. **Mods → Manage → Stages**
 shows the skin's Nucleus screenshot on the pedestal when one is available. For Stadium sets, it
-shows the base skin's screenshot. Supported custom fighters can bring their own sound packs.
+shows the base skin's screenshot. **Left out** shows how many custom fighters the export skipped.
+Their sounds and announcer calls stay in your project. ISO builds still include custom fighters.
+Retail costumes changed with **Replace** stay in their original color slots. Character select
+skips removed colors, with Default available if every retail color is removed. Teams keeps
+its team color slots. Removing a Zelda or Sheik color hides it for both forms. Online opponents
+and replay viewers see the slot's retail costume. The export lists shared-model costume edits
+under **Left out** when the project has lost the original color index.
 The export result and card report **Left out** items, including changed team colors, installed
 menu and HUD mods, and unsupported changes to stage, fighter and menu records. Nucleus uses the
 project's menu install records to detect edits to graphics that m-ex rebuilds on save. The first
 export may take a few minutes to prepare a clean project for comparison. **Changed** shows costumes
-in a different color slot and older fighter installs built from the Vault's current source. Exporting the project
+in a different color slot. Exporting the project
 again refreshes the same card after a move or rename. You can cancel until the final shelf save starts.
 A canceled export or a failed save preserves the current card. The card keeps its saves and replays and
 merges preferences saved during play into the shelf's shared settings. Choices in the game's

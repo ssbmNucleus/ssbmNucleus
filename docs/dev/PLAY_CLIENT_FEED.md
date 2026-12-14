@@ -5,10 +5,11 @@ Play installs and updates Nucleus Unlocked, the game client (the Source Port cli
 
     https://releases.ssbmnucleus.net/client/windows/latest.json     Windows
     https://releases.ssbmnucleus.net/client/linux/latest.json       Linux, since app 0.10.1
+    https://releases.ssbmnucleus.net/client/mac/latest.json         Apple silicon, macOS 15 or later
 
-Everything below describes the Windows feed; [Linux](#linux) says what differs. macOS has no client.
+The Windows example defines the common format. See [Linux](#linux) and [macOS](#macos) for platform details.
 
-Code: `app/backend/play/platforms.py` (what differs between Windows and Linux),
+Code in `app/backend/play/platforms.py` defines per-platform names and paths.
 `app/backend/play/client_feed.py` (the feed, the checks, the unpacker),
 `app/backend/play/managed.py` (install, update, the switch), `app/backend/play/ed25519.py`
 (the signature check, pure Python), the Play page's cards (`app/frontend/src/play/`), and the
@@ -16,15 +17,15 @@ publisher's side `tools/build/client_feed.py` plus `tools/build/release_to_r2.py
 
 ## Trust
 
-The same scheme as the app's own update feed (`electron/updates/updater.js`), with the same key:
+The same scheme and [bundled public keys](UPDATE_KEY_ROTATION.md) as the app's own update feed.
 
-* Ed25519, key `electron/updates/update-public-key.pem` (copied into
-  `client_feed.PRODUCTION_PUBLIC_KEY_PEM`; `tests/backend/test_play_client_feed.py` fails if the two differ).
+* Ed25519 signatures must verify with `app/electron/updates/update-public-key.pem` or the optional
+  `update-public-key-next.pem` in the same directory. Both files are bundled with the backend when present.
 * The signature covers the canonical JSON of the feed without its `signature`: keys sorted, no
   spaces, UTF-8 (`release_to_r2.canonical_manifest_bytes`), and is
   `{"algorithm": "ed25519", "value": "<base64 of 64 bytes>"}`.
 * Every address in the feed, and every redirect, must be HTTPS on `releases.ssbmnucleus.net` under
-  the platform's own folder (`/client/windows/`, or `/client/linux/` for a Linux app). The ZIP and
+  the platform's own folder (`/client/windows/`, `/client/linux/` or `/client/mac/`). The ZIP and
   the file list are pinned by exact length and SHA-256.
 
 A development backend (never a packaged one) can be pointed at a local stand-in for testing:
@@ -93,17 +94,35 @@ Beside Play's own data, never inside it (the game refuses a client inside the fo
       versions/<version>-<8 hex>/ one verified client each
       staging/, downloads/        an install in progress (removed on failure, Cancel or crash)
 
+On Linux and macOS, the managed root, its install directories, and extracted directories use
+mode 0700. An install also tightens the permissions of existing managed directories.
+
 `<data>` is `%LOCALAPPDATA%\SSBM Nucleus` in a packaged build (`app/` in a source checkout). An install
 never writes Play's saves, its `port-settings.ini` or the player's disc. The new version is switched to
 only after every file matched and its `--print-info` answered with the feed's version; while a game runs
-it waits and is switched to when the game closes. The version before it is removed once nothing runs
-from it. A failure leaves the active version as it was, with the reason on the card.
+it waits and is switched to when the game closes. After saving the switch, the updater moves each
+top-level entry in the old version's `TexturePacks/` with a single same-volume rename. Existing
+destination names take precedence, ignoring case on Windows and macOS. Links, junctions, mount
+points, and failed moves stay in the old version. Cleanup keeps any version that still has entries
+in `TexturePacks/`. At startup with the game closed, the same move can recover missing packs from
+older versions still on disk. Move errors are logged and the verified version remains active.
+
+Pack switches stay in `port-settings.ini`. This migration covers `TexturePacks/` only. Custom music,
+borders, menu backgrounds, shaders, Dolphin-layout textures, and texture dumps remain outside its scope.
 
 All launches with Nucleus Unlocked use the installed client. Updates compare version numbers.
 A managed 1.x test client is considered newer than
 0.1.0, so use a fresh profile to verify the first public install.
 
 ## Before starting a game
+
+By default, Play passes `--fighters-dir none` for every game and leaves saved fighters in place.
+Project export reports one count under **Left out** and skips fighter plugins, rosters and name calls.
+With `NUCLEUS_UNLOCKED_FIGHTERS=1`, the built-in Nucleus Unlocked launch passes `--fighters-dir <data>/play/Fighters`, beside
+`NewStages` and `MenuMods`. Play moves individual files and folders from `play/data/retail/fighters`
+when their names are free. Conflicts and failed moves stay in place and are logged.
+Added games use only a roster supplied by their project, otherwise `none`. Vanilla and the
+replay viewer always get `none`.
 
 Opening Unlocked checks the feed if it has not been checked in the last 30 minutes or the previous
 check reached its deadline. A game or replay
@@ -194,8 +213,8 @@ program that answers `true` or `false` itself is believed.
 points the game at the unpacked folder's own `User/`, `Replays/` and `port-settings.ini` and remembers
 the disc there, and an update replaces that folder. Every place is on the command line instead, the
 same options Windows gets, all under `<data>/play`: `--settings-path`, `--user-dir`, `--card-dir`,
-`--replay-dir`, `--sysgen-data-dir`, `--log-file`, `--shader-cache`, and the working folder (Mods and
-crash files). `--no-remember-iso` is passed only to a program that names it (the Linux 0.1.1 one does
+`--replay-dir`, `--sysgen-data-dir`, `--log-file`, `--shader-cache`, `--fighters-dir`, and the working folder
+for crash files. `--no-remember-iso` is passed only to a program that names it (the Linux 0.1.1 one does
 not; only `Nucleus.sh` remembers a disc). `<data>` is `~/.melee-nexus` in a packaged Linux build (or wherever the player moved the app's data).
 
 * The game is started in a session of its own, with the library folders a packaged Nucleus set for
@@ -205,17 +224,41 @@ not; only `Nucleus.sh` remembers a disc). `<data>` is `~/.melee-nexus` in a pack
 * The built-in Nucleus entry uses the player's Slippi account from where Slippi Dolphin keeps it on
   Linux (`launch.slippi_user_dir_candidates`): `~/.config/SlippiOnline/Slippi`, the mainline build's
   `~/.config/slippi-dolphin/netplay/Slippi`, the XDG data home and the Flatpak's copies; the first
-  that holds `user.json` wins. Replays go where Tracker looks (its own folder choice, else the Slippi
-  Launcher's `rootSlpPath`, else `~/Slippi`).
+  that holds `user.json` wins. Play refreshes its own account copy at launch. The live Slippi
+  account folder is a read-only input. Replays go where Tracker looks (its own folder choice, else
+  the Slippi Launcher's `rootSlpPath`, else `~/Slippi`).
 * The backend adopts a game that restarts itself and reads its real exit status, including a signal.
   If the status is unavailable after the backend restarts, a current `FATAL:` file identifies a reported
   error, another current crash file indicates a crash, and a session without either is recorded as closed.
-* An added game whose fighters bring code of their own cannot start on Linux yet (no fighter plugins,
-  no compatibility engine); the card says so and Dolphin still plays it.
+* Unlocked project export lists custom fighters under **Left out** on Linux, where the client
+  cannot load fighter plugins.
 
-Known gap, on both platforms: the game keeps `MusicPacks/` beside its program, so a first run writes
-`MusicPacks/Tracks.txt` into the `versions/` folder and a player's music packs there do not follow an
-update. It needs an option in the client.
+Legacy Windows and Linux releases keep user media beside the program. The updater carries it
+forward while those releases still use that layout.
+
+## macOS
+
+Both the app UI and the backend check the running Mac before opening Unlocked. The client
+requires native Apple silicon and macOS 15 or later. The `mac-arm64` feed entry
+names a `NucleusClient-<v>-mac-arm64.zip` and matching `.manifest.json`. The package root
+contains `Nucleus.app`. Play starts `Contents/MacOS/melee_source` inside the bundle and passes
+`Contents/Resources/Sys` for games and settings or `Contents/Resources/SysPlayback` for replays.
+`Contents/Resources/melee_game.so` is the game library. The client's `--print-info` supplies both
+public build flags. Play keeps saved games and settings under the separate app data root, which
+defaults to `~/Library/Application Support/SSBM Nucleus` in installed Mac builds.
+
+The sidecar must declare `"platform": "mac-arm64"` and mark the host executable. Every marked file
+must be a thin arm64 Mach-O or contain an arm64 slice in a universal Mach-O. The host must be an
+executable. Other marked files can be executables, dylibs, or bundles. Play installs those files with mode 0755 and the
+other files with mode 0644, following the signed file list. The same signature, URL, path, size
+and SHA-256 checks apply. Linux's glibc and AVX2 checks apply only to Linux.
+
+The built-in Unlocked game looks for the Slippi account in
+`~/Library/Application Support/com.project-slippi.dolphin/netplay/User/Slippi` and checks the
+other supported Launcher layouts. Play refreshes a copy of `user.json` in its own account profile
+at launch. Game Settings opens with the same Play profile. Slippi's account folder stays read-only.
+The replay directory uses Tracker's existing Slippi settings.
+The Mac client can use its linked fighters. Play does not build separate fighter plugins on macOS.
 
 ## Publishing a client (owner)
 
@@ -272,13 +315,28 @@ The same steps with `--platform linux` / `--client-platform linux`. Nothing here
 5. Check: `https://releases.ssbmnucleus.net/client/linux/latest.json` answers the new version, and
    `client/windows/latest.json` is byte for byte what it was.
 
+### An Apple silicon client
+
+Use the client repository's `tools/build_mac_release.sh` output with the same app version rule.
+Run the check and publisher on macOS. Before feed signing, the publisher unpacks the ZIP, checks
+for the host, game library, and Sys resources, and verifies the app's Developer ID Application
+signature and notarization. Check the ZIP and sidecar and write the unsigned feed under
+`app/releases/client/mac/`:
+
+    python tools/build/client_feed.py --platform mac --zip <dir>/NucleusClient-<v>-mac-arm64.zip --manifest <dir>/NucleusClient-<v>-mac-arm64.manifest.json --min-app-version <X.Y.Z>
+
+For a release, use `release_to_r2.py --client-platform mac` with `--client-zip`, `--client-manifest`
+and `--client-min-app-version`. Use `--dry-run` to stage and `--require-upload` to publish to
+`client/mac/`. Check the result at `https://releases.ssbmnucleus.net/client/mac/latest.json`.
+For an ad-hoc test ZIP, use `client_feed.py --allow-adhoc --base-url http://127.0.0.1:<port>`
+with an output directory for the loopback feed.
+
 ## Play in stable builds
 
 The only switch is `PLAY_IN_STABLE` in `app/backend/core/gates.py`. It is True starting in app 0.10.0.
 With it True, `ship_guard.gate_ships('play')` is true on the build hosts in `gates.PLAY_PLATFORMS`:
-Windows since 0.10.0 and Linux since 0.10.1. There `build.bat` and `build-linux.sh` build the
+Windows since 0.10.0, Linux since 0.10.1, and native arm64 macOS 15 or later. The platform scripts build the
 Play frontend (`VITE_PLAY_PREVIEW`), `mex_backend.spec` freezes the `play` package, and the script
 writes `releaseFeatures=play` into the packaged manifest (`ship_guard.py gate play --stable`), which
-`electron/main.js` reads to open `NUCLEUS_PLAY`. macOS builds leave Play out: `build-macos.sh` writes
-no `releaseFeatures`, and the ship guard refuses a `PlayApp` chunk there.
+`electron/main.js` reads to open `NUCLEUS_PLAY` when the runtime requirements are met.
 The public source drop reads the same switch from the staged commit to include Unlocked's source.

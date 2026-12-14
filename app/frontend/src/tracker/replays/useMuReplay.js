@@ -6,14 +6,13 @@ import { appAlert } from '../../shared/ui/appDialogs'
 /**
  * useMuReplay - "Watch in Nucleus Unlocked" for a Tracker replay row (Play builds only).
  *
- * GET /api/play/replay says whether a replay can start now ({available, reason}: the Melee
- * Unlocked folder, its SysPlayback folder, the processor, the user's disc). POST
- * /api/play/replay {path} starts the game's replay viewer as a play_launch job; the backend
+ * GET /api/play/replay reports availability and supported speed choices. POST
+ * /api/play/replay {path, speed?} starts the game's replay viewer as a play_launch job; the backend
  * takes only a replay Tracker indexed. When the viewer ends badly (it could not open the
  * replay, crashed), the job's message is shown.
  *
  * Returns null when Play is off (the action is not offered), else
- * { available, reason, checkingPath, watch(game), refresh() }.
+ * { available, reason, speeds, checkingPath, watch(game, speed), refresh() }.
  */
 const QUIET = new Set(['quit', 'started', 'unwatched'])
 
@@ -37,7 +36,9 @@ export function useMuReplay(enabled) {
   const refresh = useCallback(() => {
     if (!enabled) return
     api.get('/api/play/replay')
-      .then((data) => setStatus({ available: Boolean(data.available), reason: data.reason || null }))
+      .then((data) => setStatus({
+        available: Boolean(data.available), reason: data.reason || null, speeds: data.replay_speeds || [],
+      }))
       .catch(() => setStatus(null))          // Play is not in this backend: nothing to offer
   }, [enabled])
 
@@ -51,12 +52,14 @@ export function useMuReplay(enabled) {
     }
   }, [job, jobId])
 
-  const watch = useCallback(async (game) => {
+  const watch = useCallback(async (game, speed) => {
     if (starting.current) return
     starting.current = true
     setCheckingPath(game.path)
     try {
-      const data = await api.post('/api/play/replay', { path: game.path })
+      const body = { path: game.path }
+      if (status?.speeds.includes(speed)) body.speed = speed
+      const data = await api.post('/api/play/replay', body)
       setJobId(data.job_id || null)
     } catch (err) {
       appAlert(err.message || 'Nucleus Unlocked could not play that replay.')
@@ -65,7 +68,7 @@ export function useMuReplay(enabled) {
       starting.current = false
       setCheckingPath(null)
     }
-  }, [refresh])
+  }, [refresh, status])
 
   if (!enabled || !status) return null
   return { ...status, checkingPath, watch, refresh }

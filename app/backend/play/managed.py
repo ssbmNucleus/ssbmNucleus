@@ -16,7 +16,7 @@ Nothing here reads or writes Play's saves, its settings (play/port-settings.ini)
 
 Install and update are one job (kind ``play_client_install``, one at a time), in order:
 
-  1. read this platform's signed feed (play/client_feed.py; Windows and Linux each have their own)
+  1. read this platform's signed feed (play/client_feed.py)
      and check its signature, schema and trusted origin;
      refuse when this SSBM Nucleus is older than the feed's ``minAppVersion``;
   2. download the sidecar file list (length and SHA-256 pinned by the feed) and the ZIP into a
@@ -41,6 +41,8 @@ import os
 import re
 import secrets
 import shutil
+import stat
+import sys
 import threading
 import time
 from concurrent.futures import Future, TimeoutError
@@ -49,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from core import jobs
-from play import client, client_feed, shelf
+from play import client, client_feed, platforms, shelf
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +131,9 @@ def _read():
 
 
 def _write(state):
-    shelf.write_json(managed_root() / STATE_FILE, state)
+    root = managed_root()
+    client_feed.ensure_install_directory(root)
+    shelf.write_json(root / STATE_FILE, state)
 
 
 def _folder_of(record):
@@ -171,6 +175,15 @@ def reserve_client():
         yield
 
 
+def _switch(state, record):
+    previous = state.get('active')
+    state['active'] = record
+    state.pop('pending', None)
+    _write(state)
+    if isinstance(previous, dict) and previous.get('dir') != record['dir']:
+        _move_texture_packs(previous.get('dir'), record['dir'])
+
+
 def _activate(record):
     """Make `record` the active version now, or keep it as pending while a session runs. -> 'active' | 'pending'."""
     with _lock:
@@ -180,9 +193,7 @@ def _activate(record):
             _write(state)
             logger.info('Play: Nucleus %s is ready; it is used once the game closes', record['version'])
             return 'pending'
-        state['active'] = record
-        state.pop('pending', None)
-        _write(state)
+        _switch(state, record)
     logger.info('Play: Nucleus %s is now the active client', record['version'])
     return 'active'
 
@@ -201,9 +212,7 @@ def settle():
                 return
             if _session_running():
                 return
-            state['active'] = pending
-            state.pop('pending', None)
-            _write(state)
+            _switch(state, pending)
         logger.info('Play: the game closed; Nucleus %s is now the active client', pending['version'])
     except Exception:  # noqa: BLE001 - a status read or a launch never fails on this
         logger.warning('Play: the waiting Nucleus version could not be switched to', exc_info=True)
@@ -255,7 +264,7 @@ def _set_error(message, *, action=None, version=None):
 def _install_platform(checked):
     """Compatibility for the shelf. Linux needs the verified manifest as well as the feed."""
     reason = client.install_platform_error(architecture_only=True)
-    if reason or not client.platform().posix:
+    if reason or client.platform() != platforms.LINUX:
         return {'supported': reason is None, 'message': reason}
     if 'min_glibc' not in checked:
         return {'supported': None, 'message': None}
@@ -400,7 +409,7 @@ def _remember_linux_floor(offer, files):
 def _check_linux_floor(deadline):
     with _check_lock:
         offer = _checked['offer']
-        if not offer or not offer.platform.posix or 'min_glibc' in _checked or _checked['error']:
+        if not offer or offer.platform != platforms.LINUX or 'min_glibc' in _checked or _checked['error']:
             return
     try:
         fetcher = make_fetcher(client_feed.source(), timeout=FEED_SOCKET_TIMEOUT)
@@ -416,7 +425,7 @@ def _check_linux_floor(deadline):
 
 def check(force=False) -> dict:
     """Use a recent check or wait for the shared request. Report any failure in the status."""
-    if client.platform().posix and client.install_platform_error(architecture_only=True):
+    if client.install_platform_error(architecture_only=True):
         return status()
     deadline = time.monotonic() + FEED_REQUEST_TIMEOUT
     request = _feed_request(use_cache=not force)
@@ -555,8 +564,9 @@ def _run(job, action):
 
 def _install(job, action):
     root = managed_root()
+    client_feed.ensure_install_directory(root)
     for sub in (VERSIONS_DIR, STAGING_DIR, DOWNLOADS_DIR):
-        (root / sub).mkdir(parents=True, exist_ok=True)
+        client_feed.ensure_install_directory(root / sub)
     purge(own_job=True)
     _set_error(None)
     tick = _Ticker(job)
@@ -576,7 +586,7 @@ def _install(job, action):
     fetcher = make_fetcher(client_feed.source())
     files = client_feed.fetch_file_list(fetcher, offer, should_stop=job.should_stop)
     job.check_stop()
-    if offer.platform.posix:
+    if offer.platform == platforms.LINUX:
         floor = _remember_linux_floor(offer, files)
         if reason := client.install_platform_error(floor):
             raise InstallError(reason)
@@ -652,6 +662,72 @@ def cancel() -> bool:
 
 # --------------------------------------------------------------------------- tidying
 
+def _pack_path(path, *, directory=True):
+    info = path.lstat()
+    if (stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or (directory and not stat.S_ISDIR(info.st_mode))):
+        raise OSError(f'Unsafe texture pack path: {path}')
+    if sys.platform == 'linux':  # is_mount() cannot see same-filesystem bind mounts
+        name = re.sub(rb'[\\ \t\n]', lambda m: b'\\%03o' % m[0][0], os.fsencode(path.resolve(strict=True)))
+        with open('/proc/self/mountinfo', 'rb') as mounts:
+            mounted = any(line.split()[4] == name for line in mounts)
+    else:
+        mounted = os.name != 'nt' and os.path.ismount(path)
+    if mounted:
+        raise OSError(f'Texture pack path is a mount point: {path}')
+
+
+def _move_texture_packs(old_name, new_name=None, *, recover=False):
+    """Move whole packs, and report whether cleanup must keep the old version."""
+    try:
+        versions = managed_root() / VERSIONS_DIR
+        for name in (old_name,) if new_name is None else (old_name, new_name):
+            if not isinstance(name, str) or not _VERSION_DIR.fullmatch(name):
+                raise OSError(f'Not a managed client version: {name!r}')
+        old = versions / old_name
+        for folder in (versions.parent, versions, old):
+            _pack_path(folder)
+        source = old / 'TexturePacks'
+        try:
+            _pack_path(source)
+        except FileNotFoundError:
+            return False
+        if new_name is None:
+            return next(source.iterdir(), None) is not None
+        entries = list(source.iterdir())
+        new = versions / new_name
+        if not entries or (recover and _in_use(new)):
+            return bool(entries)
+        base = versions.resolve(strict=True)
+        _pack_path(new)
+        target = new / source.name
+        try:
+            _pack_path(target)
+        except FileNotFoundError:
+            target.mkdir(mode=0o700)
+        name_key = str.casefold if sys.platform in ('win32', 'darwin') else str
+        taken = {name_key(item.name) for item in target.iterdir()}
+        for item in entries:
+            key = name_key(item.name)
+            try:
+                if any(folder.resolve(strict=True) != base / folder.parent.name / folder.name
+                       for folder in (source, target)):
+                    raise OSError('Texture pack folders must be inside their managed versions.')
+                destination = target / item.name
+                if key in taken or os.path.lexists(destination):
+                    continue
+                _pack_path(item, directory=False)
+                os.rename(item, destination)
+                taken.add(key)
+            except Exception:  # noqa: BLE001 - every pack is best effort
+                logger.warning('Play: could not move texture pack %s', item, exc_info=True)
+        _pack_path(source)
+        return next(source.iterdir(), None) is not None
+    except Exception:  # noqa: BLE001 - keep the old version on inspection or move failure
+        logger.warning('Play: could not check or move texture packs in %s', old_name, exc_info=True)
+        return True
+
+
 def _in_use(folder: Path) -> bool:
     """Whether a running program was started from inside `folder`."""
     try:
@@ -666,7 +742,7 @@ def _in_use(folder: Path) -> bool:
     return False
 
 
-def purge(*, own_job=False):
+def purge(*, own_job=False, recover=False):
     """Remove what no longer serves: versions that are neither active nor pending and that nothing runs
     from (only while Play runs no session), and staging folders and downloads no job holds. Never raises."""
     try:
@@ -686,8 +762,15 @@ def purge(*, own_job=False):
             versions = root / VERSIONS_DIR
             if not versions.is_dir() or _session_running():
                 return
+            _pack_path(root)
+            _pack_path(versions)
+            active = _folder_of(state.get('active')) if recover else None
+            active_version = client_feed.parse_version(state['active']['version']) if active else None
             for item in versions.iterdir():
                 if item.name in keep or not _VERSION_DIR.fullmatch(item.name) or _in_use(item):
+                    continue
+                older = active and client_feed.parse_version(item.name.split('-')[0]) < active_version
+                if _move_texture_packs(item.name, active.name if older else None, recover=recover):
                     continue
                 logger.info('Play: removing the earlier Nucleus %s', item.name)
                 _remove(item)
@@ -696,5 +779,5 @@ def purge(*, own_job=False):
 
 
 def startup():
-    """At Nucleus's start (app.py): tidy what an earlier run left (purge)."""
-    purge()
+    """Recover packs from still-present older versions before startup tidying."""
+    purge(recover=True)

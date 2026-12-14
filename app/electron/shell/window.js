@@ -106,8 +106,8 @@ function createWindowShell({
         preload: preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        enableRemoteModule: false,
         sandbox: true,
+        webSecurity: true,
         additionalArguments: [
           ...rendererArguments(),
           ...(overlayTitleBar ? ['--titlebar-overlay'] : []),

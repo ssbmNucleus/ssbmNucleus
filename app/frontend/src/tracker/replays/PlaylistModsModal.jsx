@@ -1,15 +1,11 @@
 import { useEffect, useState } from 'react'
-import { BACKEND_URL } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
-import { charName, stageName } from '../../shared/data/meleeNames'
-import GallerySelect from '../../shared/ui/GallerySelect'
 import LiteButton, { PremiumActionButton } from '../lib/LiteGate'
+import LookRows from '../lib/LookRows'
 import { WatchPlayback, stopWatch, useWatchJob, useWatchPlayback } from './WatchPlayback'
 import { popupPart } from './watchJob'
 import '../lib/ModsModal.css'
-
-const API = `${BACKEND_URL}/api/nucleome`
 
 const STOP_BATCH_TITLE = 'Stop after saving the game in progress; finished videos are kept'
 
@@ -80,7 +76,6 @@ export default function PlaylistModsModal({ clips, title, unit = 'combo', onClos
   }
 
   const characters = options?.characters || []
-  const stageMods = (options?.stages || []).filter((s) => (s.mods || []).length > 0)
   const anyPicked = Object.values(charPicks).some(Boolean)
     || Object.values(stagePicks).some(Boolean)
   const clipCount = options?.clip_count ?? clips.length
@@ -127,59 +122,15 @@ export default function PlaylistModsModal({ clips, title, unit = 'combo', onClos
               Pick a skin for any character or stage below — one ISO dresses the
               whole playlist.
             </p>
-            <div className="watchmods-players">
-              {stageMods.map((s) => (
-                <div key={`stage-${s.stage}`} className="watchmods-player watchmods-stagerow">
-                  <img className="watchmods-stageicon" alt=""
-                       src={`${API}/stage-icon/${s.stage}`} />
-                  <div className="watchmods-who">
-                    <span className="watchmods-char">{stageName(s.stage)}</span>
-                    <span className="watchmods-name">Stage</span>
-                  </div>
-                  <GallerySelect
-                    value={stagePicks[s.stage] || ''}
-                    onChange={(v) => setStagePicks((prev) => ({ ...prev, [s.stage]: v }))}
-                    placeholder="Vanilla"
-                    aspect="landscape"
-                    searchPlaceholder="Search stage mods…"
-                    options={s.mods.map((m) => ({
-                      value: m.id,
-                      label: m.name,
-                      icon: m.screenshot ? `${BACKEND_URL}${m.screenshot}` : undefined,
-                    }))}
-                  />
-                </div>
-              ))}
-              {characters.map((c) => (
-                <div key={`char-${c.character}`} className="watchmods-player">
-                  <img className="watchmods-stock" alt=""
-                       src={`${API}/stock/${c.character}/${c.costumes?.[0] ?? 0}`} />
-                  <div className="watchmods-who">
-                    <span className="watchmods-char">{charName(c.character)}</span>
-                    <span className="watchmods-name">
-                      {c.costumes && c.costumes.length > 1
-                        ? `${c.costumes.length} colors in playlist` : 'Character'}
-                    </span>
-                  </div>
-                  {c.skins.length > 0 ? (
-                    <GallerySelect
-                      value={charPicks[c.character] || ''}
-                      onChange={(v) => setCharPicks((prev) => ({ ...prev, [c.character]: v }))}
-                      placeholder="Vanilla"
-                      aspect="portrait"
-                      searchPlaceholder="Search skins…"
-                      options={c.skins.map((s) => ({
-                        value: s.id,
-                        label: s.name,
-                        icon: `${BACKEND_URL}${s.csp}`,
-                      }))}
-                    />
-                  ) : (
-                    <span className="watchmods-noskins">No vault skins for {charName(c.character)}</span>
-                  )}
-                </div>
-              ))}
-            </div>
+            <LookRows
+              characters={characters}
+              stages={options.stages}
+              value={(kind, id) => (kind === 'stage' ? stagePicks[id] : charPicks[id]) || ''}
+              onChange={(kind, id, v) => (kind === 'stage' ? setStagePicks : setCharPicks)(
+                (prev) => ({ ...prev, [id]: v }))}
+              subtitle={(c) => (c.costumes && c.costumes.length > 1
+                ? `${c.costumes.length} colors in playlist` : 'Character')}
+            />
 
             {!options.playback_ready && (
               <p className="watchmods-warn">Slippi playback Dolphin not found — install the Slippi Launcher.</p>

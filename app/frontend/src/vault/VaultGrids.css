@@ -114,6 +114,17 @@
 }
 
 /* Drag-to-reorder states for custom-character cards (mirrors .stage-card) */
+.custom-characters-grid .skin-count,
+.custom-characters-gateway .skin-count {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.custom-characters-grid .btn-edit {
+  opacity: 1;
+  transform: scale(1);
+}
+
 .custom-characters-grid .character-card[draggable="true"] {
   cursor: grab;
   user-select: none;

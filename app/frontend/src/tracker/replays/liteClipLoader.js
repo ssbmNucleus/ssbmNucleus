@@ -93,7 +93,12 @@ function getPack(cid) {
   return pending
 }
 
-async function derive(bytes, options) {
+function aborted(signal) {
+  return signal?.reason instanceof Error ? signal.reason : new DOMException('The load was cancelled', 'AbortError')
+}
+
+async function derive(bytes, options, signal) {
+  if (signal?.aborted) throw aborted(signal)
   let worker
   try {
     worker = new Worker(new URL('./liteDeriver/worker.js', import.meta.url), { type: 'module' })
@@ -102,8 +107,12 @@ async function derive(bytes, options) {
     return deriveFromSlp(bytes, options)
   }
   return new Promise((resolve, reject) => {
-    const fail = error => { worker.terminate(); reject(error) }
+    // A cancelled load stops the worker instead of finishing a clip nobody shows.
+    const stop = () => fail(aborted(signal))
+    signal?.addEventListener('abort', stop, { once: true })
+    const fail = error => { signal?.removeEventListener('abort', stop); worker.terminate(); reject(error) }
     worker.onmessage = ({ data }) => {
+      signal?.removeEventListener('abort', stop)
       worker.terminate()
       if (data.error) {
         const error = new Error(data.error.message)
@@ -117,19 +126,20 @@ async function derive(bytes, options) {
   })
 }
 
-/** Local replays derive finalized TRUE frames. */
-export async function loadLiteClip({ gameId, start, end, clipRef }) {
-  const clip = await loadClip({ gameId, start, end, clipRef })
+/** Local replays derive finalized TRUE frames. `signal` cancels the load. */
+export async function loadLiteClip({ gameId, start, end, clipRef, includeConversions = true, signal }) {
+  const clip = await loadClip({ gameId, start, end, clipRef, includeConversions, signal })
   await Promise.all([ensureStageData(clip?.bundle?.meta?.stage), ensureReplayFighterData(clip?.bundle), ensureReplayItemData(clip?.bundle),
     ensureReplayHitData(clip?.bundle)])
+  if (signal?.aborted) throw aborted(signal)
   return clip
 }
 
-async function loadClip({ gameId, start, end, clipRef }) {
+async function loadClip({ gameId, start, end, clipRef, includeConversions, signal }) {
   if (pythonDeriverEnabled()) {
     return clipRef
-      ? api.get(`${API}/clip-ref/${encodeURIComponent(clipRef)}`)
-      : api.get(`${API}/clip/${gameId}`, { query: { start, end } })
+      ? api.get(`${API}/clip-ref/${encodeURIComponent(clipRef)}`, { signal })
+      : api.get(`${API}/clip/${gameId}`, { query: { start, end }, signal })
   }
   if (clipRef) {
     const resolved = await api.get(`${API}/clip-ref/${encodeURIComponent(clipRef)}/resolve`)
@@ -139,13 +149,15 @@ async function loadClip({ gameId, start, end, clipRef }) {
 
   const [derived, conversions, charmaps] = await Promise.all([
     (async () => {
-      const response = await authenticatedFetch(api.url(`${API}/slp/${gameId}`))
+      const response = await authenticatedFetch(api.url(`${API}/slp/${gameId}`), { signal })
       if (!response.ok) throw new Error(`Replay unavailable (HTTP ${response.status})`)
       // Match the old route: a clip requires both bounds, otherwise whole game.
-      return derive(await response.arrayBuffer(), start != null && end != null ? { start, end } : {})
+      return derive(await response.arrayBuffer(), start != null && end != null ? { start, end } : {}, signal)
     })(),
     // A peppi parse failure must not prevent the JS parser playing a replay.
-    api.get(`${API}/conversions/${gameId}`, { query: { conversions: 1 } }).catch(() => ({})),
+    includeConversions
+      ? api.get(`${API}/conversions/${gameId}`, { query: { conversions: 1 } }).catch(() => ({}))
+      : {},
     getCharmaps().catch(() => null),
   ])
   if (!derived?.meta || derived.meta.n < 2) throw new Error('Clip frames out of range for this game')

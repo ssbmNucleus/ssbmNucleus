@@ -15,7 +15,7 @@ test('Export renders Add Unlocked Game and clicking it chooses the project expor
   const buttons = new Map()
   new Function('require', 'module', 'exports', compiled)(name => {
     if (name === './ExportHome.css') return {}
-    if (name === './MeleeUnlockedCard') return () => null
+    if (name === './MeleeUnlockedCard') return () => 'Fighter plugins'
     if (name === '../../shared/jobs/shelfAdd') return shelfAdd
     if (name === 'react/jsx-runtime') {
       return {
@@ -31,11 +31,15 @@ test('Export renders Add Unlocked Game and clicking it chooses the project expor
     return require(name)
   }, module, module.exports)
   const actions = []
-  const html = renderToStaticMarkup(jsx(module.exports.default, {
+  const render = unlockedFighters => renderToStaticMarkup(jsx(module.exports.default, {
+    unlockedFighters,
     name: 'Custom Game', iso: { open: false }, patch: { open: false },
     shelf: { open: true, name: 'Shelf Game', description: 'My mods' },
     onAddUnlockedProject: () => actions.push('project'),
   }))
+  assert.match(render(true), /Fighter plugins/)
+  const html = render()
+  assert.doesNotMatch(html, /Fighter plugins/)
   assert.match(html, /<button[^>]+>Add Unlocked Game<\/button>/)
   assert.equal((html.match(/class="export-option-main"/g) || []).length, 3)
   assert.match(html, /Name, description and cover/)

@@ -223,6 +223,22 @@ def _game_start_bytes(f, head):
     return sizes, gs_off, head[gs_off:gs_off + 1 + gs_size]
 
 
+def slp_version(path):
+    """The Slippi replay format version in GameStart as (major, minor, build),
+    or None when the file has none to read. Reads the first 4 KB."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        if not head.startswith(HEADER):
+            return None
+        _sizes, gs_off = _parse_payload_sizes(head)
+    except (OSError, SlpParseError, IndexError):     # IndexError: a cut-off table
+        return None
+    if len(head) < gs_off + 4 or head[gs_off] != CMD_GAME_START:
+        return None
+    return tuple(head[gs_off + 1:gs_off + 4])
+
+
 def _sjis_field(raw):
     """A NUL-terminated Shift-JIS field as text, or None when it is empty or
     not clean text: undecodable bytes, or a control, private-use or

@@ -3,27 +3,27 @@ import assert from 'node:assert/strict'
 import { deferred, hookHarness, loadModule } from '../../../../tests/frontend/hookHarness.mjs'
 import {
   CPU_MESSAGE, NUCLEUS_IN_DOLPHIN, UNSUPPORTED_PLATFORM, addingCard, bannerFit, cardLine, cardState, coverKind, crashButton,
-  crashJobId, crashReportSummary, crashSendError, engineNote, fileSize, installLine, percent,
+  crashJobId, crashReportSummary, crashSendError, fileSize, installLine, percent,
   pickTarget, replacedEntry, targetChoices,
 } from './playCards.js'
 
 const retail = {
   id: 'retail', name: 'Nucleus Unlocked', description: 'Mods, online lobbies and training, built in.', builtin: true,
-  engine: 'source', defaultTarget: 'mu', hasCover: false,
+  defaultTarget: 'mu', hasCover: false,
   targets: { mu: { available: true }, dolphin: { available: true } },
 }
 const vanilla = {
   id: 'vanilla', name: 'Vanilla', description: 'Melee with nothing changed.', builtin: true, hasCover: true,
-  engine: 'source', defaultTarget: 'mu', options: { vanilla: true },
+  defaultTarget: 'mu', options: { vanilla: true },
   targets: { mu: { available: true }, dolphin: { available: false, reason: 'Vanilla runs on Melee Unlocked only.' } },
 }
 const ready = {
   platform: { supported: true }, retailIso: { set: true }, slippiPath: 'C:\\Slippi',
-  client: { set: true, valid: true, engines: { source: true, compat: true } },
+  client: { set: true, valid: true },
 }
 const job = (fields) => ({ id: 'j', kind: 'play_launch', status: 'running', params: { entryId: 'retail' }, extra: {}, ...fields })
 // An added game, and the installed client's states (play/managed.py status, the play_client_install job).
-const added = { id: 'abcdefabcdef', name: 'PokeMelee', builtin: false, engine: 'source', defaultTarget: 'mu',
+const added = { id: 'abcdefabcdef', name: 'PokeMelee', builtin: false, defaultTarget: 'mu',
   targets: { mu: { available: true }, dolphin: { available: true } } }
 const none = { ...ready, client: { set: false, source: null, valid: false, error: null, folder: '' } }
 const offer = { version: '1.0.8', size: 312 * 1024 * 1024, minAppVersion: '0.9.3', appTooOld: false }
@@ -36,12 +36,12 @@ test('a card with everything set up is ready', () => {
     { state: 'ready', label: 'Play', reason: null, canPlay: true, target: 'mu', action: 'play', progress: null })
 })
 
-test('not on Windows or Linux', () => {
-  const s = cardState({ entry: retail, env: { ...ready, platform: { supported: false, message: 'Nucleus Unlocked runs on Windows and Linux only for now.' } } })
+test('on an unsupported platform', () => {
+  const s = cardState({ entry: retail, env: { ...ready, platform: { supported: false, message: UNSUPPORTED_PLATFORM } } })
   assert.equal(s.state, 'unsupported')
   assert.equal(s.reason, "Can't run on this PC, see above")
   assert.equal(s.label, null)
-  assert.equal(UNSUPPORTED_PLATFORM, 'Nucleus Unlocked runs on Windows and Linux only for now.')
+  assert.equal(UNSUPPORTED_PLATFORM, 'Nucleus Unlocked runs on Windows, Linux, and Apple silicon Macs with macOS 15 or later.')
   assert.equal(s.canPlay, false)
 })
 
@@ -379,17 +379,6 @@ test('a target that is not available says why', () => {
   assert.match(noSlippi.reason, /Slippi Dolphin folder/)
   const checking = cardState({ entry: added, env: { ...ready, slippiPath: '', setup: { slippi: 'checking' } }, target: 'dolphin' })
   assert.deepEqual([checking.label, checking.action], ['Checking...', null])
-})
-
-test('the compatibility engine', () => {
-  const entry = { ...retail, id: 'abcdefabcdef', builtin: false, engine: 'compat', engineReason: 'Runs on the compatibility engine (slower): 2 fighters have no native code.' }
-  assert.equal(cardState({ entry, env: ready }).state, 'ready')
-  const without = { ...ready, client: { ...ready.client, engines: { source: true, compat: false } } }
-  assert.equal(cardState({ entry, env: without }).state, 'unavailable')
-  assert.match(cardState({ entry, env: without }).reason, /Dolphin, or choose the Source Port/)
-  assert.equal(cardState({ entry, env: without, target: 'dolphin' }).target, 'dolphin')
-  assert.equal(engineNote(entry), entry.engineReason)
-  assert.equal(engineNote(retail), null)
 })
 
 test('the target defaults to the last one used, and the chooser lists every target', () => {

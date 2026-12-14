@@ -25,7 +25,7 @@ import CspManagerModal from '../CspManagerModal'
 import SlippiSafetyDialog from '../import/SlippiSafetyDialog'
 import ConfirmDialog from '../../shared/ui/ConfirmDialog'
 import ContextMenu from '../ContextMenu'
-import SkinCreator from '../editors/SkinCreator'
+import SkinCreator, { supportsSkinModel } from '../editors/SkinCreator'
 import EmbeddedModelViewer from '../../shared/viewer/EmbeddedModelViewer'
 import PoseManagerModal from './poses/PoseManagerModal'
 import { getDefaultCostumeCode } from './poses/animData'
@@ -233,6 +233,7 @@ export default function CharacterDetailView({
   // G&W color creator — replaces the SkinCreator for Mr. Game & Watch, whose
   // colors are engine-side (m-ex GawColors table) rather than DAT textures.
   const isGaw = selectedCharacter === 'Mr. Game & Watch'
+  const canEditModel = supportsSkinModel(selectedCharacter)
   const [showGawCreator, setShowGawCreator] = useState(false)
 
   // Helper to delete a folder
@@ -368,6 +369,7 @@ export default function CharacterDetailView({
                   onDragEnd={handleDragEnd}
                   onContextMenu={sortIsCustom ? handleSkinContextMenu : null}
                   onEditClick={handleEditClick}
+                  showEditIcon={canEditModel}
                   justDraggedRef={justDraggedRef}
                 />
               )
@@ -424,6 +426,7 @@ export default function CharacterDetailView({
         safetyBusy={safetyBusy}
         onOpenCspManager={openCspManager}
         onStartSkinCreator={startSkinCreatorFromVault}
+        onEditModel={canEditModel ? costume => startSkinCreatorFromVault({ ...costume, initialTab: 'model' }) : null}
         onView3D={() => setShow3DViewer(true)}
         onTestInGame={() => inGameTest.startCostumeTest({
           character: editingItem?.data?.character,
@@ -485,7 +488,7 @@ export default function CharacterDetailView({
         onClose={closeSkinCreator}
         selectedCharacter={selectedCharacter}
         onSkinCreatorChange={onSkinCreatorChange}
-        onRefresh={onRefresh}
+        onRefresh={() => { setLastImageUpdate(Date.now()); onRefresh?.() }}
         initialCostume={skinCreatorInitialCostume}
       />
       <PoseManagerModal

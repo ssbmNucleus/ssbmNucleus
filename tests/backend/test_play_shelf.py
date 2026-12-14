@@ -1,5 +1,5 @@
 """Play's shelf store (play/shelf.py) and its Melee Unlocked folder check (play/client.py):
-entries, ids, atomic writes, existing discs, covers, and which folders count as a
+project entries, ids, atomic writes, covers, and which folders count as a
 Melee Unlocked install. Everything runs in a temporary Play folder."""
 from tests.paths import BACKEND
 import io
@@ -24,11 +24,10 @@ def play(tmp_path, monkeypatch):
 
 
 def _added(name='PokeMelee', **extra):
-    entry_id, folder = shelf.reserve()
-    (folder / shelf.DISC_FILE).write_bytes(b'disc')
-    entry = {'id': entry_id, 'name': name, 'description': 'A test game.', 'disc': {'kind': 'owned', 'size': 4},
-             'targets': {shelf.TARGET_MU: {'available': True}, shelf.TARGET_DOLPHIN: {'available': True}},
-             'defaultTarget': shelf.TARGET_MU, 'engine': shelf.ENGINE_SOURCE, **extra}
+    entry_id, _ = shelf.reserve()
+    entry = {'id': entry_id, 'name': name, 'description': 'A test game.', 'disc': {'kind': 'retail'},
+             'origin': {'kind': 'project'}, 'projectKey': entry_id,
+             'targets': {shelf.TARGET_MU: {'available': True}}, 'defaultTarget': shelf.TARGET_MU, **extra}
     return shelf.add(entry)
 
 
@@ -110,7 +109,7 @@ def test_folders_are_made_from_stored_ids_only(play):
 def test_stored_entries_with_a_foreign_id_are_ignored(play):
     play.mkdir(parents=True)
     (play / shelf.SHELF_FILE).write_text(json.dumps({'entries': [
-        {'id': '../../evil', 'name': 'x'}, {'id': 'abcdefabcdef', 'name': 'Fine'}]}), encoding='utf-8')
+        {'id': '../../evil', 'name': 'x'}, {'id': 'abcdefabcdef', 'name': 'Fine', 'origin': {'kind': 'project'}}]}), encoding='utf-8')
     assert [e['id'] for e in shelf.entries()] == ['retail', 'vanilla', 'abcdefabcdef']
 
 
@@ -140,10 +139,9 @@ def test_a_replace_swaps_the_games_files_in_one_write(play):
     (old_dir / shelf.FIGHTERS_DIR / 'mine.muft').write_bytes(b'plugin')
     shelf.set_cover(first['id'], _png())
     files, new_dir = shelf.reserve()
-    (new_dir / shelf.DISC_FILE).write_bytes(b'new disc')
-    built = {'id': files, 'name': 'From the build', 'description': 'From the build', 'disc': {'kind': 'owned', 'size': 8},
-             'targets': {shelf.TARGET_MU: {'available': True}}, 'defaultTarget': shelf.TARGET_MU,
-             'engine': shelf.ENGINE_SOURCE}
+    (new_dir / shelf.FIGHTERS_DIR).mkdir()
+    (new_dir / shelf.FIGHTERS_DIR / 'new.mufighter').write_bytes(b'new plugin')
+    built = {**first, 'id': files, 'name': 'From the build', 'description': 'From the build'}
 
     # Refused, and nothing changed: unknown entry, the game running, a folder that was not reserved.
     with pytest.raises(shelf.ShelfError) as raised:
@@ -155,25 +153,24 @@ def test_a_replace_swaps_the_games_files_in_one_write(play):
     for bad in (second['id'], first['id'], 'dddddddddddd', '../games', None):
         with pytest.raises(shelf.ShelfError):
             shelf.replace(first['id'], built, files=bad)
-    assert shelf.folder_of(first['id']) == first['id'] and shelf.get(first['id'])['disc']['size'] == 4
+    assert shelf.folder_of(first['id']) == first['id'] and shelf.get(first['id'])['name'] == 'PokeMelee'
 
     out, old_files = shelf.replace(first['id'], built, files=files)
     assert old_files == first['id']
     assert (out['id'], out['name'], out['description']) == (first['id'], 'PokeMelee', 'A test game.')
-    assert out['files'] == files and out['cover'] is True and out['disc']['size'] == 8
+    assert out['files'] == files and out['cover'] is True
     assert [e['id'] for e in shelf.entries()][2:] == [first['id'], second['id']]        # same place
     assert shelf.game_dir(shelf.get(first['id'])) == new_dir and shelf.folder_of(first['id']) == files
     assert shelf.data_dir(shelf.get(first['id'])) == play / 'data' / first['id']      # its saves stay put
-    assert (new_dir / shelf.FIGHTERS_DIR / 'mine.muft').read_bytes() == b'plugin'
+    assert (new_dir / shelf.FIGHTERS_DIR / 'new.mufighter').read_bytes() == b'new plugin'
+    assert not (new_dir / shelf.FIGHTERS_DIR / 'mine.muft').exists()
     assert (new_dir / shelf.COVER_FILE).is_file()
     # discard removes only a folder no entry uses.
     shelf.discard(files)
     assert new_dir.is_dir()
     shelf.discard(old_files)
     assert not old_dir.exists()
-    assert shelf.folder_of('retail') is None and shelf.same_game('pokemelee') == {'id': first['id'],
-                                                                                  'name': 'PokeMelee'}
-    assert shelf.same_game('Melee') is None                     # a built-in game is never matched
+    assert shelf.folder_of('retail') is None
 
 
 # --------------------------------------------------------------------------- atomic writes
@@ -211,33 +208,6 @@ def test_settings_are_kept_and_cleared(play):
     assert shelf.read_settings() == {**old_settings, 'slippiAccount': 'account-id'}
     shelf.write_settings(slippiAccount=None)
     assert shelf.read_settings() == old_settings
-
-
-# --------------------------------------------------------------------------- discs
-
-@pytest.mark.parametrize('how', ['linked', 'copied'])
-def test_an_existing_export_disc_stays_on_the_shelf_and_can_be_launched(play, tmp_path, monkeypatch, how):
-    from play import accounts, launch
-
-    entry = _added(origin={'kind': 'export', 'filename': 'Saved game.iso'},
-                   disc={'kind': 'owned', 'size': 4, 'how': how})
-    stored = (play / shelf.SHELF_FILE).read_bytes()
-    folder = fake_client(tmp_path / 'client')
-    monkeypatch.setattr(launch, 'ready_client', lambda **_: folder)
-    monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'retail.iso')
-    monkeypatch.setattr(launch, '_seed_settings', lambda _: None)
-    monkeypatch.setattr(accounts, 'launch_user_dir', lambda _: None)
-
-    assert [e['id'] for e in shelf.entries()][2:] == [entry['id']]
-    loaded = shelf.get(entry['id'])
-    assert shelf.public(loaded)['origin'] == entry['origin']
-    assert loaded['disc'] == entry['disc']
-    disc = shelf.disc_path(loaded)
-    assert disc.read_bytes() == b'disc'
-    command = launch.plan(loaded)
-    assert command.args[command.args.index('--mod-iso') + 1] == str(disc)
-    assert command.cwd == shelf.data_dir(loaded)
-    assert (play / shelf.SHELF_FILE).read_bytes() == stored
 
 
 # --------------------------------------------------------------------------- covers
@@ -282,11 +252,11 @@ def test_cover_size_limits(play, monkeypatch):
 
 
 def test_public_view_has_no_paths(play):
-    entry = _added(origin={'kind': 'export', 'project': 'PokeMelee'})
+    entry = _added()
     view = shelf.public(shelf.get(entry['id']))
     text = json.dumps(view)
     assert str(play) not in text and 'disc.iso' not in text
-    assert view['removable'] is True and view['origin'] == {'kind': 'export', 'project': 'PokeMelee'}
+    assert view['removable'] is True and view['origin'] == {'kind': 'project'}
 
 
 # --------------------------------------------------------------------------- the Melee Unlocked folder
@@ -321,28 +291,12 @@ def use_installed_client(monkeypatch, folder):
     monkeypatch.setattr(client, '_managed_folder', lambda *, check_update=False: folder)
 
 
-def fake_plugin(path: Path, *, abi=INFO_106['plugin_abi'], fmt=2, magic=b'MUFT'):
-    """A minimal x86-64 COFF object with the mu_fighter_plugin record a .mufighter carries."""
-    import struct
-    record = magic + struct.pack('<I', fmt) + bytes.fromhex(abi)
-    header = struct.pack('<HHIIIHH', 0x8664, 1, 0, 60 + len(record), 1, 0, 0)
-    section = b'.rdata\0\0' + struct.pack('<IIIIIIHHI', 0, 0, len(record), 60, 0, 0, 0, 0, 0)
-    name = b'mu_fighter_plugin\0'
-    symbol = b'\0\0\0\0' + struct.pack('<I', 4) + struct.pack('<IhHBB', 0, 1, 0, 2, 0)
-    strings = struct.pack('<I', 4 + len(name)) + name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(header + section + record + symbol + strings)
-    return path
-
-
-def fake_client(root: Path, *, compat=True):
+def fake_client(root: Path):
     root.mkdir(parents=True, exist_ok=True)
     # A stand-in program file that names the launch options, as a 1.0.6 one does (client.mentions).
     (root / client.SOURCE_EXE).write_bytes(b'MZ ' + ' '.join(client.LAUNCH_OPTIONS).encode())
     (root / client.GAME_DLL).write_bytes(b'MZ')
     (root / client.SYS_DIR).mkdir(exist_ok=True)
-    if compat:
-        (root / client.COMPAT_EXE).write_bytes(b'MZ')
     return root
 
 
@@ -351,15 +305,8 @@ def test_a_melee_unlocked_folder_is_verified(play, tmp_path, monkeypatch):
     use_installed_client(monkeypatch, folder)
     result = client.status()
     assert result['valid'] is True and result['folder'] == str(folder.resolve())
-    assert result['engines'] == {'source': True, 'compat': True}
     checked = client.check_folder(folder, release=True)
-    assert client.executable(checked, 'source') == folder.resolve() / 'melee_source.exe'
-    assert client.executable(checked, 'compat') == folder.resolve() / 'melee_port.exe'
-    # Without the compatibility engine the folder still plays everything else.
-    (folder / client.COMPAT_EXE).unlink()
-    assert client.status()['engines']['compat'] is False
-    with pytest.raises(client.ClientError):
-        client.executable(folder, 'compat')
+    assert client.executable(checked) == folder.resolve() / 'melee_source.exe'
 
 
 def test_a_dev_backend_starts_games_from_its_own_client_folder(play, tmp_path, monkeypatch):
@@ -408,7 +355,7 @@ def test_the_clients_facts_are_read_once_per_program(play, tmp_path, monkeypatch
     assert result['cpuBaseline'] == 'AVX2' and result['cpuSupported'] is True
     assert result['pluginAbi'] == INFO_106['plugin_abi'] and result['pluginFormat'] == 2
     assert result['features'] == {'fighters_dir': True, 'no_remember_iso': True, 'no_crash_dialog': True,
-                                  'no_dialogs': True}
+                                  'no_dialogs': True, 'record_video': False}
     assert result['playback'] is False
     (folder / client.SYS_PLAYBACK_DIR).mkdir()
     assert client.status()['playback'] is True

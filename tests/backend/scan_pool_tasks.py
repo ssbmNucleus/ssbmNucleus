@@ -40,3 +40,11 @@ def hang(path):
 
 def raise_oserror(path):
     raise OSError(f"the task's own error for {os.path.basename(path)}")
+
+
+def mark_unreadable(path):
+    """What slp_guard does in the worker when peppi_py panics on a replay."""
+    from tracker.store import scan_pool
+    scan_pool.mark_unreadable(scan_pool.file_key(path), "worker-reader",
+                              "it panicked in the worker")
+    return os.getpid()

@@ -1,10 +1,7 @@
-"""Frame analyzer — per-player frame-derived stats (vendored analyzer_v2).
+"""Per-player replay statistics for Tracker and the offline rank baselines.
 
-VENDORED COPY of <monorepo>/tools/rank-baselines/analyzer_v2.py so the app can deep-mine the
-user's own replays in place. Keep the two in sync (this file is a straight
-copy plus this header), and bump ANALYZER_VERSION in deep_stats.py on any
-stat-definition change so already-mined rows re-mine lazily. Requires
-peppi-py (requirements.txt + mex_backend.spec hiddenimports).
+The standalone miners copy this file without the rest of the backend.
+Bump ANALYZER_VERSION in deep_stats.py when a stat definition changes.
 
 Character-agnostic. For every player in a 1v1 game it emits one row with:
 
@@ -139,7 +136,11 @@ def _classify_oos_option(state, pos_x, f, n, opp_x):
 
 def analyze_game(fn, min_frames=MIN_FRAMES):
     """Return a list of per-player stat rows for a 1v1 game (both players)."""
-    from peppi_py import read_slippi
+    try:
+        # in the app: the guard knows which files the reader cannot read
+        from ..store.slp_guard import read_slippi
+    except ImportError:
+        from peppi_py import read_slippi      # the standalone miners
     try:
         g = read_slippi(fn)
     except Exception:

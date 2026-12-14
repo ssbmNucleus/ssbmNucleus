@@ -233,7 +233,7 @@ export default function CodesManagerModal({ show, onClose }) {
   let changes = 0
   for (const [h, on] of now) if (!loaded.has(h) || loaded.get(h) !== on) changes++
   for (const h of loaded.keys()) if (!now.has(h)) changes++
-  const sssOff = live.some((c) => c.default && !c.enabled)
+  const sssOff = live.some((c) => c.default && !c.enabled && c.name === 'Skip Slippi SSS')
   const dolphinList = dolphinCodes?.available ? dolphinCodes.codes : []
 
   const modal = (
@@ -270,7 +270,7 @@ export default function CodesManagerModal({ show, onClose }) {
                       <span className="codes-mgr-row-text">
                         <span className="codes-row-name">{displayName(c.name)}</span>
                         <span className="codes-row-meta">
-                          {c.default ? 'Needed for Slippi Dolphin' : c.creator}
+                          {c.default ? (c.defaultNote || 'Needed for Slippi Dolphin') : c.creator}
                         </span>
                       </span>
                     </label>

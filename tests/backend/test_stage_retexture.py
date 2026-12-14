@@ -364,7 +364,8 @@ def test_checkpoint_paths_take_a_usd_stage_and_prune_old_copies(lab, monkeypatch
     assert not old.exists()
 
 
-def test_checkpoint_copies_go_with_the_backend_and_an_earlier_runs_at_the_next_start(lab, monkeypatch, tmp_path):
+def test_checkpoint_copies_go_with_the_backend_and_an_earlier_runs_at_the_next_start(
+        lab, monkeypatch, tmp_path, isolated_viewer_folders):
     """0.9.0 smoke test: viewer_checkpoint_* folders were left in the data scratch after the app quit. The backend
     removes its own copies as it shuts down (the shutdown route ends with os._exit, which runs no atexit), and a
     start removes every copy an earlier run left, however new."""
@@ -375,7 +376,6 @@ def test_checkpoint_copies_go_with_the_backend_and_an_earlier_runs_at_the_next_s
     scratch.mkdir()
     monkeypatch.setattr(viewer_routes.tempfile, 'gettempdir', lambda: str(scratch))
     monkeypatch.setattr(viewer_routes.tempfile, 'tempdir', str(scratch))
-    monkeypatch.setattr(viewer_routes, '_made', set())
     earlier = scratch / (viewer_routes.CHECKPOINT_COPY_PREFIX + 'earlier')     # a minute old: not this run's
     earlier.mkdir()
     (earlier / 'GrPs.usd').write_bytes(b'x')

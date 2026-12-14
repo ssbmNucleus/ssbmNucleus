@@ -181,7 +181,6 @@ The vault refusing the costume is not a failure: the import is `done`, not saved
 | `chat/import_job.py` | The `import_model` job (`SCHEMA`): the fighter (app name <-> rigswap's), rigswap as a subprocess, the running card, Stop, the vault save with its receipt, the reply (done, the fighter it picked, a failure said), and a change to a finished import (`change`) |
 | `chat/attached_model.py` | An attached model waiting to be imported (how an ordinary chat starts one) |
 | `studio/finish.py` | The vault save: costume DAT -> new vault costume with its portrait, stock icon and Slippi fix (`finish`, `costume_code`, `vault_storage`) |
-| `studio/slippi.py` | The Slippi check on a costume DAT (`check`) |
 
 `studio/` keeps its name because the Pokemon-cast build tools outside the repo import `finish` and `slippi` from it.
 The one helper outside this folder is `shared/modellab/fighter_catalog.py` (the app's fighter names and Pl codes).

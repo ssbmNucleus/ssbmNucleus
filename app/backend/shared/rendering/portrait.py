@@ -294,7 +294,7 @@ class Portrait(NamedTuple):
     pose_applied: bool
 
 
-def render_portrait(dat_file, character, *, pose_name=None, scale=1,
+def render_portrait(dat_file, character, *, pose_name=None, pose_path=None, scale=1,
                     paired_dat=None, color_index=None, gw_colors=None,
                     no_shadow=False):
     """Render `dat_file`'s portrait. Returns a `Portrait(path, pose_applied)`.
@@ -302,6 +302,7 @@ def render_portrait(dat_file, character, *, pose_name=None, scale=1,
     pose_name   the costume's active pose, or None for the character default.
                 A pose whose file is missing, or whose render fails, falls back
                 to the default WITH `pose_applied=False` -- never silently.
+    pose_path   optional private copy of the named pose, staged by the caller.
     paired_dat  Ice Climbers' Nana DAT, so the composite has both climbers.
                 Wins over a pose (see the module docstring), again reported.
     color_index CSS slot, used for Mr. Game & Watch's vanilla 4-colour table.
@@ -311,8 +312,7 @@ def render_portrait(dat_file, character, *, pose_name=None, scale=1,
     The caller owns the output file: `generate_csp` writes its output next to
     the input, so callers that must not litter render from a temp copy.
     """
-    pose_path = None
-    if pose_name:
+    if pose_name and pose_path is None:
         candidate = poses_dir(character) / f"{pose_name}.yml"
         if candidate.exists():
             pose_path = candidate

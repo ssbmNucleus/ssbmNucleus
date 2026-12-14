@@ -429,7 +429,6 @@
 }
 
 .play-card-description,
-.play-card-engine,
 .play-card-reason {
   margin: 0;
   font-size: var(--text-sm);
@@ -445,10 +444,6 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.play-card-engine {
-  color: var(--color-warning);
 }
 
 .play-card-reason {
@@ -541,31 +536,6 @@
 
 .play-quiet:disabled {
   opacity: 0.45;
-  cursor: default;
-}
-
-.play-target {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 11rem;
-  height: 2.5rem;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-elevated);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: border-color var(--transition-fast), color var(--transition-fast);
-}
-
-.play-target:hover:not(:disabled) {
-  border-color: var(--color-border);
-  color: var(--color-text-primary);
-}
-
-.play-target:disabled {
-  opacity: 0.5;
   cursor: default;
 }
 

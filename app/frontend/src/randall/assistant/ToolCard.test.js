@@ -32,7 +32,7 @@ new Function('require', 'module', 'exports', compiled)(name => {
   if (name.startsWith('.')) return stub(name)
   return realRequire(name)
 }, module, module.exports)
-const { ToolCard } = module.exports
+const { ToolCard, ChatFallback } = module.exports
 const render = tool => renderToStaticMarkup(React.createElement(ToolCard, { tool, cards: [], selection: new Set() }))
 
 test('a stored chat with a retired first-import step renders as a plain labelled step', () => {
@@ -54,4 +54,15 @@ test('the current import tool still reaches the model step card', () => {
   routed.length = 0
   const html = render({ id: 't2', name: 'import_model', status: 'done', result: {} })
   assert.match(html, /data-stub="\.\/ModFileCards:ModToolActivity"/)
+})
+
+// Issue 110: a conversation that cannot be drawn says so and offers the ways out, instead of a blank window.
+test('a conversation that cannot be drawn offers a new chat, deleting it and the other chats', () => {
+  const html = renderToStaticMarkup(React.createElement(ChatFallback, { onNew() {}, onDelete() {}, onHistory() {}, onRetry() {} }))
+  assert.match(html, /This conversation could not be shown/)
+  for (const label of ['Start a new chat', 'Delete this conversation', 'Open another chat', 'Try again']) {
+    assert.match(html, new RegExp(`>${label}</button>`))
+  }
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(ChatFallback, { onNew() {}, onHistory() {}, onRetry() {} })),
+    /Delete this conversation/, 'a chat never saved has nothing to delete')
 })

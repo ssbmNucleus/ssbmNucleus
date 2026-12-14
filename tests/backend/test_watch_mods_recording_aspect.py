@@ -198,7 +198,7 @@ def test_no_music_is_live_during_playback_and_restored_on_error(
     user, gfx = _job_env(tmp_path, monkeypatch)
     seen = {}
 
-    def fake_launch(dolphin, comm, iso, job=None):
+    def fake_launch(dolphin, comm, iso, job=None, on_status=None):
         text = (user / "GameSettings" / "GALE01r2.ini").read_text(encoding="utf-8")
         seen["enabled"] = _section(text, "Gecko_Enabled")
         seen["disabled"] = _section(text, "Gecko_Disabled")
@@ -225,7 +225,7 @@ def test_watch_without_options_changes_nothing(tmp_path, monkeypatch):
         def wait(self):
             return 0
 
-    def fake_launch(dolphin, comm, iso, job=None):
+    def fake_launch(dolphin, comm, iso, job=None, on_status=None):
         seen["ini"] = (user / "GameSettings" / "GALE01r2.ini").exists()
         seen["owned"] = dict(job.owned)
         return _Done()
@@ -250,7 +250,7 @@ def test_encoder_failure_reaches_job_and_restores_recording_settings(tmp_path, m
         def wait(self):
             return 0
 
-    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *args: Done())
+    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *args, **kw: Done())
 
     def fail_encode(*args, **kwargs):
         raise RuntimeError("Recording encoding failed: controlled failure")

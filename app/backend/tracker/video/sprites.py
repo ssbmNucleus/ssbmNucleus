@@ -1,7 +1,7 @@
 """Melee-derived UI sprites for nucleOME, extracted straight from the user's
 vanilla ISO -- no emulator, no bundled game art.
 
-Two sprite sets, both read from DAT files with the pure-Python HSD reader in
+Three sprite sets, all read from DAT files with the pure-Python HSD reader in
 shared.rendering.datprobe:
 
   * randall -- the Yoshi's Story cloud (GrSt.dat map_head model group 2).
@@ -21,6 +21,15 @@ shared.rendering.datprobe:
         60 degrees every 2 frames over a 12-frame loop (the hexagram
         flicker). Decomp ground truth: ftFx_SpecialLw.c -> efalt.c cases
         0x488/0x48A -> internal ids 3000/3002 -> table entries 0/2.
+
+  * hud -- the match HUD's damage readout (IfAll.usd). DmgNum_scene_models
+    holds the digit glyphs 0-9 (one 32x36 IA4 texture-swap track) and the
+    percent sign (32x24 IA4); DmgMrk_scene_models the 16 series emblems
+    drawn faintly behind each percent (80x64 I4). Saved as they are:
+    grey = the texel's intensity, alpha = its alpha (I4: the intensity).
+    The game's TEV blends a glyph from black to the damage colour by the
+    texel's intensity, so the white fill takes the colour and the black rim
+    stays black; the Tracker viewer does the same (liteHud.tintTexels).
 
 Everything is derived lazily into STORAGE_PATH/nucleome/sprites/ from the
 recorded vanilla ISO (vanilla_refs), the same self-healing pattern the extras
@@ -44,7 +53,7 @@ from shared.vanilla_extract import vanilla_refs
 logger = logging.getLogger(__name__)
 
 # bump when the derivation output changes so existing installs regenerate
-SPRITES_VERSION = 1
+SPRITES_VERSION = 2
 
 SHINE_SIZE = 256        # rendered sprite edge in px
 _SUPERSAMPLE = 4        # rasterize at N x and downscale for clean edges
@@ -387,6 +396,65 @@ def _derive_shine(dat, out_dir):
 
 
 # --------------------------------------------------------------------------- #
+# Damage HUD (IfAll.usd)                                                       #
+# --------------------------------------------------------------------------- #
+def _model_set_texanims(dat, root_name):
+    """Every texture-swap track of a `*_scene_models` root's first model set
+    (scene_models -> ModelSet {joint, anim joints, matanim joints, ...})."""
+    base = dict(dat.roots).get(root_name)
+    if base is None:
+        raise ValueError(f"IfAll has no {root_name} root")
+    model_set = dat.ptr(base)
+    matanims = dat.ptr(model_set + 0x08) if model_set is not None else None
+    if matanims is None:
+        raise ValueError(f"{root_name} has no material animations")
+    tracks, i = [], 0
+    while True:
+        joint = dat.ptr(matanims + 4 * i)
+        if joint is None:
+            return tracks
+        tracks += dat.matanim_texanims(joint)
+        i += 1
+
+
+def _intensity_alpha(img):
+    """Decoded texels as grey = intensity, alpha = the texel's alpha (an I4
+    texel's alpha is its intensity, as GX reads it)."""
+    rows = decode_image(img)
+    if img.format == 0:                                  # I4: alpha = intensity
+        return [[(r, g, b, r) for r, g, b, _a in row] for row in rows]
+    return rows
+
+
+def _derive_hud(dat, out_dir):
+    tracks = _model_set_texanims(dat, "DmgNum_scene_models")
+    digits = next((t.images for t in tracks if len(t.images) == 10), None)
+    sign = next((t.images for t in tracks if len(t.images) == 2), None)
+    if not digits or not sign:
+        raise ValueError("DmgNum has no digit / percent-sign texture swap")
+    emblems = next((t.images for t in _model_set_texanims(dat, "DmgMrk_scene_models")
+                    if len(t.images) >= 16), None)
+    if not emblems:
+        raise ValueError("DmgMrk has no series emblem texture swap")
+
+    def save(img, name):
+        save_png(_intensity_alpha(img), out_dir / name)
+        return name
+
+    hud = {
+        "digits": [save(img, f"hud_digit{i}.png") for i, img in enumerate(digits)],
+        "digit_size": [digits[0].width, digits[0].height],
+        "percent": save(sign[0], "hud_percent.png"),
+        "percent_size": [sign[0].width, sign[0].height],
+        "emblems": [save(img, f"hud_emblem{i}.png") for i, img in enumerate(emblems[:16])],
+        "emblem_size": [emblems[0].width, emblems[0].height],
+    }
+    # every file of the set, which is what sprite_path may serve
+    hud["frames"] = hud["digits"] + [hud["percent"]] + hud["emblems"]
+    return hud
+
+
+# --------------------------------------------------------------------------- #
 # public API                                                                   #
 # --------------------------------------------------------------------------- #
 def load_manifest(storage_path=None):
@@ -423,6 +491,15 @@ def ensure_sprites(storage_path=None, force=False):
                 "randall": _derive_randall(DatFile(grst), out_dir),
                 **_derive_shine(DatFile(effx), out_dir),
             }
+            # The HUD set is optional: without it the viewer draws vector
+            # digits, so a disc without IfAll still gets the others.
+            ifall = (vanilla_refs.ensure_vanilla_ref("IfAll.usd", storage_path)
+                     or vanilla_refs.ensure_vanilla_ref("IfAll.dat", storage_path))
+            try:
+                if ifall is not None:
+                    manifest["hud"] = _derive_hud(DatFile(ifall), out_dir)
+            except Exception as e:  # noqa: BLE001 - optional set
+                logger.warning(f"[sprites] HUD glyphs unavailable: {e}")
             tmp = out_dir / "manifest.json.tmp"
             tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
             file_retry.replace(tmp, out_dir / "manifest.json")

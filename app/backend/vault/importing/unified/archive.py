@@ -242,6 +242,11 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
     # costumes, so the marker check must dispatch BEFORE them.
     shallow = detect_content_type(temp_zip_path, filename, deep=False, budget=budget)
 
+    # The Creator picker accepts only fighters. Reject skins before the
+    # ordinary import cascade can add them to an unrelated Vault card.
+    if mod_type == 'fighter_zip' and shallow['type'] != 'custom_character':
+        return {'success': False, 'error': 'Choose a full fighter ZIP. Skins alone have no moves to edit.'}, 400
+
     if shallow['type'] == 'custom_character' and is_zip:
         from vault.importing.custom_character_zip import import_custom_character_zip_bytes
         logger.info('[OK] Detected custom character package (fighter.json)')
@@ -544,6 +549,9 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
             logger.info(f"  - Importing {character_info['character']} - {character_info['color']}")
             logger.info(f"[DEBUG] Calling import_character_costume with custom_name='{custom_title}'")
             result = import_character_costume(temp_zip_path, character_info, filename, auto_fix=auto_fix, custom_name=custom_title)
+            # Stop before importing a paired Nana or reporting zero imports as success.
+            if result.get('type') == 'sound_pack' and not result.get('success'):
+                return result, 400
             if result.get('success'):
                 should_play_camera_sound = should_play_camera_sound or result.get('camera_sound', False)
                 if result.get('slippi_fixed'):

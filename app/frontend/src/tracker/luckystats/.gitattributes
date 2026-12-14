@@ -1,0 +1,2 @@
+# Preserve the bytes from the official downloads on Windows checkouts.
+luckystats-clover-*.svg -text

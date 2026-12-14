@@ -40,18 +40,21 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const VENV_PYTHON = path.join(REPO_ROOT, 'venv', 'Scripts', 'python.exe');
-const STORAGE_DIR = path.join(REPO_ROOT, 'storage');
-const OUTPUT_DIR = path.join(REPO_ROOT, 'output');
-const PROJECTS_DIR = path.join(REPO_ROOT, 'projects');
-const ARTIFACTS_DIR = path.join(REPO_ROOT, 'tests', 'artifacts', 'nucleus');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const APP_ROOT = path.join(REPO_ROOT, 'app');
+const DATA_ROOT = path.resolve(process.env.NUCLEUS_DATA_ROOT || APP_ROOT);
+const VENV_PYTHON = path.join(APP_ROOT, 'venv', 'Scripts', 'python.exe');
+const STORAGE_DIR = path.join(DATA_ROOT, 'storage');
+const OUTPUT_DIR = path.join(DATA_ROOT, 'output');
+const PROJECTS_DIR = path.join(DATA_ROOT, 'projects');
+const ARTIFACTS_DIR = path.join(APP_ROOT, 'scratch', 'ingame', 'nucleus');
+const MANIFEST = path.join(ARTIFACTS_DIR, 'last-build.json');
 const DEFAULT_ISO = process.env.NUCLEUS_VANILLA_ISO
   || path.join(os.homedir(), 'projects', 'melee', 'working', 'melee-vanilla-v1.02-working.iso');
 // The texture-pack harvest boots Dolphin into this fixed, KNOWN run dir (so the
 // backend texture watcher polls the right Dump folder, and GFX dump is enabled
 // before boot). slippiDolphinPath for the texture-pack export is this same dir.
-const TEXPACK_RUNDIR = path.join(REPO_ROOT, 'tests', 'artifacts', 'dolphin', 'texpack-run');
+const TEXPACK_RUNDIR = path.join(ARTIFACTS_DIR, 'texpack-run');
 
 function log(msg) {
   // eslint-disable-next-line no-console
@@ -779,9 +782,8 @@ async function main() {
       bytes: finalBytes,
     };
     fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
-    const manifestPath = path.join(ARTIFACTS_DIR, 'last-build.json');
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-    log(`manifest -> ${manifestPath}`);
+    fs.writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2));
+    log(`manifest -> ${MANIFEST}`);
     // eslint-disable-next-line no-console
     console.log(`\nMANIFEST ${JSON.stringify(manifest)}`);
   } finally {
@@ -789,8 +791,11 @@ async function main() {
   }
 }
 
-main().catch(async (err) => {
-  // eslint-disable-next-line no-console
-  console.error(`[build] ERROR: ${err.message}`);
-  process.exit(1);
-});
+module.exports = { REPO_ROOT, VENV_PYTHON, ARTIFACTS_DIR, MANIFEST, TEXPACK_RUNDIR };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[build] ERROR: ${err.message}`);
+    process.exit(1);
+  });
+}

@@ -16,6 +16,7 @@ function monthLabel(ym) {
 }
 import IconSelect from '../../shared/ui/IconSelect'
 import WatchModsModal from './WatchModsModal'
+import WatchMuModal from './WatchMuModal'
 import { useMuReplay } from './useMuReplay'
 import { PLAY_ENABLED } from '../../shared/config/features'
 import PlaylistModsModal from './PlaylistModsModal'
@@ -82,6 +83,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const [addOpen, setAddOpen] = useState(false)
   const [codeDraft, setCodeDraft] = useState('')
   const [watchModsGame, setWatchModsGame] = useState(null)
+  const [watchMuGame, setWatchMuGame] = useState(null)
   // Play builds: "Watch in Nucleus Unlocked" on each row (null when Play is off).
   const muReplay = useMuReplay(PLAY_ENABLED)
   const [liteGame, setLiteGame] = useState(null)
@@ -682,7 +684,8 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
                     <ReplayRow key={g.id} g={g} i={i} ranks={ranks} stocks={stocks}
                                instant={Boolean(md?.paged)}
                                selected={selected.has(g.id)} onSelect={toggleSelect}
-                               onWatch={setWatchModsGame} onLite={setLiteGame} muReplay={muReplay} />
+                               onWatch={setWatchModsGame} onLite={setLiteGame}
+                               muReplay={muReplay} onMuWatch={setWatchMuGame} />
                   ))}
                   {mo.count > PAGE_SIZE && (
                     <MonthPager
@@ -738,6 +741,10 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
 
       {watchModsGame && (
         <WatchModsModal game={watchModsGame} onClose={() => setWatchModsGame(null)} />
+      )}
+      {watchMuGame && muReplay?.available && (
+        <WatchMuModal speeds={muReplay.speeds} onClose={() => setWatchMuGame(null)}
+                      onStart={(speed) => muReplay.watch(watchMuGame, speed)} />
       )}
     </div>
   )

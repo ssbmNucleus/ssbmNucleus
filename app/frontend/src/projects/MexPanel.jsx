@@ -28,7 +28,7 @@ import { api } from '../shared/transport/api'
 import { setProjectGeneration } from '../shared/transport/projectGeneration'
 import { orderSavesPending, waitForOrderSaves } from './characters/orderSaves'
 
-const MexPanel = ({ active, vaultMetadata, playEnabled = false }) => {
+const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters = false }) => {
   const [mode, setMode] = useState('characters')
   const [mexStatus, setMexStatus] = useState(null)
   const [fighters, setFighters] = useState([])
@@ -471,6 +471,7 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false }) => {
             fightersStatus={fightersStatus}
             onReloadRoster={fetchFighters}
             playEnabled={playEnabled}
+            unlockedFighters={unlockedFighters}
             projectName={mexStatus?.project?.path?.split(/[/\\]/).slice(-2, -1)[0] || 'game'}
           />
         )}

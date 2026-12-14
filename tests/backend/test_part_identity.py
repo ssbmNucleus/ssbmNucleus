@@ -23,9 +23,10 @@ BACKEND_DIR = BACKEND
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from core import config                                                    # noqa: E402
 from shared.rendering import part_identity                                  # noqa: E402
 
-VANILLA = BACKEND_DIR.parent / 'utility' / 'assets' / 'vanilla'
+VANILLA = config.VANILLA_ASSETS_DIR
 VANILLA_FOX = VANILLA / 'Fox' / 'PlFxNr' / 'PlFxNr.dat'
 VANILLA_MARIO = VANILLA / 'Mario' / 'PlMrBk' / 'PlMrBk.dat'
 
@@ -37,7 +38,6 @@ needs_mario = pytest.mark.skipif(not VANILLA_MARIO.is_file(),
 
 def _renderer():
     try:
-        from core import config
         return Path(config.HSDRAW_EXE).is_file()
     except Exception:
         return False
@@ -174,6 +174,80 @@ def write_unmapped_port(path):
 # --------------------------------------------------------------------------- #
 # identity and its aliases                                                    #
 # --------------------------------------------------------------------------- #
+@pytest.fixture
+def stock_costume(checkout_vanilla_refs):
+    """Use extracted assets when present, or the dev checkout's vanilla disc."""
+    from shared.vanilla_extract import vanilla_refs
+
+    def get(character, code):
+        path = config.VANILLA_ASSETS_DIR / character / code / f'{code}.dat'
+        return path if path.is_file() else vanilla_refs.ensure_vanilla_ref(path.name)
+
+    return get
+
+
+def test_each_stock_costume_matches_its_own_part_map(stock_costume):
+    from core.constants import CHAR_PREFIXES, VANILLA_CSS_COLOR_ORDER
+    from shared.rendering import part_map
+
+    roster = {f'Pl{CHAR_PREFIXES[character]}{color}': character
+              for character, colors in VANILLA_CSS_COLOR_ORDER.items() for color in colors}
+    # All four Game & Watch colors use this one DAT. The game colors its
+    # materials at runtime, and the texture-based part map has no inputs.
+    textureless = {'PlGwNr'}
+    assert set(part_map._load()) == roster.keys() - textureless
+    paths = {code: stock_costume(character, code) for code, character in roster.items()}
+    missing = [code for code, path in paths.items() if path is None]
+    if missing:
+        pytest.skip(f'Needs the complete vanilla costume set, missing {", ".join(missing)}')
+
+    for code, character in roster.items():
+        mapping = part_identity.build_map(paths[code], {'character': character, 'costume_code': code})
+        parts = part_identity.label_parts(mapping)
+        if code in textureless:
+            assert not mapping['textures'] and not parts, code
+        else:
+            assert parts and mapping['unresolved_reason'] is None, code
+            assert all(part['provenance'] == 'vanilla' for part in parts.values()), code
+
+
+@pytest.mark.parametrize('color,part,name,expected', [
+    ('Bu', 'the bow', 'bow', [7]),
+    ('Gr', 'the hat', 'headband', [7, 8, 9]),
+    ('Re', 'the flower', 'flower', [7]),
+    ('Ye', 'the crown', 'crown', [7, 8, 11]),
+])
+def test_puff_accessory_names_resolve_to_the_accessory_meshes(stock_costume, color, part, name, expected):
+    code = f'PlPr{color}'
+    path = stock_costume('Jigglypuff', code)
+    if path is None:
+        pytest.skip(f'Needs the vanilla {code}.dat')
+
+    report = part_identity.analyze(path, {'character': 'Jigglypuff', 'costume_code': code}, part=part)
+    target = report['requested_part']
+    assert target['identification'] == 'mapped'
+    assert target['resolved_as'] == name
+    assert target['provenance'] == 'vanilla'
+    assert target['scope'] == 'exclusive'
+    assert target['viewer_indices'] == expected
+    assert {entry['node'] for entry in target['facade_indices']} == {f'PlyPurin{color}Hat_TopN_joint'}
+
+
+def test_accessory_materials_are_listed_before_animation_copies():
+    # The accessory's image and the frame's separate copy have the same
+    # encoded pixels. The frame is omitted, and the accessory keeps its slot.
+    rows = [
+        {'kind': 'material', 'root_numbers': [0], 'texel_group': 'body', 'data_sha256': 'a'},
+        {'kind': 'material', 'root_numbers': [1], 'texel_group': 'accessory', 'data_sha256': 'b'},
+        {'kind': 'matanim', 'root_numbers': [], 'texel_group': 'copy', 'data_sha256': 'b'},
+        {'kind': 'matanim', 'root_numbers': [], 'texel_group': 'frame', 'data_sha256': 'c'},
+    ]
+    for row in rows:
+        row['viewer_index'] = None
+    part_identity._predict_viewer_indices(rows)
+    assert [row['predicted_viewer_index'] for row in rows] == [0, 1, None, 2]
+
+
 @needs_fox
 def test_facade_indices_match_the_facade_s_own_texture_inventory():
     """The adapter's (node, texture_index) pairs ARE modfile.list_textures'."""

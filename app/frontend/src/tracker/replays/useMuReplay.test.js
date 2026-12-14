@@ -24,12 +24,14 @@ test('Play off: nothing is asked and no action is offered', async () => {
   assert.deepEqual(f.gets, []); f.h.unmount()
 })
 
-test('a replay row sends only its indexed path and hears how the viewer ended', async () => {
+test('an older client receives only the indexed path and reports how the viewer ended', async () => {
   const f = fixture()
+  f.setStatus({ success: true, available: true, replay_speeds: [] })
   f.render(); await flush()
   const view = f.render()
   assert.equal(view.available, true); assert.deepEqual(f.gets, ['/api/play/replay'])
-  const start = view.watch({ id: 'g1', path: 'C:\\Slippi\\Game.slp', players: [] })
+  assert.deepEqual(view.speeds, [])
+  const start = view.watch({ id: 'g1', path: 'C:\\Slippi\\Game.slp', players: [] }, '0.2')
   assert.equal(f.render().checkingPath, 'C:\\Slippi\\Game.slp')
   await view.watch({ path: 'C:\\Slippi\\Another.slp' })
   assert.equal(f.posts.length, 1)
@@ -44,12 +46,25 @@ test('a replay row sends only its indexed path and hears how the viewer ended', 
   f.h.unmount()
 })
 
+test('a supported selection is added to the start request', async () => {
+  const f = fixture()
+  const speeds = ['1', '0.5', '0.25', '0.2', '0.1']
+  f.setStatus({ success: true, available: true, replay_speeds: speeds })
+  f.render(); await flush()
+  const view = f.render()
+  assert.deepEqual(view.speeds, speeds)
+  const start = view.watch({ path: 'C:\\Slippi\\Game.slp' }, '0.25')
+  assert.deepEqual(f.posts[0].body, { path: 'C:\\Slippi\\Game.slp', speed: '0.25' })
+  f.posts[0].resolve({ job_id: 'j1' }); await start
+  f.h.unmount()
+})
+
 test('unavailable says why, a refused start is shown, and a backend without Play offers nothing', async () => {
   const f = fixture()
   f.setStatus({ success: true, available: false, reason: 'This Nucleus Unlocked cannot play replays.' })
   f.render(); await flush()
   assert.deepEqual({ ...f.render(), watch: undefined, refresh: undefined },
-    { available: false, reason: 'This Nucleus Unlocked cannot play replays.', checkingPath: null, watch: undefined, refresh: undefined })
+    { available: false, reason: 'This Nucleus Unlocked cannot play replays.', speeds: [], checkingPath: null, watch: undefined, refresh: undefined })
   const start = f.render().watch({ path: 'C:\\x.slp' })
   f.posts[0].reject(new Error('That replay is not in Tracker.')); await start; await flush()
   assert.equal(f.render().checkingPath, null)

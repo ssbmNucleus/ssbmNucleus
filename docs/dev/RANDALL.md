@@ -10,7 +10,7 @@ Randall is Nucleus's AI helper. Earlier generations were deleted on 2026-10-02 (
 | Part | What it is | Where |
 |---|---|---|
 | **Assistant** | The chat panel: a normal chat plus five starting points (retexture a costume, import a character model, create a character (not built), retexture a stage, and import a stage model, which is listed but not built); in any chat also stage edits, find and download mods, clone a character, in-game tests, deliver to the game, "Report this chat". | `backend/randall/` (`assistant/` the chat, `recolor/`, `model_import/`, `website/`, `delivery/`, `reports/`; index in its [README](../../app/backend/randall/README.md)), `backend/shared/modellab/`, `frontend/src/randall/assistant/` |
-| **Coach** | The Tracker's stats coach ("Analyst" tab): answers over baseline packs and the player's own replay index. | `backend/randall/coach/`, `frontend/src/randall/coach/` |
+| **Coach** | The Tracker's stats coach ("AI" tab): answers over baseline packs and the player's own replay index. | `backend/randall/coach/`, `frontend/src/randall/coach/` |
 | **aiengine** | The shared runtime both use: the fast lane (coach lookups, recolor acquisition), the per-turn decision, image generation, image upload. | `backend/shared/aiengine/` |
 
 `tools/harness/harness_mcp.py` (the `melee-harness` server, [MCP_SERVER.md](MCP_SERVER.md)) is the
@@ -62,8 +62,9 @@ it), with no card from its old task and no nudge.
 
 ### Tracker coach
 
-The "Analyst" tab in Tracker (`CoachPage.jsx`). The player asks about their own games, matchups,
-habits and the population baseline; the coach calls stats tools and answers, with clickable clips.
+The "AI" tab in Tracker (`CoachPage.jsx`). Players ask about their replays and stats in plain
+English. Randall calls stats tools, leads with the numbers, and offers advice when asked.
+Answers can include clickable clips.
 It never edits anything. It is stats-only: there is no playbook (removed 2026-07-13).
 
 Both chats need an active Patreon AI entitlement. The viewer refreshes entitlement before each turn and
@@ -477,6 +478,22 @@ effects marked `unresolved` and is closed `failed` with error kind `interrupted`
 a continuation in the same chat carries its spend (`turn_facts._carried_ledger`). The chat is saved once more
 after the objective closes, so the reload after `done` reads the final task card.
 
+An effectful call (`tool_stage._is_effectful`) repeated with the same arguments in one task is not run again
+(`stage_journal.journal_tool`). The journal keeps only an identity summary of the effect (`_effect_receipt`: a
+list as `"N item(s)"`, a nested object as its hash); the repeat answers with the earlier call's own result from
+the transcript (`tool_stage._replayed`, `store.earlier_result`) plus `replayed`, never with that summary. Until
+2026-12-04 it answered with the summary: a retexture that applied the same batch twice stored `files: "1 item(s)"`
+in the chat, and the window, reading it as a list, went blank (issue 110).
+
+Opening a chat mends what it holds (`store.repair`, in `store.get`, so every reader gets it): a transcript that
+is not a list (or not JSON) becomes one assistant line saying so; entries that are not user or assistant
+messages are dropped; text that is not text, tools/context/files that are not lists or objects, and a result
+that is not an object are put right; a stored repeat's summary result is restored from the call it repeated. A
+removed attachment is marked `missing`. The chat route returns `repaired` (how many fixes); the panel says so
+above the chat. The panel guards the same shapes itself (`transcript.repairTranscript`, `repairTool`) and draws
+each turn, the conversation and the workbench inside error boundaries (`shared/ui/ErrorBoundary.jsx`, one more
+around the whole panel in `App.jsx`), so one bad chat shows a message instead of unmounting the window.
+
 ### 11. Report this chat
 
 Available on three surfaces: assistant, Tracker coach and the mobile vault's Randall tab
@@ -539,16 +556,16 @@ prose. Every gate is default-on in dev and off only when its variable is exactly
 | Gate (variable) | Packaged | Preview package | Covers |
 |---|---|---|---|
 | `assistant` (`NUCLEUS_ASSISTANT`) | on (since 0.9.0) | on | The whole assistant API and the app MCP; frontend `ASSISTANT_ENABLED` (dev, or `VITE_ASSISTANT_PREVIEW=1`, which the build scripts set when `ship_guard.py gate assistant` passes). |
-| `randall` (`NUCLEUS_RANDALL`) | off | off | The coach routes and the Analyst tab; frontend `RANDALL_ENABLED`. Its code (`randall.coach`) is left out of packages. |
+| `randall` (`NUCLEUS_RANDALL`) | on since 0.11.0 | on | The coach routes and Tracker's AI tab. Both need the AI runtime and the coach source, which the public drop omits. |
 | `delivery` (`NUCLEUS_DELIVERY`) | off | off | Delivering into a playable build. |
 | `build_commit` (`NUCLEUS_BUILD_COMMIT`) | off | off | Committing a prepared menu/code change into a managed build. |
 | `wish_submit` (`NUCLEUS_WISH_SUBMIT`) | off | off | Sending a wish off the machine. |
 | `any_mod_download` (`NUCLEUS_ANY_MOD_DOWNLOAD`) | off | off | Downloading any website mod type, not just the three export types. |
 
-So today (0.9.0): the public installer ships the assistant (Randall's chat and the app MCP) but not the coach,
-and the three write paths behind the assistant stay shut in every package. The gate can still hold the
-assistant back for a build (`packaged_off=True` in `core/gates.py` plus `main.js`; ARCHITECTURE §7). Tracker itself
-(`NUCLEUS_NUCLEOME`) shipped in 0.7.0; the Randall tab inside it did not. Other env switches that are not
+The installer ships the assistant (Randall's chat and the app MCP) and the Tracker coach.
+The three write paths behind the assistant stay shut in every package. The gate can still hold the
+AI runtime back for a build (`packaged_off=True` for the assistant in `core/gates.py` plus `main.js`; ARCHITECTURE §7).
+Tracker itself (`NUCLEUS_NUCLEOME`) shipped in 0.7.0. Other env switches that are not
 gates: `NUCLEUS_FAST_ROUTING`, `NUCLEUS_JEV_ROUTING`, `NUCLEUS_RECOLOR_WORKFLOW` (all default on).
 
 ## Runtime: aiengine
@@ -601,11 +618,11 @@ Backend, `app/backend/`:
 | `randall/delivery/` | Put a result in the game: `projects.py` (project tools), `destination.py` ("My game"), `deliver.py` (+ `deliver_policy`, `deliver_project`, `deliver_receipts`, `deliver_steps`, `deliver_checks`, `deliver_replies`), `game_tests.py` (play sessions and the automated check). |
 | `randall/reports/` | What Randall sends to the developer: `chat_report.py`, `chat_report_files.py` ("Report this chat"); `wishes.py`, the public wish API over `wish_gate`, `wish_evidence`, `wish_keys`, `wish_ledger`, `wish_text`, `wish_submit` (capability gaps recorded locally, sent only on the user's word); `report_transport.py` (the bug-report worker's two-stage create/upload transport both share; the worker URL comes from `shared/diagnostics/bug_report.py`). |
 | `randall/routes/` | `assistant_bp.py` (`/api/assistant`), `chat_reports.py`, `wishes.py`, `coach.py` (the coach's `/api/nucleome/coach/*`, on the Tracker blueprint). |
-| `randall/model_import/` | The model import: `chat/` (above), `studio/finish.py` (the vault save) and `studio/slippi.py` (the Slippi check). The v4 engine (`workflow/`, the studio stages, the geometry modules) was deleted 2026-11-03; the tag `archive/v4-importer` marks the last commit with it. |
+| `randall/model_import/` | The model import: `chat/` (above) and `studio/finish.py` (the Vault save). The v4 engine (`workflow/`, the studio stages, the geometry modules) was deleted 2026-11-03; the tag `archive/v4-importer` marks the last commit with it. |
 | `randall/coach/` | `coach_api.py` (SSE loop), `coach_tools_v2.py` (tool registry and schemas), `coach_tools_stats.py`, `coach_tools_corpus.py`, `coach_tools_combos.py`, `coach_tools_games.py` and `coach_tools_live.py` (tools), `coach_data.py` (packs, profile, glossaries), `coach_prompt.py`, `coach_runner.py` (vendored OpenRouter plumbing), `coach_store.py`, `coach_profile.py`. |
 | `shared/modellab/` | The fighter table the model import reads (`fighter_catalog.py`: the app's fighter names and Pl codes). The rest went with the v4 importer. |
 | `shared/aiengine/` | The shared runtime (above). |
-| `tracker/` (read by the coach) | `store/` (`indexer`, `identity`, `game_trace`, `slippi_rank`), `stats/` (`aggregate`, `deep_stats`, vendored `analyzer` + `pack_math`), `video/` (`clip_refs`, `interactions`), and the packs in `baselines/`. |
+| `tracker/` (read by the coach) | `store/` (`indexer`, `identity`, `game_trace`, `slippi_rank`), `stats/` (`aggregate`, `deep_stats`, shared `analyzer` and shared `pack_math`), `video/` (`clip_refs`, `interactions`), and the packs in `baselines/`. |
 | `eval/corpus/randall_tasks/` | The Randall task evaluation harness (`tests/backend/test_eval_randall_tasks.py`). |
 
 Frontend, `app/frontend/src/`:
@@ -619,88 +636,18 @@ Frontend, `app/frontend/src/`:
 
 ### Starting-point pickers
 
-Frontend only (2026-10-03; laid out as the Claude app's new chat 2026-10-04). Everything is in the composer
-(`randall/assistant/Composer.jsx`): one box, the textarea on top and a control row inside it (attach, the task
-pill, the starting pick; send at the right; `ChatInput`'s `controls`, the stacked layout; the coach keeps the
-one-row box).
+`Composer.jsx` uses `/api/assistant/status` for available tasks and picker
+choices. The recipe catalog controls which tasks can start. The shared
+Vault costume and stage pickers use the same grid and keyboard behavior
+as Watch with Mods. Escape backs out a step or closes the picker. Enter
+picks without submitting the chat form.
 
-- **New chat.** An empty chat (`AssistantPanel` `startScreen`: not loading, no messages) puts the bar in the
-  middle of the page (`.coach-inputarea.is-start`: still bottom-anchored, at `calc(50% - 64px)`, so rows added
-  above the box grow upward), with Randall and "What are we making today?" over the box and the starting
-  points as chips under it (`TaskPicker.StartChips`, one per `status.tasks` row, in its order): a row per
-  `group` with the group's name in a small column at the left (above the chips when the panel is narrower
-  than 860px). Characters: "Retexture a costume", "Import a character model", "Create a character". Stages:
-  "Retexture a stage", "Import a stage model". The two stubs are `available: false`: a dashed chip that is not
-  a button (not focusable, nothing to press) with its icon, label and a "Use MCP" tag, which a screen
-  reader reads with the rest. Greeting and chips are out of the bar's flow, so nothing about choosing moves
-  the box. The first message turns the chat into a transcript and the bar glides to the bottom (280ms, none
-  with reduced motion). A remembered chat opens as loading (bar at the bottom), so the bar never glides on launch.
-- **A workflow chosen** (a chip, the pill's menu, or a sidebar row: all three are `pickTask`/`newChat(id)`,
-  the same state): nothing appears in the page. The chips fade out (`is-away`, `inert`, still mounted) and the
-  control row shows the task pill and, for a task whose row names a `picker`, the pick control
-  (`StartPicker.StartPickControl`): "Choose costume" / "Choose fighter" / "Choose stage", then the pick's
-  thumbnail and name ("Fox · Blue Hoodie", "Marth", "Battlefield · Night Sky") with × to clear. Focus goes to
-  the message box. The pill's menu (`TaskPill`) lists Ask (a plain chat: the chips come back), then every
-  starting point under its group, the stubs `aria-disabled` with "Use MCP" (reachable with the arrows,
-  nothing happens on them). A narrow panel (under 480px) shows the pill as its icon only while a pick control
-  shares the row. The pick is optional: typing the costume, fighter or stage still works, and nothing blocks
-  sending. The sidebar rows and "Start another" list only the startable rows (`taskModes.startableTasks`).
-- **AI Choice** (fighter picker only, first tile; `costumePicks.aiPick`, `{kind:'fighter', auto:true, character:''}`):
-  "let Randall pick the fighter". It sends NO `fighter` (the context is byte-identical to no pick), the control
-  reads "AI Choice" with a "?" tile, the placeholder "Attach a model. Randall picks the fighter.", no sent note.
-  Searchable by ai/random/auto/choice. The tile is drawn (`GalleryGrid` `glyph`): Melee has no random icon and
-  first-run setup extracts no locked-slot icon from the ISO.
-- **The popover.** The pick control opens the picker in a non-modal `role="dialog"` anchored to the composer
-  box (the stacked box is positioned; the control is not), at its left edge, as wide as the box up to 520px,
-  above or below it by `pickPopover.popoverPlacement` (GallerySelect's rule: below unless under 320px there and
-  more above; height what that side leaves inside the chat page, at most 60% of the window; the grid scrolls
-  inside). It closes on a pick (focus to the message box), on Escape once the picker has no step to go back
-  to, on a press outside (GallerySelect's `mousedown` check), or when focus moves outside it; those return
-  focus to the control. Arrow keys open it from the control. Enter in its search box picks the first match,
-  and an empty search swallows Enter: the popover sits in the message form, so it must never send the message.
-- **Pickers.** `vault/picker/CostumePicker.jsx`: the Tracker's watch-with-mods grid (`shared/ui/GalleryGrid`,
-  which `GallerySelect` renders unchanged), filling the popover. `picker: 'costume'` picks a fighter (26, with vault counts),
-  then one of its vault costumes or stock colour slots (`GET /api/mex/vanilla/costumes/<fighter>`, badged
-  "Stock"; an empty vault says so and offers the stock ones). `picker: 'fighter'` picks a fighter only, from
-  `/status` `import_fighters` (no Ice Climbers). `vault/picker/StagePicker.jsx` (`picker: 'stage'`, the same
-  card, grid and keyboard model; pure helpers in `stagePicks.js`) picks a stage from `/status`
-  `recolor_stages` (pictured by `art`: the full stage art for the six tournament stages, the stage-select icon
-  for the rest; badged with its vault variant count), then one of its vault variants (the Vault's own list,
-  `GET /api/mex/das/storage/variants`, pictured by `screenshotUrl` when it has one) or the stock stage (badged
-  "Stock"). Arrow keys move, Enter picks, Escape goes back a step (`GalleryGrid.searchBoxKeys` from the
-  search box); thumbnails load lazily.
-- **After the pick.** The pick control shows it and the placeholder names it ("What look do you want for Fox ·
-  Blue Hoodie?"). A costume or stage pick clears skins attached to the composer (`choosePick`), so the "N skins
-  attached" row and the pick never show the same thing.
-- **What is sent** (`randall/assistant/startPick.js`, first message only, with `task`): a vault costume
-  appends `{id, character, name}` to `context.selection` (the Vault selection's shape); a stock slot appends
-  `{character, vanilla: true, color, name}` (no `id`); a fighter is `context.fighter` (`'Fox'`); a stage is the
-  single `selection` entry `{kind: 'stage', stage, id, name}` or `{kind: 'stage', stage, vanilla: true, name}`
-  (skins attached to the composer are set aside, as for a costume). The sent message shows them as notes
-  ("Fox · Blue Hoodie", "For Marth", "Battlefield · Night Sky").
-- **Backend.** `assistant_bp` whitelists `fighter` (`CONTEXT_FIELDS`): an import fighter by the roster's own
-  name (any case; `Captain Falcon` -> `C. Falcon`) is kept, anything else is dropped silently, like an
-  unknown `task`. `/status` serves the same list as `import_fighters` (`assistant_bp.import_fighters`:
-  the fighters rigswap targets, `import_job.fighters`: every fighter but the Ice Climbers). A stage entry is checked by `assistant_bp._stage_item`
-  against `recolor_stages` and the vault (see "Picker contracts").
-- **Old chats.** A chat stored under a retired task id (`find_mod`, `menu_background`), or under a stub
-  (`stage_import`, `create_character`, which no request can start), has no label, pill, badge or follow-up in this build and reads
-  as a normal chat.
-- **After a stage recolor.** "Start another" appears under the reply whose `stage_lab` call saved a variant
-  (`taskModes.TERMINAL_TOOLS.recolor_stage`: a `stage_lab` receipt with `action: 'save'` or a `variantId`;
-  any other Stage Lab call is a step). There is no same-chat follow-up chip: a stage cannot be delivered.
-- **History sidebar.** `ChatSidebar` (`randall/chat/ChatUI.jsx`, both surfaces) follows the Claude desktop
-  layout: sidebar toggle, search (titles of the loaded chats, in the page), "+ New" and the three startable
-  starting points as rows (the stub is left out: a disabled row reads poorly at 288px), one-line chats under
-  date headings (`chatList.js`), a status dot (the open chat only: running, or its last reply failed), the
-  task in the row's tooltip, "Show N more", and the account footer.
-- **Tests.** `GallerySelect.test.js` (the Tracker markup against the pre-move capture), `CostumePicker.test.js`,
-  `costumePicks.test.js`, `StagePicker.test.js`, `stagePicks.test.js`, `startPick.test.js` (the exact context
-  JSON), `Composer.test.js` (the new chat, a workflow chosen, a sent chat, old task ids), `TaskPicker.test.js`
-  (the chips with the stubs, the pill and its menu), `StartPicker.test.js` (the pick control and popover: keys,
-  pick, clear, close), `pickPopover.test.js`, `taskModes.test.js`, `chatList.test.js`, `ChatSidebar.test.js`; backend
-  `test_assistant_bp_fighter_context.py`, `test_assistant_stage_recolor.py` (status, the stub, the stage
-  selection, code opening the picked stage).
+`startPick.js` sends the pick on the first message. A selected costume or
+stage becomes a `context.selection` entry. A target fighter uses
+`context.fighter`. AI Choice leaves `fighter` out and lets rigswap choose.
+For exact shapes and validation, see the picker contracts above and
+`test_assistant_bp_fighter_context.py` and
+`test_assistant_stage_recolor.py`.
 
 ## Tests
 
@@ -717,36 +664,8 @@ Frontend: `node --test` `*.test.js` beside the components in `randall/assistant/
 
 ## History
 
-Randall has had four generations. Do not rebuild the first three; their code is archived and the
-history is on GitHub.
-
-| Generation | What it was | Removed | Archive |
-|---|---|---|---|
-| Randall MCP (standalone) | An external agent connected to local Nucleus tools (`docs/RANDALL_MCP.md`, `MCP_DEVELOPMENT_SETUP.md`, the `NUCLEUS_AGENT` gate). | 2026-10-02 (cleanup-2026-10 2.2) | Docs only, in git history. |
-| `randall/agent_bridge` | The in-app side of that MCP: session ownership, schema validation, broader native tools. 11 files. | 2026-10-02 (2.1) | `ssbmNucleus-archive\agent_bridge.zip` |
-| `randall/sandbox` and `randall/scriptlane` | A scripted-edit lane, built but unwired, excluded from the installer. 73 files. | 2026-10-02 (2.3) | `ssbmNucleus-archive\sandbox.zip`, `scriptlane.zip` |
-| Model Studio | The AI Model Studio (`blueprints/model_lab.py`, the storage modal, `scripts/modellab/`). Its shared helpers moved to `backend/shared/modellab/`. | 2026-10-02 (2.4) | `ssbmNucleus-archive\scripts-modellab.zip`; the write-up is in git history before 2026-10-03 |
-| The old model-fit tools (`model_fit`, `model_mesh`, `model_revise`, `model_candidate`, `model_physics`) | The v1/v2 assistant model import, replaced by the one `import_model` job (v4). | earlier | Plans: retired docs, in git history before 2026-10-03 |
-| The v4 model import | The scripted studio import (`model_import/workflow/`, the studio stages, the geometry modules, all of `shared/modellab/` but the fighter table, `eval/model_import/`), which `import_model` ran until rigswap replaced it on 2026-10-29. | 2026-11-03 | Tag `archive/v4-importer` |
-| AI Skin/Stage Studio (gate `ai_lab`) + local diffusion/Ollama engine | The Settings AI Studio cards, the "New AI skin"/"New AI stage" buttons and modals, the REST skin-lab and stage-lab routes, and the local diffusion + Ollama engine stack. Randall's recolor never used them. | 2026-10-04 | `ssbmNucleus-archive\ai-studio.zip` |
-
-The four retired Randall docs (assistant reference, contract, workflow inventory, chat reports) are
-in git history before 2026-10-03. They describe the earlier
-generations and a September 2026 planning snapshot; use them as history only.
-
-## Where this corrects older docs
-
-- `ASSISTANT.md` listed `model_fit`, `model_mesh`, `model_revise`, `model_candidate`, `model_physics` as
-  assistant tools. `tools.py` registers none of them; model import is the single `import_model` job.
-- `ASSISTANT.md` described `workflows.py` as "the first workflow" with future ones planned. Only the
-  recolor lane exists; the task catalog (`recipes.LAUNCHABLE`) is the real workflow list.
-- `app/CLAUDE.md` called `model_import/` "the v3 import", later "the v4 model import". The import is rigswap, run by
-  `model_import/chat/import_job.py`; the v4 driver is deleted.
-- `COACH_BASELINES.md` lists 12 coach tools and `research/README.md` says 16; `coach_tools_v2.TOOLS`
-  has 30.
-- `coach_chat` still defaults the legacy `mode` field to `"playbook"`; `stream_chat` maps every mode to
-  the one stats-only variant.
-- `aiengine` is not a local model runtime (that was removed 2026-10-04): it is the image engine plus the shared
-  fast lane, the per-turn decision, key store and upload helpers.
-- `RANDALL_CONTRACT.md` and `RANDALL_WORKFLOWS.md` described an MCP surface and an artist mode as Randall
-  surfaces; both are gone (MCP) or developer-only (`eval/`).
+The v4 importer is archived at `archive/v4-importer`. Older standalone MCP,
+AI Studio and scripted editing workflows are documented in git history.
+`test_no_retired_model_import.py` guards against reintroducing their
+imports. Randall's current Skin Lab and Stage Lab belong to its recolor
+workflow, which survived the removal of the separate AI Studio.

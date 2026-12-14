@@ -20,6 +20,7 @@ export default function VaultImportSurface({
   importing,
   importMessage,
   onFileImport,
+  onOpenCreator,
   onRefresh,
   onCustomCharactersChanged,
   onCustomStagesChanged,
@@ -60,6 +61,7 @@ export default function VaultImportSurface({
   return (
     <>
       <ImportFab
+        onOpenCreator={onOpenCreator}
         importing={importing}
         importMessage={importMessage}
         onImportFiles={handleImportOrScan}

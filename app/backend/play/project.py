@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
 import zipfile
 
 import file_retry
-from core import child_procs, jobs
+from core import child_procs, jobs, narrator
 from core.safe_extract import new_budget, preflight_zip
 from core.state import get_current_project_path, mexcli_lock
 import mexcli.commands
@@ -23,6 +24,7 @@ from projects.install import melee_unlocked, mod_sources, pristine_base, unlocke
 
 logger = logging.getLogger(__name__)
 CATALOG_DIR = 'CosmeticMods'    # relative to --settings-path, per the client contract
+PROJECT_COSTUMES = 'project-costumes.json'
 IMPORT = '--import-cosmetic'
 STATUS = '--cosmetic-status'
 SELECT = '--select-cosmetic'
@@ -45,17 +47,14 @@ def importing():
 
 
 def _client_process_running():
-    """Also catch Windows/Linux clients started outside Play, from any install."""
+    """Also catch clients started outside Play, from any install."""
     import psutil
 
-    platform = client.platform()
-    if platform is None:
-        return False
-    names = {os.path.normcase(name) for name in (platform.source_exe, platform.compat_exe) if name}
+    executable_name = os.path.normcase(Path(client.platform().source_exe).name)
     for process in psutil.process_iter(['name']):
         name = process.info.get('name')
         try:
-            if name and os.path.normcase(name) in names and process.status() != psutil.STATUS_ZOMBIE:
+            if name and os.path.normcase(name) == executable_name and process.status() != psutil.STATUS_ZOMBIE:
                 return True
         except psutil.NoSuchProcess:
             continue
@@ -64,14 +63,14 @@ def _client_process_running():
     return False
 
 
-def _ensure_closed():
+def ensure_closed(message=CLOSE_GAME):
     if jobs.active_job(launch.LAUNCH_KIND) is not None or _client_process_running():
-        raise shelf.ShelfError(CLOSE_GAME, 409)
+        raise shelf.ShelfError(message, 409)
 
 
 class Importer:
     def __init__(self, folder, iso, settings, work, job, *, cosmetics=True):
-        self.exe = client.executable(folder, shelf.ENGINE_SOURCE)
+        self.exe = client.executable(folder)
         required = (IMPORT, STATUS, SELECT, '--no-dialogs', '--quiet') if cosmetics else ('--no-dialogs',)
         options = client.mentions(self.exe, (*required, '--quiet', '--no-remember-iso', ENABLE_EFFECTS,
                                             APPROVE_PLUGIN, '--hidden', '--frames', '--fighters-dir'))
@@ -154,6 +153,9 @@ class Importer:
             raise shelf.ShelfError(message)
         if not any(line in ('profile enabled', 'profile disabled') for line in lines):
             raise shelf.ShelfError('Nucleus Unlocked did not report its Mods catalog.')
+        self.project_costumes = 'project costumes 1' in lines
+        self.refused_replacements = dict(line.removeprefix('project costume refused ').split(' | ', 1)
+                                         for line in lines if line.startswith('project costume refused ') and ' | ' in line)
         return {match[4]: (match[1] == '*', match[2], match[5])
                 for line in lines if (match := SLOT_LINE.match(line))}
 
@@ -275,7 +277,7 @@ def _import_voice(importer, skin, identity, target, left_out):
         left_out.append(unlocked_project.omission(label, message))
 
 
-def _costume_changes(mod, added, importer, selected, left_out, changed):
+def _costume_changes(mod, added, importer, selected, left_out, changed, replacements):
     for skin in (mod, mod.partner) if mod.partner else (mod,):
         expected = skin.code.casefold()
         match = next(((identity, target) for identity, (_, target, _) in added.items()
@@ -285,7 +287,9 @@ def _costume_changes(mod, added, importer, selected, left_out, changed):
             continue
         identity, target = match
         live_slot = Path(target).stem
-        if skin.slot and live_slot.casefold() != skin.slot.casefold():
+        if skin.replacement:
+            replacements[skin.replacement] = identity
+        elif skin.slot and live_slot.casefold() != skin.slot.casefold():
             actual = COLOR_NAMES.get(live_slot[-2:], live_slot)
             original = COLOR_NAMES.get(skin.slot[-2:], skin.slot)
             changed.append(unlocked_project.omission(f'{skin.group}: {skin.name}',
@@ -300,7 +304,7 @@ def _costume_changes(mod, added, importer, selected, left_out, changed):
                 selected[target] = (identity, skin.name, rank)
 
 
-def _import_mods(job, importer, mods, left_out, changed):
+def _import_mods(job, importer, mods, left_out, changed, replacements):
     count = 0
     seen = importer.catalog() if mods else {}
     selected = {}
@@ -330,7 +334,7 @@ def _import_mods(job, importer, mods, left_out, changed):
             continue
         count += 1
         if mod.kind == 'costume':
-            _costume_changes(mod, added, importer, selected, left_out, changed)
+            _costume_changes(mod, added, importer, selected, left_out, changed, replacements)
         elif mod.kind == 'effect':
             effects.append(mod)
     if selected:
@@ -382,6 +386,27 @@ def _prepare_fighter_sound(archive, member, destination, budget):
         (destination / 'sound.json').write_text(json.dumps({'groupFlags': flags, 'from': 'sound.zip'}), encoding='utf-8')
 
 
+def _prepare_fighter_name_call(project, installed, destination):
+    """Decode the installed project's call. Raw m-ex script IDs only apply to that project."""
+    call = installed.get('announcerCall')
+    if type(call) is not int or call in (0, narrator.DEFAULT_CALL):
+        return
+    bank = narrator.narrator_bank(project)
+    script_bank, script = divmod(call, 10000)
+    index = narrator.narrator_scripts(project).get(script) if bank and bank[0] == script_bank else None
+    if index is None:
+        raise ValueError('The project name call does not resolve to its narrator bank.')
+    wav = destination / 'sound' / 'namecall.wav'
+    wav.parent.mkdir(exist_ok=True)
+    try:
+        result = mexcli.commands.run(['ssm-to-wav', bank[2], index, wav], check=False, timeout=30)
+        if result.returncode or not wav.is_file():
+            raise ValueError('MexCLI could not decode the project name call.')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        wav.unlink(missing_ok=True)
+        raise
+
+
 def _fighter_roster(fighter, destination, work, left_out):
     """Export the installed m-ex fighter, then unpack the client's loose roster layout."""
     package = work / 'f.zip'
@@ -415,6 +440,13 @@ def _fighter_roster(fighter, destination, work, left_out):
                 shutil.rmtree(sound, ignore_errors=True)
                 left_out.append(unlocked_project.omission(f"{fighter['name']} sounds",
                                                           "The fighter's sound pack could not be prepared."))
+        try:
+            with mexcli_lock:
+                _prepare_fighter_name_call(fighter['project'].parent, installed, destination)
+        except (OSError, ValueError, KeyError, TypeError, struct.error, subprocess.SubprocessError) as e:
+            logger.warning('Could not prepare the name call for %s: %s', fighter['name'], e)
+            left_out.append(unlocked_project.omission(f"{fighter['name']} name call",
+                                                      'The project name call could not be prepared.'))
         for i, costume in enumerate(data.get('costumes', [])):
             filename = mod_sources.costume_path(costume)
             if not filename:
@@ -436,9 +468,10 @@ def _validate_fighters(importer, destination, sources, left_out, changed):
         return 0
     work = importer.work
     log = work / 'r.log'
+    # The game publishes its roster when it enters the first mode, after the boot retraces.
     outcome, message = importer.call(
-        '--hidden', '--frames', '1', '--fighters-dir', destination,
-        '--sys-dir', importer.folder / client.SYS_DIR, '--user-dir', work / 'u',
+        '--hidden', '--frames', '60', '--fighters-dir', destination,
+        '--sys-dir', client.sys_directory(importer.folder), '--user-dir', work / 'u',
         '--card-dir', work / 'gc', '--sysgen-data-dir', work,
         '--replay-dir', work / 'r', '--log-file', log,
         env={'MELEE_AGENT_COPY': '1'})
@@ -456,12 +489,16 @@ def _validate_fighters(importer, destination, sources, left_out, changed):
         plugin_result = re.search(rf'\[plugin\] {plugin_name}: ([^\r\n]+)', message)
         linked = plugin_result and ' bytes of variables, file ' in plugin_result[1]
         if accepted and not rejection and linked:
+            sound_report = re.findall(rf'sound: fighters[\\/]{where}: ([^\r\n]+)', message)
             if (roster / 'sound' / 'bank.ssm').is_file():
-                sound_report = re.findall(rf'sound: fighters[\\/]{where}: ([^\r\n]+)', message)
                 if not any(line.startswith('its own bank is bank ') for line in sound_report):
                     reason = next((line for line in sound_report if "keeps its base fighter's sounds" in line),
                                   "Unlocked did not load the fighter's sound pack.")
                     left_out.append(unlocked_project.omission(f'{name} sounds', reason))
+            if (roster / 'sound' / 'namecall.wav').is_file() and not any(
+                    line.startswith('its name call is ') for line in sound_report):
+                left_out.append(unlocked_project.omission(f'{name} name call',
+                                                          'Unlocked did not load the project name call.'))
             if source['legacy_source']:
                 changed.append(unlocked_project.omission(name, "Built from the Vault's current source."))
             count += 1
@@ -539,12 +576,23 @@ def _settings(old, target):
             shutil.copyfile(path, target / path.name)
 
 
-def _run(job, *, project_key, old, mods, fighters, left_out, inventory, client_folder, iso, name, description, cover,
+def _card_for(project):
+    legacy = shelf.project_entry(os.path.normcase(str(project)))
+    key = mod_sources.card_key(project, legacy['id'] if legacy else None)
+    old = shelf.project_entry(key)
+    if old is None:
+        previous = shelf.find(key)
+        if previous is not None and previous.get('origin', {}).get('kind') == shelf.PROJECT_KIND:
+            old = previous
+    return key, old
+
+
+def _run(job, *, project, project_key, old, mods, fighters, left_out, inventory, client_folder, iso, name, description, cover,
          kit, gcc):
     from core.config import MEXCLI_PATH
     from projects.install.test_build import PRISTINE_BASE_DIR
 
-    _ensure_closed()
+    ensure_closed()
     job.progress(0.0, 'Checking records against a clean project…')
     try:
         with pristine_base.open_base(
@@ -560,9 +608,18 @@ def _run(job, *, project_key, old, mods, fighters, left_out, inventory, client_f
         logger.warning('Could not compare project metadata against a clean project', exc_info=True)
         raise shelf.ShelfError('Could not compare the project records with a clean Melee project.') from e
     job.check_stop()
-    if not (mods or fighters):
+    removed = inventory.removed_costumes
+    if not (mods or fighters or removed):
         return {'name': name, 'leftOut': left_out, 'changed': [], 'empty': True}
-    _ensure_closed()
+    if client_folder is None:
+        with managed.reserve_client():
+            managed.settle()
+            try:
+                client_folder = launch.ready_client()
+            except launch.PlayError as e:
+                raise shelf.ShelfError(str(e), e.status) from e
+        project_key, old = _card_for(project)
+    ensure_closed()
     entry_id, folder = shelf.reserve(project_key if old is None else None)
     job.own('reserved', entry_id)
     profile = folder / shelf.PROJECT_PROFILE_DIR
@@ -573,7 +630,18 @@ def _run(job, *, project_key, old, mods, fighters, left_out, inventory, client_f
     job.own('work', work.name)
     try:
         importer = Importer(client_folder, iso, profile / shelf.GAME_SETTINGS_FILE, work, job, cosmetics=bool(mods))
-        count = _import_mods(job, importer, mods, left_out, changed)
+        replacements = {}
+        count = _import_mods(job, importer, mods, left_out, changed, replacements)
+        if removed or replacements:
+            importer.catalog_root.mkdir(exist_ok=True)
+            (importer.catalog_root / PROJECT_COSTUMES).write_text(
+                json.dumps({'version': 1, 'removed': removed, 'replacements': replacements}), encoding='utf-8')
+            importer.catalog()
+            if not importer.project_costumes:
+                raise shelf.ShelfError('Update Nucleus Unlocked before exporting costume replacements or removals.')
+            left_out.extend(unlocked_project.omission(slot, reason)
+                            for slot, reason in importer.refused_replacements.items())
+            count += len(removed)
         count += _build_fighters(job, fighters, folder, importer, kit, gcc, left_out, changed)
         (profile / shelf.GAME_SETTINGS_FILE).unlink(missing_ok=True)
         if old is not None:
@@ -586,7 +654,7 @@ def _run(job, *, project_key, old, mods, fighters, left_out, inventory, client_f
         return {'name': name, 'leftOut': left_out, 'changed': changed, 'empty': True}
     entry = {'id': entry_id, 'name': name, 'description': description,
              'origin': {'kind': shelf.PROJECT_KIND}, 'projectKey': project_key, 'leftOut': left_out, 'changed': changed,
-             'disc': {'kind': 'retail'}, 'engine': shelf.ENGINE_SOURCE, 'defaultTarget': shelf.TARGET_MU,
+             'disc': {'kind': 'retail'}, 'defaultTarget': shelf.TARGET_MU,
              'targets': {shelf.TARGET_MU: {'available': True}}}
     if cover is not None:
         shelf.write_cover(entry, cover)
@@ -597,7 +665,7 @@ def _run(job, *, project_key, old, mods, fighters, left_out, inventory, client_f
         job.own('retired', shelf.files_folder(old))
         stored, _ = shelf.replace(
             old['id'], entry, files=entry_id, description=description, name=name,
-            keep_cover=cover is None, busy=_ensure_closed, before_replace=job.begin_completion)
+            keep_cover=cover is None, busy=ensure_closed, before_replace=job.begin_completion)
     job.release('reserved')
     job.progress(1.0, 'On your Unlocked shelf')
     return {'entryId': stored['id'], 'name': stored['name'], 'replaced': old is not None,
@@ -609,13 +677,12 @@ def start(*, name=None, description=None, cover=None, kit=None, gcc=None):
     if project is None:
         raise shelf.ShelfError('Open a project first.')
     project = Path(project).resolve()
-    project_path_key = os.path.normcase(str(project))
     iso = launch.retail_iso()
     if iso is None:
         raise shelf.ShelfError(launch.no_iso_message())
     name = shelf.clean_text(name, shelf.MAX_NAME, field='name') or project.stem[:shelf.MAX_NAME]
     description = shelf.clean_text(description, shelf.MAX_DESCRIPTION, field='description')
-    _ensure_closed()
+    ensure_closed()
     try:
         launch.check_retail_iso(iso)
         with mexcli_lock:
@@ -625,7 +692,7 @@ def start(*, name=None, description=None, cover=None, kit=None, gcc=None):
     except (OSError, ValueError) as e:
         raise shelf.ShelfError('Could not read the installed project files.') from e
     with launch.exclusive_start(), managed.reserve_client():
-        _ensure_closed()
+        ensure_closed()
         # A downloaded managed version may have finished while the workspace
         # was being read. Pin the verified folder only after it settles.
         folder = None
@@ -649,16 +716,11 @@ def start(*, name=None, description=None, cover=None, kit=None, gcc=None):
                 fighters = []
         project_key, old = None, None
         if mods or fighters:
-            legacy = shelf.project_entry(project_path_key)
-            project_key = mod_sources.card_key(project, legacy['id'] if legacy else None)
-            old = shelf.project_entry(project_key)
-            if old is None:
-                previous = shelf.find(project_key)  # a path-based card whose next export failed before migration
-                if previous is not None and previous.get('origin', {}).get('kind') == shelf.PROJECT_KIND:
-                    old = previous
+            project_key, old = _card_for(project)
         replace = old['id'] if old else None
         return jobs.start(adding.ADD_KIND, lambda job: _run(
-            job, project_key=project_key, old=old, mods=mods, fighters=fighters, left_out=left_out, inventory=inventory,
+            job, project=project, project_key=project_key, old=old, mods=mods, fighters=fighters, left_out=left_out,
+            inventory=inventory,
             client_folder=folder, iso=iso, name=name, description=description, cover=cover, kit=kit, gcc=gcc),
             label=adding._label(name, replace),
             params=adding._job_params({'name': name, 'from': shelf.PROJECT_KIND}, replace), single=True)

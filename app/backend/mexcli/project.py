@@ -946,19 +946,6 @@ class MexManager:
             json.dumps(payload), "set-build", str(self.project_path)
         )
 
-    def get_character_id(self, character_name: str) -> Optional[int]:
-        """
-        Convert character name to internal ID.
-
-        Args:
-            character_name: Character name (e.g., "Fox")
-
-        Returns:
-            Internal ID or None if not found
-        """
-        fighter = self.get_fighter_by_name(character_name)
-        return fighter['internalId'] if fighter else None
-
 
 # Character name mapping for convenience
 DEFAULT_CHARACTERS = {

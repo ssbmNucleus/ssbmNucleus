@@ -302,35 +302,125 @@ export async function syncMoreStartggSets(slug, extraPages = BACKFILL_PAGES) {
   return { ...snapshot(store), stale: false }
 }
 
-/** One event's bracket sets, for the in-app bracket view. On-demand only
- * (user clicks "view bracket"), capped at 5 pages (~200 sets), and cached in
- * sessionStorage — a finished bracket never changes, and the shared token
- * budget matters more than a stale in-progress bracket. `phaseGroupIds`
- * scopes big events down to the pools/brackets the player was actually in. */
-const EVENT_SETS_PAGE_CAP = 5
+const TOURNAMENT_TTL_MS = 10 * 60 * 1000
+const TOURNAMENT_CACHE_KEY = 'nucleus.startgg.tournaments'
+const tournamentPages = new Map()
+const tournamentRequests = new Map()
 
-export async function fetchStartggEventSets(eventId, { phaseGroupIds = null } = {}) {
+// Nearby tournaments, bracket pages and phase lists share one queue: one
+// proxy request at a time, at least REQUEST_GAP_MS apart.
+let proxyQueue = Promise.resolve()
+let lastProxyRequest = 0
+
+function pacedProxy(body) {
+  const request = proxyQueue.then(async () => {
+    const gap = REQUEST_GAP_MS - (Date.now() - lastProxyRequest)
+    if (gap > 0) await sleep(gap)
+    lastProxyRequest = Date.now()
+    return invokeEdgeFunction('startgg-proxy', body)
+  })
+  proxyQueue = request.catch(() => {})
+  return request
+}
+
+const tournamentPageKey = (query, page) => JSON.stringify({ ...query, page })
+const freshTournamentPage = (entry) => entry && Date.now() - entry.at < TOURNAMENT_TTL_MS
+
+export function getCachedStartggTournaments(query, page) {
+  const key = tournamentPageKey(query, page)
+  const entry = tournamentPages.get(key) || readJson(TOURNAMENT_CACHE_KEY)?.[key]
+  if (!freshTournamentPage(entry)) {
+    tournamentPages.delete(key)
+    return null
+  }
+  tournamentPages.set(key, entry)
+  return entry.data
+}
+
+export function fetchStartggTournaments(query, page) {
+  const cached = getCachedStartggTournaments(query, page)
+  if (cached) return Promise.resolve(cached)
+  const key = tournamentPageKey(query, page)
+  if (tournamentRequests.has(key)) return tournamentRequests.get(key)
+
+  const request = pacedProxy({ ...query, page }).then((data) => {
+    if (data?.error || !Array.isArray(data?.tournaments)) throw new Error('Could not load tournaments.')
+    const entry = { at: Date.now(), data }
+    for (const [pageKey, saved] of tournamentPages) {
+      if (!freshTournamentPage(saved)) tournamentPages.delete(pageKey)
+    }
+    tournamentPages.set(key, entry)
+    const savedPages = Object.fromEntries(Object.entries(readJson(TOURNAMENT_CACHE_KEY) || {})
+      .filter(([, saved]) => freshTournamentPage(saved)))
+    writeJson(TOURNAMENT_CACHE_KEY, { ...savedPages, [key]: entry })
+    return data
+  }).finally(() => tournamentRequests.delete(key))
+  tournamentRequests.set(key, request)
+  return request
+}
+
+/** One event's bracket sets, for the in-app bracket view. On-demand only
+ * (user opens an event), capped at 10 pages (400 sets), and cached in
+ * sessionStorage — a finished bracket never changes, and the shared token
+ * budget matters more than a stale in-progress bracket. Empty results expire
+ * so a newly published bracket can load. `phaseGroupIds` scopes big events
+ * down to the pools/brackets the player was actually in. `onProgress` gets
+ * each page as it lands so the bracket fills in; if a later page fails, the
+ * pages already loaded come back marked partial (uncached). */
+const EVENT_SETS_PAGE_CAP = 10
+
+export async function fetchStartggEventSets(eventId, { phaseGroupIds = null, onProgress = null } = {}) {
   const key = `nucleus.startgg.eventsets.${eventId}.${(phaseGroupIds || []).join('-')}`
   try {
     const cached = JSON.parse(sessionStorage.getItem(key))
-    if (cached) return cached
+    if (cached?.sets?.length || (cached && Date.now() - cached.fetchedAt < TOURNAMENT_TTL_MS)) return cached
   } catch { /* no cache */ }
 
   const merged = { event_id: eventId, name: null, total: null, sets: [], partial: false }
   let totalPages = 1
   for (let page = 1; page <= Math.min(totalPages, EVENT_SETS_PAGE_CAP); page += 1) {
-    if (page > 1) await sleep(REQUEST_GAP_MS)
-    const data = await invokeEdgeFunction('startgg-proxy', {
-      op: 'event-sets', eventId, page, phaseGroupIds: phaseGroupIds || undefined,
-    })
+    let data
+    try {
+      data = await pacedProxy({ op: 'event-sets', eventId, page, phaseGroupIds: phaseGroupIds || undefined })
+    } catch (err) {
+      if (!merged.sets.length) throw err
+      return { ...merged, partial: true, failed: true }
+    }
     totalPages = data.total_pages || 1
     merged.name = data.name ?? merged.name
     merged.total = data.total ?? merged.total
     merged.sets.push(...(data.sets || []))
+    if (page < Math.min(totalPages, EVENT_SETS_PAGE_CAP)) {
+      onProgress?.({ ...merged, sets: merged.sets.slice(), loading: { page, pages: Math.min(totalPages, EVENT_SETS_PAGE_CAP) } })
+    }
   }
   merged.partial = totalPages > EVENT_SETS_PAGE_CAP
+  merged.fetchedAt = Date.now()
   try { sessionStorage.setItem(key, JSON.stringify(merged)) } catch { /* full */ }
   return merged
+}
+
+/** An event's phases and their pools (the bracket view's phase tabs and pool
+ * picker). Without `phaseId`: every phase with its first 16 pools; with it:
+ * that one phase, 64 pools a `page`. Cached in sessionStorage for ten minutes
+ * (pool states move while an event runs) and shared while in flight. */
+const phaseRequests = new Map()
+
+export function fetchStartggEventPhases(eventId, { phaseId = null, page = 1 } = {}) {
+  const key = `nucleus.startgg.eventphases.${eventId}${phaseId ? `.${phaseId}.${page}` : ''}`
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(key))
+    if (cached && Date.now() - cached.at < TOURNAMENT_TTL_MS) return Promise.resolve(cached.data)
+  } catch { /* no cache */ }
+  if (phaseRequests.has(key)) return phaseRequests.get(key)
+  const body = phaseId ? { op: 'event-phases', eventId, phaseId, page } : { op: 'event-phases', eventId }
+  const request = pacedProxy(body).then((data) => {
+    if (data?.error || !Array.isArray(data?.phases)) throw new Error('Could not load the phases.')
+    try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })) } catch { /* full */ }
+    return data
+  }).finally(() => phaseRequests.delete(key))
+  phaseRequests.set(key, request)
+  return request
 }
 
 /** Drop the cached tournament data for a slug (used on disconnect). */

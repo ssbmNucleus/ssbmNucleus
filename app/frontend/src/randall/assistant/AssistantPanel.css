@@ -164,6 +164,15 @@
 .assistant-settings-switch input { accent-color: var(--color-cyan); width: 15px; height: 15px; margin: 0; }
 .assistant-settings p { font-size: var(--text-sm); color: var(--color-text-secondary); margin: var(--space-2) 0 var(--space-3); }
 .assistant-settings-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* A conversation that could not be drawn (ChatFallback): a card in the chat's place, its actions in a row. */
+.assistant-chat-fallback { width: min(100%, 560px); margin: var(--space-6) auto; padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle); border-left: 3px solid var(--color-warning); border-radius: var(--radius-lg);
+  background: var(--color-bg-elevated); }
+.assistant-chat-fallback strong { font-size: var(--text-sm); font-weight: var(--font-semibold); }
+.assistant-chat-fallback p { font-size: var(--text-sm); color: var(--color-text-secondary); margin: var(--space-2) 0 var(--space-3); }
+/* The backend mended this chat when it opened it (store.repair): one quiet line above it. */
+.assistant-repaired-note { max-width: 760px; margin: 0 auto var(--space-3); padding-left: var(--space-2);
+  border-left: 2px solid var(--color-warning); }
 .assistant-settings .iso-path-container { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .assistant-settings .iso-path-container input { width: 100%; min-width: 120px; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-deep); color: var(--color-text-primary); font-size: var(--text-sm); }
 .assistant-settings .iso-browse-button { padding: 6px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); color: var(--color-cyan); background: var(--color-bg-surface); }

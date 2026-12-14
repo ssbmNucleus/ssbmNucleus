@@ -1043,6 +1043,34 @@ def test_a_connected_toolkit_gets_the_call_and_restarts_when_it_died(client, all
     assert status['valid'] is True and status['running'] is True
 
 
+def test_a_toolkit_with_no_vanilla_disc_is_told_the_apps(client, allow_in_window, tmp_path, monkeypatch):
+    # A port builds its project from the vanilla disc its checkout records, and nobody runs the app from a
+    # toolkit checkout: every port stopped at preflight, "the app has no vanilla Melee disc recorded" (#147).
+    from shared.vanilla_extract import vanilla_refs
+    harness = tmp_path / 'kit' / 'tools' / 'harness' / 'harness_mcp.py'
+    harness.parent.mkdir(parents=True)
+    harness.write_text(FAKE_HARNESS)
+    monkeypatch.setattr(toolkit, 'PYTHONS', (sys.executable,))
+    record = tmp_path / 'kit' / 'app' / 'storage' / vanilla_refs.ISO_RECORD_PATH.name   # what the checkout reads
+    assert toolkit.VANILLA_RECORD == f'app/storage/{vanilla_refs.ISO_RECORD_PATH.name}'
+    assert payload(call(client, 'connect_creation_toolkit', {'path': str(tmp_path / 'kit')}))['connected'] is True
+    assert 'vanilla Melee disc' in allow_in_window[0]['message']        # the person allowing it is told
+    monkeypatch.setattr(vanilla_refs, 'known_vanilla_iso', lambda: None)
+    payload(call(client, 'native_port', {'op': 'info'}))
+    assert not record.exists()                                          # the app has none: nothing to tell
+    disc = tmp_path / 'melee.iso'
+    disc.write_bytes(b'GALE01')
+    monkeypatch.setattr(vanilla_refs, 'known_vanilla_iso', lambda: disc)
+    toolkit.stop()
+    assert payload(call(client, 'native_port', {'op': 'info'}))['echo']['name'] == 'native_port'
+    assert json.loads(record.read_text(encoding='utf-8')) == {'path': str(disc)}
+    for own in ({'path': str(tmp_path / 'its-own.iso')}, {'path': None}):    # the toolkit's own record stays
+        record.write_text(json.dumps(own), encoding='utf-8')
+        toolkit.stop()
+        payload(call(client, 'native_port', {'op': 'info'}))
+        assert json.loads(record.read_text(encoding='utf-8')) == own
+
+
 def test_connect_reports_toolkit_packages_its_python_lacks(client, allow_in_window, tmp_path, monkeypatch):
     harness = tmp_path / 'kit' / 'tools' / 'harness' / 'harness_mcp.py'
     harness.parent.mkdir(parents=True)

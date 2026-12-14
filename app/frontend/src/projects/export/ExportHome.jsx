@@ -182,6 +182,7 @@ const ExportHome = ({
   onExportPatch,
   onAddBundle,
   shelf = null,
+  unlockedFighters = false,
   onAddUnlockedProject,
 }) => {
   const hasVanilla = !!vanillaPath;
@@ -242,7 +243,7 @@ const ExportHome = ({
           recommendedCompression={recommendedCompression}
         />
         {shelf && <ShelfOption shelf={shelf} onProject={onAddUnlockedProject} />}
-        <MeleeUnlockedCard />
+        {unlockedFighters && <MeleeUnlockedCard />}
       </div>
     </div>
   );

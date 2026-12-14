@@ -2,29 +2,22 @@ import { lazy, Suspense } from 'react'
 import { COMBO_VIDEO_ENABLED, RANDALL_ENABLED } from '../shared/config/features'
 import { NUCLEOME_TABS } from './NucleomeTabs'
 const CombosPage = lazy(() => import('./combos/CombosPage'))
-// A gated page, loaded through import.meta.glob: a public source checkout
-// leaves its file out (tools/public_drop.py), the glob then matches nothing and
-// the page renders nothing, where a plain import() would not even resolve.
+// A gated page may be missing in a public source checkout. An empty glob
+// lets Vite build that checkout without trying to import the page.
 const gatedPage = (found) => {
   const load = Object.values(found)[0]
   return load ? lazy(load) : () => null
 }
-// The Combo Video maker is gated out of packaged builds (unfinished — later
-// update). The literal import.meta.env.DEV condition (the same value
-// COMBO_VIDEO_ENABLED carries) lets Rollup constant-fold the dynamic import
-// away in `vite build`, so the unreleased page's code is not even PRESENT in
-// the shipped installer — not just unreachable.
-const ComboVideoPage = import.meta.env.DEV
+const ComboVideoPage = COMBO_VIDEO_ENABLED
   ? gatedPage(import.meta.glob('./video/ComboVideoPage.jsx'))
   : () => null
-// Include the coach in development and designated Randall preview installers.
-// Normal release builds still fold this chunk away.
+// The released coach is lazy-loaded when its source is part of the AI build.
 const CoachPage = RANDALL_ENABLED
   ? gatedPage(import.meta.glob('../randall/coach/CoachPage.jsx'))
   : () => null
 const ReplaysPage = lazy(() => import('./replays/ReplaysPage'))
 const StatsPage = lazy(() => import('./stats/StatsPage'))
-const TournamentsPage = lazy(() => import('./tournaments/TournamentsPage'))
+const LuckyStatsPage = lazy(() => import('./luckystats/LuckyStatsPage'))
 import './nucleome.css'
 import StatsLoading from './stats/StatsLoading'
 import ComboLoading from './combos/ComboLoading'
@@ -80,28 +73,23 @@ function OtherTab({ tab, onOpenSettings }) {
     )
   }
 
-  // Tournaments is FREE, always — it's the player's own public start.gg
-  // record, so it never sits behind a premium gate (start.gg ToS: their data
-  // isn't something we get to sell).
-  if (tab.id === 'tournaments') {
-    return (
-      <main className="app-content mode-enter">
-        <div className="app-panel app-panel--scroll">
-          <Suspense fallback={<div className="stats-page" role="status">Loading tournaments…</div>}>
-            <TournamentsPage
-              onGoToSettings={() => onOpenSettings('tournaments')}
-            />
-          </Suspense>
-        </div>
-      </main>
-    )
-  }
-
   if (tab.id === 'stats') {
     return (
       <main className="app-content mode-enter">
         <div className="app-panel app-panel--scroll">
           <Suspense fallback={<StatsLoading />}><StatsPage /></Suspense>
+        </div>
+      </main>
+    )
+  }
+
+  if (tab.id === 'luckystats') {
+    return (
+      <main className="app-content mode-enter">
+        <div className="app-panel app-panel--scroll">
+          <Suspense fallback={<div className="stats-page" role="status">Loading Lucky Stats…</div>}>
+            <LuckyStatsPage onLinkStartgg={() => onOpenSettings('tournaments')} />
+          </Suspense>
         </div>
       </main>
     )
@@ -141,8 +129,8 @@ export default function NucleomeApp({ activeTab, onOpenSettings }) {
           aria-hidden={!coachActive}
         >
           <div className="app-panel app-panel--fill">
-            <Suspense fallback={null}>
-              <CoachPage active={coachActive} onOpenSettings={() => onOpenSettings('account')} />
+            <Suspense fallback={<p role="status">Loading Randall…</p>}>
+              <CoachPage active={coachActive} onOpenSettings={onOpenSettings} />
             </Suspense>
           </div>
         </main>

@@ -10,6 +10,7 @@
 export const DEFAULT_POSE_LABEL = 'Default pose'
 
 export function showingPose(costume) {
+  if (costume && 'poseName' in costume) return costume.poseName
   const activeId = costume?.active_csp_id
   if (!activeId) return null
   const active = (costume.alternateCsps || []).find(alt => alt.id === activeId)

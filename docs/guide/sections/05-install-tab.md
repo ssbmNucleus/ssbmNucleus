@@ -74,7 +74,7 @@ A custom character-select background or icon grid shares memory with the charact
 
 ![The code manager](../img/05-codes-manager.png)
 
-Nothing changes until you click **Apply**. **Skip Slippi SSS** is on in every build by default. Turning it off breaks the ISO on Slippi Dolphin (it crashes at the stage select), so only untick it for a Slippi Nintendont (console) build that crashes there. A new build also starts with **Now Playing**, which shows the song's name in the top-left corner when a match starts; untick it if you don't want it, or add it to an older build from **Quality of life** in the code list.
+Nothing changes until you click **Apply**. **Skip Slippi SSS** is on in every build by default. Turning it off breaks the ISO on Slippi Dolphin (it crashes at the stage select), so only untick it for a Slippi Nintendont (console) build that crashes there. Every build also carries **Slippi Nintendont Stage Select Fix**, which keeps Slippi Nintendont's stage striking (its **Tournament** and **Friendlies** settings) from crashing the game on a console at the stage select; it changes nothing on Slippi Dolphin. A new build also starts with **Now Playing**, which shows the song's name in the top-left corner when a match starts; untick it if you don't want it, or add it to an older build from **Quality of life** in the code list.
 
 ## Test in game
 

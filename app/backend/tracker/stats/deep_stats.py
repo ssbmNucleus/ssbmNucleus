@@ -153,9 +153,10 @@ def active_mining():
 
 
 def _mine(job, character):
-    from ..store import scan_pool
+    from ..store import scan_pool, slp_guard
     from .analyzer import analyze_game
     started = time.time()
+    unreadable = 0
     # Inside the job: a database that cannot open fails the job.
     conn = indexer.connect()
     try:
@@ -165,7 +166,12 @@ def _mine(job, character):
         progress.report(force=True, total=len(todo))
         for i, g in enumerate(todo):
             try:
-                if os.path.exists(g["path"]):
+                if os.path.exists(g["path"]) and slp_guard.unreadable(g["path"]):
+                    # the reader is known not to read it: a failed row, and
+                    # no trip to the worker to find that out again
+                    mine = None
+                    unreadable += 1
+                elif os.path.exists(g["path"]):
                     # in the scan worker, never this process: peppi_py dies on
                     # some crafted replays (tracker/store/slp_guard.py). A file
                     # that crashed or hung it is ScanFailed, a failed row below.
@@ -218,6 +224,9 @@ def _mine(job, character):
                 conn.commit()
         conn.commit()
         progress.report(force=True)
+        if unreadable:
+            logger.info("deep stats: skipped %d replays the replay reader cannot read "
+                        "(peppi-py %s)", unreadable, slp_guard.reader_version())
         # record the measured rate so future ETAs reflect THIS machine
         done = progress.counts["done"]
         if done >= 25:

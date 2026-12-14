@@ -1,21 +1,4 @@
-/**
- * shelfAdd.js - putting a game on Play's shelf (POST /api/play/shelf/add, a shelf_add job in
- * play/adding.py), shared by the export panel (projects/export/IsoBuilder.jsx) and the Vault's
- * Add to Unlocked (vault/hooks/useVaultShelfAdd.js). Pure: the caller hands in api.post and
- * its confirm dialog, so neither of them imports play/.
- *
- *   startShelfAdd(fields, { cover, post, confirm })  -> the add route's answer ({ job_id })
- *
- * A chosen cover picture goes as multipart (`cover`) with the other fields beside it; without one
- * the body is JSON. The backend checks and re-encodes the picture (play/shelf.py encode_cover).
- *
- * An added game with the same name (play/shelf.py same_game: the name as stored, ignoring case)
- * makes the route answer 409 code `already_on_shelf` with that game ({ id, name }). The person is
- * asked whether to replace it: yes posts again with `replace` (its id); no adds nothing and throws
- * an error marked `kept`, which callers show quietly or not at all.
- */
-
-export const SAME_GAME = 'already_on_shelf'
+/** Submit an open project's Unlocked export with an optional cover image. */
 export const COVER_TYPES = 'image/png,image/jpeg,image/gif,image/webp'
 // play/shelf.py MAX_COVER_BYTES: checked here too, so a picture is refused when it is chosen,
 // not after a long build. The backend still decodes and checks it.
@@ -39,45 +22,6 @@ export function shelfAddBody(fields, cover = null) {
   return form
 }
 
-/** The game an add refusal says is already on the shelf ({ id, name }), or null for any other error. */
-export function sameGame(err) {
-  const existing = err?.status === 409 && err?.data?.code === SAME_GAME ? err.data.existing : null
-  return existing && typeof existing.id === 'string' ? existing : null
-}
-
-/** The question asked before a replace. */
-export function replaceQuestion(existing, { cover = null } = {}) {
-  const kept = cover
-    ? 'Its saves and its place on the shelf are kept, with the new cover.'
-    : 'Its saves, its cover and its place on the shelf are kept.'
-  return `"${existing.name}" is already on your Unlocked shelf. Replace it with this one? ${kept} `
-    + 'The old version is removed.'
-}
-
-export const REPLACE_DIALOG = { title: 'Replace game', confirmText: 'Replace', cancelText: 'Keep it' }
-
-function keptError(existing) {
-  const err = new Error(`"${existing.name}" was left as it is.`)
-  err.kept = true
-  err.data = {}
-  return err
-}
-
-/** Start the add; on "already on the shelf", ask and replace on a yes. Throws what the route threw. */
-export async function startShelfAdd(fields, { cover = null, post, confirm }) {
-  try {
-    return await post('/api/play/shelf/add', shelfAddBody(fields, cover))
-  } catch (err) {
-    const existing = sameGame(err)
-    if (!existing || fields?.replace) throw err
-    const yes = await confirm(replaceQuestion(existing, { cover }), REPLACE_DIALOG)
-    if (!yes) throw keptError(existing)
-    return post('/api/play/shelf/add', shelfAddBody({ ...fields, replace: existing.id }, cover))
-  }
-}
-
-/** The done line for an add job's result ({ name, replaced }). */
-export function shelfDoneText(result, fallbackName = 'It') {
-  const name = result?.name || fallbackName
-  return result?.replaced ? `${name} was replaced on your Unlocked shelf.` : `${name} is on your Unlocked shelf.`
+export function startShelfAdd(fields, { cover = null, post }) {
+  return post('/api/play/shelf/add', shelfAddBody(fields, cover))
 }

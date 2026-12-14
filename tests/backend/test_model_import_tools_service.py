@@ -137,7 +137,13 @@ def test_a_failed_download_is_shown_with_its_error_and_can_be_started_again(tool
     view = service.status()
     assert view['state'] == 'failed' and view['error'] and view['job']['id'] == record['id']
     assert service.need()['state'] == 'not_installed', 'the import says "download them", not "failed"'
-    assert _client().post('/api/assistant/model-import-tools/start').status_code == 200
+    retry = _client().post('/api/assistant/model-import-tools/start')
+    assert retry.status_code == 200
+    retry_id = retry.json['job_id']
+    assert retry_id != record['id']
+    # The bad pin is still in place. Let the retry finish while its server is alive.
+    retried = _finish(retry_id)
+    assert retried['status'] == 'failed' and retried['error'] == record['error']
 
 
 def test_one_download_at_a_time_cancel_stops_it_and_remove_waits(tools_home, server, monkeypatch):

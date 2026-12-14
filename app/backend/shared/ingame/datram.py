@@ -126,16 +126,5 @@ class DatRam:
         """Put the original file bytes back."""
         return self.poke(file_off, self.data[file_off:file_off + size])
 
-    def poke_rgb_table(self, start, end, stride, rgb):
-        """Recolor a table of records: write 3 RGB bytes at each stride step,
-        leaving the record's other bytes untouched (the community-mod pattern
-        seen in e.g. EfFxData 0x1A884)."""
-        rgb = bytes(rgb)
-        assert len(rgb) == 3
-        for off in range(start, end, stride):
-            if not self.poke(off, rgb):
-                return False
-        return True
-
     def restore_range(self, start, end):
         return self.restore(start, end - start)

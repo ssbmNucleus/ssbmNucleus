@@ -27,6 +27,7 @@ from mexcli.project import MexManagerError
 # On sys.path via core.config's PROCESSOR_DIR insert
 from falcon_neutralize import convert_falcon_zip
 from projects.install.project_fighters import vanilla_replacement_target
+from projects.install.mod_sources import costume_voices, install_skin_voices, reset_skin_voices
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +201,9 @@ def replace_vanilla_costume(fighter, index):
                 # The render ran without the lock: the slot must still be the one chosen.
                 if not _still_current(project, fighter, index, version):
                     return jsonify(success=False, error='The project or costume changed. Select Replace again.'), 409
+                voices = costume_voices({m['fighter']: [m['path']] for m in manifest})
                 result = get_mex_manager()._run_command('replace-costume', str(project), str(path))
+                install_skin_voices(project, voices, index=index)
                 reload_mex_manager()
         keep_rendered_portraits(kept)
         return jsonify(success=True, result=result)
@@ -373,6 +376,7 @@ def restore_vanilla_costumes():
             with _workspace_write('mexcli reset-vanilla-costumes'):
                 mex = get_mex_manager()
                 result = mex.reset_vanilla_costumes(manifest)
+                reset_skin_voices(get_current_project_path(), affected)
                 reload_mex_manager()
         return jsonify({
             'success': True,
@@ -455,9 +459,12 @@ def import_costume():
                 character=fighter_name, keep=kept)
             if portrait_zip is not None:
                 install_path = portrait_zip
+            voices = costume_voices({fighter_name: [install_path]})
             with _workspace_write('mexcli import-costume'):
                 mex = get_mex_manager()
                 result = mex.import_costume(fighter_name, str(install_path))
+                stats = {'imported': result.get('costumesImported', 1)}
+                install_skin_voices(get_current_project_path(), voices, counts={fighter_name: stats})
 
                 logger.info(f"Import result: {json.dumps(result, indent=2)}")
 
@@ -550,9 +557,11 @@ def import_costumes_batch():
 
         logger.info(f"=== BATCH IMPORT ({sum(len(v) for v in manifest.values())} costumes, "
                     f"{len(manifest)} fighters) ===")
+        voices = costume_voices(manifest)
         with _workspace_write('mexcli import-costumes'):
             mex = get_mex_manager()
             result = mex.import_costumes(manifest)
+            install_skin_voices(get_current_project_path(), voices, counts=result.get('perFighter'))
             time.sleep(0.15)
             reload_mex_manager()
         keep_rendered_portraits(kept)

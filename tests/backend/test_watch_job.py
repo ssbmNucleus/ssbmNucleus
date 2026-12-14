@@ -225,7 +225,7 @@ def no_dolphin(monkeypatch, user):
     monkeypatch.setattr(watch_mods, "_ensure_video_backend", lambda: None)
     for _mod in (playback, watch_mods, dolphin_config):
         monkeypatch.setattr(_mod, "_clear_old_dumps", lambda: None)
-    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a: _Dolphin())
+    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a, **kw: _Dolphin())
     monkeypatch.setattr(watch_mods, "_collect_recording", lambda *a, **kw: "out/g.mp4")
 
 
@@ -246,13 +246,13 @@ def test_a_watch_records_its_job_and_result(no_dolphin, user):
 def test_a_dolphin_that_crashes_while_playing_fails_the_watch(no_dolphin, monkeypatch):
     """A nonzero exit nobody asked for is an error, not a finished watch;
     Stop's terminate (nonzero too) still ends it done."""
-    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a: _Dolphin(rc=3))
+    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a, **kw: _Dolphin(rc=3))
     record = jobs.get(watch_mods.start_job("g.slp", "vanilla.iso", [], record=True))
     assert record["status"] == "failed"
     assert "stopped unexpectedly (code 3)" in record["error"]
     assert "recorded before it stopped was saved" in record["error"]
 
-    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a: _Dolphin(rc=1, stop=True))
+    monkeypatch.setattr(watch_mods, "_launch_playback", lambda *a, **kw: _Dolphin(rc=1, stop=True))
     assert jobs.get(watch_mods.start_job("g.slp", "vanilla.iso", []))["status"] == "done"
 
 

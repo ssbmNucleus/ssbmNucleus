@@ -8,7 +8,7 @@ const path = require('path');
 const { parseNucleusUrl, ProtocolHandoffQueue } = require('./protocol-handoff');
 const { ensureLinuxProtocolHandler } = require('./linux-protocol');
 
-function createNucleusProtocol({ app, ctx, isDev, iconPath }) {
+function createNucleusProtocol({ app, ctx, isDev, iconPath, isolatedUserData = false }) {
   const handoffs = new ProtocolHandoffQueue((channel, envelope) => {
     if (!ctx.mainWindow || ctx.mainWindow.isDestroyed()) return;
     if (ctx.mainWindow.isMinimized()) ctx.mainWindow.restore();
@@ -47,12 +47,15 @@ function createNucleusProtocol({ app, ctx, isDev, iconPath }) {
   // without $CHROME_DESKTOP). registerLinuxHandler(), run from whenReady, writes
   // the entry into ~/.local/share/applications itself.
   function registerClient() {
-    if (process.defaultApp) {
-      if (process.argv.length >= 2) {
-        app.setAsDefaultProtocolClient('nucleus', process.execPath, [path.resolve(process.argv[1])]);
+    // A second, isolated instance must leave the installed app's association alone.
+    if (!isolatedUserData) {
+      if (process.defaultApp) {
+        if (process.argv.length >= 2) {
+          app.setAsDefaultProtocolClient('nucleus', process.execPath, [path.resolve(process.argv[1])]);
+        }
+      } else {
+        app.setAsDefaultProtocolClient('nucleus');
       }
-    } else {
-      app.setAsDefaultProtocolClient('nucleus');
     }
 
     // Handle protocol URLs on macOS/Linux (when app is already running)
@@ -92,6 +95,7 @@ function createNucleusProtocol({ app, ctx, isDev, iconPath }) {
   // -- it shells out to update-desktop-database and xdg-mime, and startup must
   // not wait on either.
   function registerLinuxHandler() {
+    if (isolatedUserData) return;
     ensureLinuxProtocolHandler({
       isPackaged: app.isPackaged,
       iconSource: iconPath,

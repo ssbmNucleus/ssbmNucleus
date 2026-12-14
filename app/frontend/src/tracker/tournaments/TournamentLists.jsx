@@ -12,10 +12,10 @@ export function EventList({ rows: allRows, selectedKey, onSelect }) {
       {rows.map((r) => (
         <button
           type="button"
-          className={`tg-event${r.key === selectedKey ? ' is-active' : ''}${r.run ? '' : ' tg-event--flat'}`}
+          className={`tg-event${r.key === selectedKey ? ' is-active' : ''}`}
           key={r.key}
           onMouseEnter={playHoverSound}
-          onClick={r.run ? () => { playSound('boop'); onSelect(r.key) } : undefined}
+          onClick={() => { playSound('boop'); onSelect(r) }}
           title={r.eventName || undefined}
         >
           <span className="tg-event-date">{shortDate(r.at)}</span>

@@ -61,7 +61,9 @@ Next to it, **Pose** lists the default pose and every pose saved for that charac
 
 ## Stock Icons
 
-Recolored costumes can get a matching stock icon generated automatically. Nucleus measures how the costume's colors moved relative to the vanilla costume and applies the same movement to the vanilla stock icon's palette — so the icon follows the skin without anyone drawing pixel art. This runs at import for recolors, and the vault has a button to generate or regenerate a stock on demand.
+Costumes can get a matching stock icon generated automatically, in the same style as Melee's own alternate colors. Melee's alt icons don't copy every color of the costume: Red Falco's head is unchanged in game, but his icon has red feathers. Each character's icon has one part that carries the costume's color (Falco's feathers, Fox's collar, Marth's and Peach's hair, Falcon's helmet, Sheik's wrap) while the face, eyes and beak stay as drawn. Nucleus learns that part from the vanilla alt icons, finds the costume's main color by comparing its portrait render with the vanilla one, and paints that part in it, keeping the pixel-art shading. For a few characters the icon follows a smaller part than the biggest color (Mario's and Luigi's cap, Roy's hair), so the color is read there instead.
+
+A costume whose head is a different shape from vanilla (no cap, an imported model) gets a pixelated render of its own head instead, since the vanilla drawing would show the wrong character. A piece added on top of the vanilla head, like a hat or a bow, keeps the vanilla drawing: the icon won't show the hat. A costume on an alternate slot starts from that slot's own icon, so Pikachu's cap slots keep their cap. A costume that turns the character into someone else on the same body (Wolf on Fox) still gets the recolored drawing; pick the 3D head style for those. This runs at import, and the vault has a button to generate or regenerate a stock on demand, with both styles available: the recolored vanilla icon or the 3D head.
 
 ## Batch Generation
 

@@ -147,8 +147,8 @@ def install_custom_stage():
             )
 
         if result.returncode != 0:
-            error_msg = result.stderr or result.stdout or 'Unknown error'
-            logger.error(f"add-stage failed: {error_msg}")
+            error_msg = mexcli.commands.error_message(result)
+            logger.error(f"add-stage failed: {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Failed to add stage: {error_msg}'}), 500
 
         cli_output = mexcli.commands.parse_json(result.stdout)
@@ -315,8 +315,8 @@ def install_custom_stages_batch():
                 pass
 
         if result.returncode != 0:
-            err = result.stderr or result.stdout or 'Unknown error'
-            logger.error(f"add-stages batch failed: {err}")
+            err = mexcli.commands.error_message(result)
+            logger.error(f"add-stages batch failed: {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Batch add failed: {err}'}), 500
 
         cli = mexcli.commands.parse_json(result.stdout)
@@ -387,7 +387,7 @@ def remove_custom_stage_from_project():
             )
 
         if result.returncode != 0:
-            error_msg = result.stderr or result.stdout or 'Unknown error'
+            error_msg = mexcli.commands.error_message(result)
             return jsonify({'success': False, 'error': f'Failed to remove stage: {error_msg}'}), 500
 
         import time
@@ -438,8 +438,8 @@ def remove_custom_stages_batch():
                 pass
 
         if result.returncode != 0:
-            err = result.stderr or result.stdout or 'Unknown error'
-            logger.error(f"remove-stages batch failed: {err}")
+            err = mexcli.commands.error_message(result)
+            logger.error(f"remove-stages batch failed: {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Batch remove failed: {err}'}), 500
 
         cli = mexcli.commands.parse_json(result.stdout)

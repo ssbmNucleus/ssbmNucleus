@@ -68,7 +68,7 @@ external instance instead.
 | Tool | Purpose |
 |---|---|
 | `backend_start` / `backend_stop` | Manage the headless app backend |
-| `api` | ANY of the ~230 REST routes (`docs/dev/API_REFERENCE.md`); JSON or multipart |
+| `api` | Flask routes from the inventory in [API_REFERENCE.md](API_REFERENCE.md), with JSON or multipart input |
 | `vault_import` | Universal auto-detect mod intake (`/api/mex/import/file`) |
 | `vault_list` | Trimmed vault/project listings (costumes, das_variants, custom_characters, custom_stages, project_fighters) |
 | `retake_csp` | Headless vault CSP re-render (preview/apply, single or batch); note `skinId` = the vault skin's `folder` string |
@@ -119,7 +119,7 @@ Added after an adversarial audit of proven-but-unreachable capabilities.
 |---|---|
 | `iso_file` | Pure-Python GC FST reader (`vanilla_refs.py`): `list` / `extract` any file straight out of an ISO, `ensure_ref` for cached vanilla reference DATs. Defaults to the app's recorded vanilla ISO |
 | `ram_search` | Live MEM1 forensics in a `boot_match` session: `find` (hex pattern or typed value), `snapshot` (stash a full-MEM1 baseline, max 4), `diff` (changed regions vs a baseline — snapshot → act → diff). Chain hits through `decomp addr` |
-| `render_stock` | Stock icon for a MODDED costume DAT via the canonical `costume_assets.build_stock` (texture-diff → head-shot crop → csp-diff; G&W recolor). The companion to `render_csp` |
+| `render_stock` | Stock icon for a MODDED costume DAT via the canonical `costume_assets.build_stock` (with `csp`: Melee-style `vibe` icon, or the head-shot crop for a reshaped head; else texture-diff → head-shot crop → csp-diff; G&W recolor). The companion to `render_csp` |
 | `stage_shot` | Headless stage-alone screenshot (`shared/ingame/capture.py`): DEBUG_FREE camera, invisible fighter, no HUD; `pause=true` for the pause-overlay preview; `variants=[…]` for one-boot DAS batches; `framing_sweep=[…]` for camera views from `stage_workbench` with per-view results |
 | `fps_batch` | CSS memory/FPS HEALTHY/DEGRADED/HUNG verdict per ISO (`fps_batch.py`) — the compression/modpack stress check |
 | `extras_doctor` | No-boot extras triage of a built project: VANILLA/MODDED bytes + offset resolution per layer |

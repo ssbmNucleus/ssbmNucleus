@@ -15,13 +15,13 @@ import io
 import zipfile
 
 import pytest
-from flask import Flask
 
 import vault.routes.import_unified.routes as routes
-import vault.importing.unified.menu_import as menu_import
 import vault.importing.unified.archive as unified_archive
-from vault.routes.import_unified import import_bp
 from vault.importing.unified.helpers import compute_dat_hash
+from tests.backend.import_upload_fixtures import (
+    archive_client, detect_fox_costumes, stub_other_import_kinds, zip_upload,
+)
 
 py7zr = pytest.importorskip('py7zr')
 
@@ -33,47 +33,6 @@ def _7z_bytes(members):
             archive.writestr(payload, name)
     data.seek(0)
     return data
-
-
-def _zip_bytes(members):
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, 'w') as archive:
-        for name, payload in members.items():
-            archive.writestr(name, payload)
-    data.seek(0)
-    return data
-
-
-def _client():
-    app = Flask(__name__)
-    app.register_blueprint(import_bp)
-    return app.test_client()
-
-
-def _fake_detect_characters(zip_path):
-    """Zipfile-based on purpose: it only works if the .7z really was
-    converted to a zip before phase 1 ran."""
-    with zipfile.ZipFile(zip_path, 'r') as zf:
-        return [
-            {
-                'character': 'Fox',
-                'color': name[:-4],
-                'costume_code': name[:-4],
-                'dat_file': name,
-            }
-            for name in zf.namelist()
-            if name.startswith('Pl') and name.endswith('.dat')
-        ]
-
-
-def _quiet_other_phases(monkeypatch):
-    monkeypatch.setattr(unified_archive, 'detect_stage_from_zip', lambda _p: [])
-    monkeypatch.setattr(unified_archive, 'import_vanilla_stage_dats',
-                        lambda *_a, **_k: [])
-    monkeypatch.setattr(unified_archive, 'looks_like_icon_grid_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(menu_import, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_percent_zip', lambda _p: False)
 
 
 def test_7z_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
@@ -99,8 +58,8 @@ def test_7z_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
     })
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
-    _quiet_other_phases(monkeypatch)
+                        detect_fox_costumes)
+    stub_other_import_kinds(monkeypatch)
 
     validated = []
 
@@ -127,7 +86,7 @@ def test_7z_costume_runs_precheck_loops_and_imports(vault, monkeypatch):
             'PlFxRe.dat': b'new costume',
         })
 
-    client = _client()
+    client = archive_client()
 
     # First pass: both the slippi loop AND the duplicate loop must run
     # without BadZipFile (this used to 500).
@@ -203,7 +162,7 @@ def test_7z_stage_duplicate_skip(vault, monkeypatch):
         'GrNBa new.dat': b'new stage',
     })
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (stage_7z, 'stages.7z'),
               'duplicate_action': 'skip'},
@@ -222,10 +181,10 @@ def test_container_zip_converts_inner_7z(vault, monkeypatch):
     vault.write({'characters': {}, 'stages': {}})
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
+                        detect_fox_costumes)
     monkeypatch.setattr(unified_archive, 'validate_for_slippi',
                         lambda _path, auto_fix=False: {'slippi_safe': True})
-    _quiet_other_phases(monkeypatch)
+    stub_other_import_kinds(monkeypatch)
 
     imported = []
 
@@ -236,9 +195,9 @@ def test_container_zip_converts_inner_7z(vault, monkeypatch):
     monkeypatch.setattr(unified_archive, 'import_character_costume', fake_import)
 
     inner = _7z_bytes({'PlFxLa.dat': b'inner costume'}).getvalue()
-    container = _zip_bytes({'fox lavender.7z': inner})
+    container = zip_upload({'fox lavender.7z': inner})
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (container, 'skin folder.zip')},
         content_type='multipart/form-data',

@@ -73,6 +73,7 @@ const EmbeddedModelViewer = forwardRef(({
   sceneFile,
   ajFile,
   logsPath,
+  preparedPaths,
   onClose,
   // CSP preset props
   cspMode = false,
@@ -154,9 +155,9 @@ const EmbeddedModelViewer = forwardRef(({
       }
 
       // If character and skinId are provided, fetch paths from API
-      let viewerPaths = { datFile, sceneFile, ajFile, logsPath }
+      let viewerPaths = preparedPaths ? { ...preparedPaths } : { datFile, sceneFile, ajFile, logsPath }
 
-      if (character && skinId && !datFile) {
+      if (character && skinId && !viewerPaths.datFile) {
         // Load custom skin from storage
         console.log('[EmbeddedViewer] Fetching paths for:', character, skinId)
         let data
@@ -175,7 +176,7 @@ const EmbeddedModelViewer = forwardRef(({
           members: data.members
         }
         console.log('[EmbeddedViewer] Got paths:', viewerPaths)
-      } else if (character && costumeCode && !datFile) {
+      } else if (character && costumeCode && !viewerPaths.datFile) {
         // Load vanilla costume
         console.log('[EmbeddedViewer] Fetching vanilla paths for:', character, costumeCode)
         let data
@@ -230,7 +231,7 @@ const EmbeddedModelViewer = forwardRef(({
       setError(err.message || 'Failed to start viewer')
       setIsLoading(false)
     }
-  }, [datFile, sceneFile, ajFile, logsPath, character, skinId, costumeCode, hasElectron, overrideSceneFile])
+  }, [datFile, sceneFile, ajFile, logsPath, preparedPaths, character, skinId, costumeCode, hasElectron, overrideSceneFile])
 
   useViewerSurface({ containerRef: placeholderRef, canvasRef: streamCanvasRef,
     streaming, connected: isConnected, sessionId: sessionRef.current,

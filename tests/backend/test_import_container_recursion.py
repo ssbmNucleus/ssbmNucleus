@@ -7,66 +7,24 @@ only the owned items — for stages and patches too, where 'skip' used to
 bypass the duplicate check entirely and import the duplicates.
 """
 
-import io
 import zipfile
 
-from flask import Flask
-
 import vault.routes.import_unified.routes as routes
-import vault.importing.unified.menu_import as menu_import
 import vault.importing.unified.archive as unified_archive
-from vault.routes.import_unified import import_bp
 from vault.importing.unified.helpers import compute_dat_hash
-
-
-def _zip_bytes(members):
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, 'w') as archive:
-        for name, payload in members.items():
-            archive.writestr(name, payload)
-    data.seek(0)
-    return data
-
-
-def _client():
-    app = Flask(__name__)
-    app.register_blueprint(import_bp)
-    return app.test_client()
-
-
-def _fake_detect_characters(zip_path):
-    """Nominate every Pl*.dat member of the given zip as a Fox costume."""
-    with zipfile.ZipFile(zip_path, 'r') as zf:
-        return [
-            {
-                'character': 'Fox',
-                'color': name[:-4],
-                'costume_code': name[:-4],
-                'dat_file': name,
-            }
-            for name in zf.namelist()
-            if name.startswith('Pl') and name.endswith('.dat')
-        ]
-
-
-def _quiet_other_phases(monkeypatch):
-    monkeypatch.setattr(unified_archive, 'detect_stage_from_zip', lambda _p: [])
-    monkeypatch.setattr(unified_archive, 'import_vanilla_stage_dats',
-                        lambda *_a, **_k: [])
-    monkeypatch.setattr(unified_archive, 'looks_like_icon_grid_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(menu_import, 'looks_like_pause_zip', lambda _p: False)
-    monkeypatch.setattr(unified_archive, 'looks_like_percent_zip', lambda _p: False)
+from tests.backend.import_upload_fixtures import (
+    archive_client, detect_fox_costumes, stub_other_import_kinds, zip_upload,
+)
 
 
 def test_container_zip_recurses_into_inner_skin_zips(vault, monkeypatch):
     vault.write({'characters': {}, 'stages': {}})
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
+                        detect_fox_costumes)
     monkeypatch.setattr(unified_archive, 'validate_for_slippi',
                         lambda _path, auto_fix=False: {'slippi_safe': True})
-    _quiet_other_phases(monkeypatch)
+    stub_other_import_kinds(monkeypatch)
 
     imported = []
 
@@ -76,14 +34,14 @@ def test_container_zip_recurses_into_inner_skin_zips(vault, monkeypatch):
 
     monkeypatch.setattr(unified_archive, 'import_character_costume', fake_import)
 
-    inner_a = _zip_bytes({'PlFxNr.dat': b'costume a'}).getvalue()
-    inner_b = _zip_bytes({'PlFxRe.dat': b'costume b'}).getvalue()
-    container = _zip_bytes({
+    inner_a = zip_upload({'PlFxNr.dat': b'costume a'}).getvalue()
+    inner_b = zip_upload({'PlFxRe.dat': b'costume b'}).getvalue()
+    container = zip_upload({
         'skins/fox neutral.zip': inner_a,
         'skins/fox red.zip': inner_b,
     })
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (container, 'my whole skin folder.zip')},
         content_type='multipart/form-data',
@@ -104,10 +62,10 @@ def test_container_imports_loose_dats_and_reports_rar(vault, monkeypatch):
     vault.write({'characters': {}, 'stages': {}})
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
+                        detect_fox_costumes)
     monkeypatch.setattr(unified_archive, 'validate_for_slippi',
                         lambda _path, auto_fix=False: {'slippi_safe': True})
-    _quiet_other_phases(monkeypatch)
+    stub_other_import_kinds(monkeypatch)
 
     imported = []
 
@@ -117,8 +75,8 @@ def test_container_imports_loose_dats_and_reports_rar(vault, monkeypatch):
 
     monkeypatch.setattr(unified_archive, 'import_character_costume', fake_import)
 
-    inner = _zip_bytes({'PlFxLa.dat': b'inner costume'}).getvalue()
-    container = _zip_bytes({
+    inner = zip_upload({'PlFxLa.dat': b'inner costume'}).getvalue()
+    container = zip_upload({
         'fox lavender.zip': inner,
         # Real .rar members import now (test_import_rar.py); this one is
         # deliberately not an archive at all.
@@ -126,7 +84,7 @@ def test_container_imports_loose_dats_and_reports_rar(vault, monkeypatch):
         'PlFxGr.dat': b'loose costume',
     })
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (container, 'mixed folder.zip')},
         content_type='multipart/form-data',
@@ -167,10 +125,10 @@ def test_container_auto_skips_duplicates_inside_inner_zips(vault, monkeypatch):
     })
 
     monkeypatch.setattr(unified_archive, 'detect_character_from_zip',
-                        _fake_detect_characters)
+                        detect_fox_costumes)
     monkeypatch.setattr(unified_archive, 'validate_for_slippi',
                         lambda _path, auto_fix=False: {'slippi_safe': True})
-    _quiet_other_phases(monkeypatch)
+    stub_other_import_kinds(monkeypatch)
 
     imported = []
 
@@ -182,13 +140,13 @@ def test_container_auto_skips_duplicates_inside_inner_zips(vault, monkeypatch):
 
     # One inner zip holds an owned duplicate AND a new costume: only the
     # duplicate is skipped, the rest of that same zip still imports.
-    inner = _zip_bytes({
+    inner = zip_upload({
         'PlFxNr.dat': b'owned costume',
         'PlFxRe.dat': b'new costume',
     }).getvalue()
-    container = _zip_bytes({'fox pack.zip': inner})
+    container = zip_upload({'fox pack.zip': inner})
 
-    resp = _client().post(
+    resp = archive_client().post(
         '/api/mex/import/file',
         data={'file': (container, 'skins.zip')},
         content_type='multipart/form-data',
@@ -246,12 +204,12 @@ def test_stage_duplicate_skip_keeps_remaining_variants(vault, monkeypatch):
     monkeypatch.setattr(unified_archive, 'import_stage_mod', fake_import_stage)
 
     def stage_zip():
-        return _zip_bytes({
+        return zip_upload({
             'GrNBa owned.dat': b'owned stage',
             'GrNBa new.dat': b'new stage',
         })
 
-    client = _client()
+    client = archive_client()
 
     first = client.post(
         '/api/mex/import/file',
@@ -294,12 +252,12 @@ def test_patch_duplicate_skip_keeps_remaining_patches(vault, monkeypatch):
                         lambda patches: saved.update({'patches': patches}))
 
     def patch_zip():
-        return _zip_bytes({
+        return zip_upload({
             'owned.xdelta': b'owned patch',
             'new.xdelta': b'new patch',
         })
 
-    client = _client()
+    client = archive_client()
 
     first = client.post(
         '/api/mex/import/file',

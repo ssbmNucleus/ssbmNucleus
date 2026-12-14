@@ -42,6 +42,13 @@ that is the whole backend gone, so (security review, 2026-11):
   - Calls take turns in the shared worker, first come first served, so the
     call that was running is always the one a crash belongs to.
 
+The same file keeps a second list, "unreadable": replays the replay reader
+(peppi_py) gave up on without taking the process down -- a Rust panic, which
+prints two lines to stderr each time. Unlike the quarantine it refuses nothing
+here (the index and the combo pass read those files in pure Python); it is
+what slp_guard asks before it calls the reader, so such a file costs one parse
+attempt per reader version, not one per pass per run.
+
     result = scan_pool.run(module_level_fn, path, *more_args)
 
 `fn` must be importable by name in a spawned child and its arguments and
@@ -65,6 +72,7 @@ DEFAULT_TIMEOUT = 120.0      # seconds one call may take, the spawn included
 PING_TIMEOUT = 60.0          # a fresh worker answering after a failure
 COOLDOWN = 60.0              # no new worker this long after one could not start
 QUARANTINE_MAX = 500
+UNREADABLE_MAX = 5000
 # None = scan_quarantine.json beside the replay index (indexer.DB_PATH)
 QUARANTINE_PATH = None
 
@@ -124,10 +132,13 @@ def _deprioritise():
         logger.debug("scan_pool: could not lower worker priority", exc_info=True)
 
 
-def _init_worker(ppid):
-    """ProcessPoolExecutor initializer, run once in the child."""
-    global _in_worker
+def _init_worker(ppid, store=None):
+    """ProcessPoolExecutor initializer, run once in the child. `store` is the
+    parent's quarantine file, so both sides keep one list."""
+    global _in_worker, QUARANTINE_PATH
     _in_worker = True
+    if store is not None:
+        QUARANTINE_PATH = store
     from core.child_procs import worker_watchdog
     # the watchdog is the worker's only tie to us: a dead backend otherwise
     # leaves it blocked on the call queue forever
@@ -163,7 +174,7 @@ def _new_pool(workers):
     return ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
-        initializer=_init_worker, initargs=(os.getpid(),))
+        initializer=_init_worker, initargs=(os.getpid(), str(quarantine_path())))
 
 
 def _kill(pool):
@@ -276,7 +287,7 @@ _turns = _Turns()
 # --- quarantine -----------------------------------------------------------
 
 _q_lock = threading.Lock()
-_q_cache = {"path": None, "stamp": None, "entries": []}
+_q_cache = {"path": None, "stamp": None, "entries": [], "unreadable": {}}
 
 
 def quarantine_path():
@@ -297,8 +308,18 @@ def file_key(path):
     return (os.path.normcase(os.path.abspath(os.fspath(path))), st.st_size, st.st_mtime_ns)
 
 
+def _entry_key(entry):
+    return (entry.get("path"), entry.get("size"), entry.get("mtime_ns"))
+
+
 def _entries():
     """The quarantine list, re-read when the file changed."""
+    return _lists()[0]
+
+
+def _lists():
+    """(quarantine list, unreadable {file key: entry}), re-read when the file
+    changed: a worker and the backend both write it."""
     store = quarantine_path()
     try:
         st = store.stat()
@@ -306,16 +327,38 @@ def _entries():
     except OSError:
         stamp = None
     if _q_cache["path"] == store and _q_cache["stamp"] == stamp:
-        return _q_cache["entries"]
-    entries = []
+        return _q_cache["entries"], _q_cache["unreadable"]
+    entries, unreadable = [], {}
     if stamp is not None:
         try:
             data = json.loads(store.read_text(encoding="utf-8"))
             entries = [e for e in data.get("files", []) if isinstance(e, dict)]
-        except (OSError, ValueError, AttributeError):
+            unreadable = {_entry_key(e): e for e in data.get("unreadable") or []
+                          if isinstance(e, dict)}
+        except (OSError, ValueError, AttributeError, TypeError):
             logger.warning("scan_pool: unreadable quarantine list %s", store, exc_info=True)
-    _q_cache.update(path=store, stamp=stamp, entries=entries)
-    return entries
+    _q_cache.update(path=store, stamp=stamp, entries=entries, unreadable=unreadable)
+    return entries, unreadable
+
+
+def _save(entries, unreadable):
+    """Write both lists (under _q_lock). When the file cannot be written
+    they hold for this process only."""
+    store = quarantine_path()
+    data = {"files": entries}
+    if unreadable:
+        data["unreadable"] = list(unreadable.values())
+    try:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        tmp = store.with_name(f"{store.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        os.replace(tmp, store)
+        st = store.stat()
+        _q_cache.update(path=store, stamp=(st.st_size, st.st_mtime_ns),
+                        entries=entries, unreadable=unreadable)
+    except OSError:
+        logger.warning("scan_pool: could not save %s", store.name, exc_info=True)
+        _q_cache.update(path=store, entries=entries, unreadable=unreadable)
 
 
 def quarantined(key):
@@ -335,21 +378,37 @@ def _quarantine(key, fn, what):
              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     logger.warning("scan_pool: quarantined %s: it %s (%s)", key[0], what, entry["task"])
     with _q_lock:
-        entries = [e for e in _entries()
-                   if (e.get("path"), e.get("size"), e.get("mtime_ns")) != key]
+        entries, unreadable = _lists()
+        entries = [e for e in entries if _entry_key(e) != key]
         entries = (entries + [entry])[-QUARANTINE_MAX:]
-        store = quarantine_path()
-        try:
-            store.parent.mkdir(parents=True, exist_ok=True)
-            tmp = store.with_name(store.name + ".tmp")
-            tmp.write_text(json.dumps({"files": entries}, indent=1), encoding="utf-8")
-            os.replace(tmp, store)
-            st = store.stat()
-            _q_cache.update(path=store, stamp=(st.st_size, st.st_mtime_ns), entries=entries)
-        except OSError:
-            # still refused for this session
-            logger.warning("scan_pool: could not save the quarantine list", exc_info=True)
-            _q_cache.update(path=store, entries=entries)
+        _save(entries, unreadable)      # unsaved: still refused for this session
+
+
+def unreadable(key, reader):
+    """The entry saying replay reader `reader` (its version) could not read
+    the file with this key, or None. A changed file is a new key, and another
+    reader version reads it again."""
+    if key is None:
+        return None
+    with _q_lock:
+        entry = _lists()[1].get(key)
+    return entry if entry is not None and entry.get("reader") == reader else None
+
+
+def mark_unreadable(key, reader, why):
+    """Remember that replay reader `reader` could not read this file (the
+    newest UNREADABLE_MAX are kept)."""
+    if key is None:
+        return
+    entry = {"path": key[0], "size": key[1], "mtime_ns": key[2], "reader": reader,
+             "why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with _q_lock:
+        entries, known = _lists()
+        known = {k: e for k, e in known.items() if k != key}
+        known[key] = entry
+        for old in list(known)[:max(0, len(known) - UNREADABLE_MAX)]:
+            del known[old]
+        _save(entries, known)
 
 
 def _refused(key, args):

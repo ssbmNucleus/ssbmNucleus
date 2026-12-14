@@ -8,27 +8,22 @@
 Walks each replay's raw Post-Frame events (dependency-free, same style as
 slp_meta) and runs a port of slippi-js's combo state machine over them:
 
-  - a combo OPENS when the opponent enters a damage/grabbed state,
-  - it EXTENDS while they stay damaged, teching, downed, or dying — with a
-    45-frame grace window (Timers.COMBO_STRING_RESET_FRAMES) once they're
-    actionable again,
+  - a combo opens on damage or a grab and continues through forced defender
+    states plus a short allowance for frames of regained control,
   - each percent increase is attributed to a MOVE via the attacker's
     "last attack landed" id; consecutive hits inside one un-interrupted
     attack animation count as multi-hits of the same move,
-  - it KILLS if the opponent loses a stock before the window closes,
-  - it is a TRUE combo (vs a string) if the victim never regained control
-    between hits: every frame from the first hit to the last was spent
-    damaged, grabbed, thrown, teching, downed, or dying. Hits that land
-    inside the 45-frame grace window after the victim became actionable
-    mark the whole conversion as a string. Tech chases stay "true".
+  - stock loss ends the combo, as does a counterattack that hits the attacker,
+  - a hit after the defender regained control marks the combo as a string.
+    Tech chases stay "true" unless the defender regained control between hits.
 
 Both directions of every 1v1 game are computed (your combos AND combos done
 to you). Results are stored in the `combos` table with denormalized
 character/stage/code columns so the browser can filter and sort without
 joins. Extraction is a separate ``combo_scan`` job (frame data means
 reading whole files — a large corpus takes a while on the first pass), and
-is incremental: games are re-extracted only when the file's mtime no longer
-matches games.combos_at.
+is incremental: games are re-extracted when the extraction version changes
+or the file's mtime no longer matches games.combos_at.
 """
 import json
 import logging
@@ -50,21 +45,24 @@ PF_FOLLOWER = 0x5     # u8 (Nana)
 PF_STATE = 0x7        # u16 action state id
 PF_PERCENT = 0x15     # f32
 PF_LAST_ATTACK = 0x1D  # u8 "last attack landed" (slippi move id)
+PF_LAST_HIT_BY = 0x1F  # u8 index of the attacker who last hit this fighter
 PF_STOCKS = 0x20      # u8
+PF_STATE_FLAGS_4 = 0x28
+PF_HITSTUN = 0x02    # state bit flags 4, available since Slippi 2.0
 MIN_PF_SIZE = PF_STOCKS + 1  # oldest usable payload (every 0.1+ file has this)
 
 _i32 = struct.Struct(">i")
 _u16 = struct.Struct(">H")
 _f32 = struct.Struct(">f")
 
-# slippi-js Timers.COMBO_STRING_RESET_FRAMES
-COMBO_RESET_FRAMES = 45
+# About a third of a second of regained control at 60 fps.
+ACTIONABLE_GRACE_FRAMES = 20
 
 
 # --- action-state predicates (slippi-js melee/actions.ts ranges) -----------
 
 def _is_damaged(s):
-    return (0x4B <= s <= 0x5B) or s == 0x26  # DamageHi..FlyRoll, DamageFall
+    return (0x4B <= s <= 0x5B) or s in (0x26, 0xB9, 0xC1)
 
 
 def _is_grabbed(s):
@@ -72,24 +70,23 @@ def _is_grabbed(s):
 
 
 def _is_command_grabbed(s):
-    # command grabs (Kirby swallow, DK cargo, ...) minus BarrelWait
-    return ((0x10A <= s <= 0x113) or (0x11A <= s <= 0x125)) and s != 0x125
+    # DK cargo through Kirby swallow/throw, and Mewtwo's Confusion.
+    return (0x10A <= s <= 0x124) or (0x12D <= s <= 0x130)
 
 
 def _is_thrown(s):
     return 0xEF <= s <= 0xF3  # ThrownF..ThrownLwWomen
 
 
-def _is_teching(s):
-    return 0xC7 <= s <= 0xCC
-
-
-def _is_downed(s):
-    return 0xB7 <= s <= 0xC6
-
-
-def _is_dying(s):
-    return s <= 0x0A
+def _holds_defender(state, hitstun, captured):
+    # The damage animation can outlast real hitstun on modern replays.
+    stunned = _is_damaged(state) if hitstun is None else hitstun
+    return (stunned or captured or _is_thrown(state)
+            or state <= 0x0A               # death animation pending stock loss
+            or state == 0xB5               # GuardSetOff (shield stun)
+            or 0xB7 <= state <= 0xD3       # down, tech, shield break/dizzy
+            or 0x57 <= state <= 0x5B       # DamageFly tumble
+            or state in (0x26, 0xF7, 0xF8, 0x14F))  # DamageFall and bounces
 
 
 # ---------------------------------------------------------------------------
@@ -97,9 +94,8 @@ def _is_dying(s):
 # ---------------------------------------------------------------------------
 
 def _read_post_frames(path):
-    """{frame: {port_idx: (state, percent, last_attack, stocks)}} for leader
-    players. Rollback re-writes of a frame overwrite the earlier values (last
-    wins, matching slippi-js)."""
+    """Leader post frames and their row indices. Rollback re-writes of a
+    frame overwrite the earlier values (last wins, matching slippi-js)."""
     size = os.path.getsize(path)
     if size > MAX_SLP_BYTES:
         raise SlpParseError("file too large for a replay")
@@ -149,6 +145,9 @@ def _read_post_frames(path):
                         _f32.unpack_from(data, base + PF_PERCENT)[0],
                         data[base + PF_LAST_ATTACK],
                         data[base + PF_STOCKS],
+                        bool(data[base + PF_STATE_FLAGS_4] & PF_HITSTUN)
+                        if pf_size > PF_STATE_FLAGS_4 else None,
+                        data[base + PF_LAST_HIT_BY],
                     )
                     rows.setdefault(frame, {})[port] = counts[port]
                     counts[port] += 1
@@ -172,8 +171,7 @@ def _detect_direction(order, frames, att, dfn):
     combo = None
     move = None
     last_hit_anim = None
-    reset = 0
-    free_streak = 0  # consecutive frames the victim was fully actionable
+    free_frames = 0
     prev = {}  # port -> last-seen tuple
     last_frame_seen = None
 
@@ -183,14 +181,16 @@ def _detect_direction(order, frames, att, dfn):
             for p, v in cur.items():
                 prev[p] = v
             continue
-        opp_state, opp_pct, _oa, opp_stocks = cur[dfn]
-        ply_state, _pp, ply_attack, _ps = cur[att]
+        opp_state, opp_pct, _oa, opp_stocks, opp_stun, _oh = cur[dfn]
+        ply_state, ply_pct, ply_attack, ply_stocks, _ph, ply_hit_by = cur[att]
         popp = prev.get(dfn)
         last_frame_seen = f
 
-        damaged = (_is_damaged(opp_state) or _is_grabbed(opp_state)
-                   or _is_command_grabbed(opp_state))
-        if damaged:
+        captured = _is_grabbed(opp_state) or _is_command_grabbed(opp_state)
+        dmg = (opp_pct - popp[1]) if popp else 0.0
+        hit = dmg > 0 and (opp_stun or _is_damaged(opp_state)
+                           or _is_thrown(opp_state) or captured)
+        if captured or hit:
             if combo is None:
                 combo = {
                     "start_frame": f,
@@ -202,14 +202,11 @@ def _detect_direction(order, frames, att, dfn):
                 }
                 move = None
                 last_hit_anim = None
-                reset = 0
-            dmg = (opp_pct - popp[1]) if popp else 0.0
-            if dmg > 0:
-                # a follow-up that lands after the victim had actionable
-                # frames is a string, not a true combo (free_streak still
-                # holds the count through the previous frame here)
-                if combo["moves"] and free_streak > 0:
+                free_frames = 0
+            if hit:
+                if combo["moves"] and free_frames:
                     combo["true_combo"] = False
+                free_frames = 0
                 if last_hit_anim is None or move is None:
                     move = {"frame": f, "move_id": ply_attack,
                             "hits": 0, "damage": 0.0}
@@ -223,24 +220,23 @@ def _detect_direction(order, frames, att, dfn):
             # respawn reset to 0 on the kill frame
             combo["end_percent"] = max(combo["end_percent"], opp_pct)
             lost_stock = popp is not None and opp_stocks < popp[3]
-            active = not (damaged or _is_teching(opp_state)
-                          or _is_downed(opp_state) or _is_dying(opp_state))
-            reset = reset + 1 if active else 0
+            # Shield stun and other forced states pause the allowance. Only a
+            # hit renews it, so brief blocked pokes can't erase spent frames.
+            if not hit and not _holds_defender(opp_state, opp_stun, captured):
+                free_frames += 1
+            pply = prev.get(att)
+            counterhit = pply is not None and (
+                ply_stocks < pply[3]
+                or (ply_hit_by == dfn and ply_pct > pply[1])
+            )
             if lost_stock:
                 combo["did_kill"] = True
-            if lost_stock or reset > COMBO_RESET_FRAMES:
+            if lost_stock or counterhit or free_frames > ACTIONABLE_GRACE_FRAMES:
                 if combo["moves"]:
                     combos.append(_finalize(combo, f))
                 combo = None
                 move = None
                 last_hit_anim = None
-
-        # control tracker for true-combo classification: thrown / teching /
-        # downed states hold the victim just like hitstun does, so tech
-        # chases and throw links don't count as regained control
-        held = (damaged or _is_thrown(opp_state) or _is_teching(opp_state)
-                or _is_downed(opp_state) or _is_dying(opp_state))
-        free_streak = 0 if held else free_streak + 1
 
         # leaving the attack animation closes the multi-hit window: the next
         # damage event starts a new move
@@ -297,15 +293,15 @@ SCAN_KIND = "combo_scan"
 jobs.register_kind(SCAN_KIND, label="Combo scan", keep=5)
 
 
-def _candidate_where():
+def _candidate_where(*, stale_only=True):
     """Shared eligibility for scanning and the pending count."""
     from ..store.indexer import _STAGE_MARKS, _NO_MODDED_CHARS
+    stale = "AND (g.combos_at IS NULL OR g.combos_at != g.mtime)" if stale_only else ""
     return f"""g.parse_ok = 1 AND IFNULL(g.is_teams, 0) = 0
               AND g.stage IN ({_STAGE_MARKS})
               AND (SELECT COUNT(*) FROM game_players gp
                    WHERE gp.game_id = g.id) = 2
-              AND {_NO_MODDED_CHARS}
-              AND (g.combos_at IS NULL OR g.combos_at != g.mtime)"""
+              AND {_NO_MODDED_CHARS} {stale}"""
 
 
 def _candidates(conn):
@@ -368,20 +364,21 @@ def extract_for_scan(path, ports):
         return None, f"unexpected: {type(e).__name__}: {e}"
 
 
-_FRAME_BASIS = "row-v1"
+_FRAME_BASIS = "row-v2"
+_FRAME_BASIS_KEY = "combos_frame_basis"
 
 
 def _ensure_frame_basis(conn):
-    """One-shot migration: combos extracted before start_rf/end_rf existed
-    must be re-extracted, or uploads keep feeding viewers the drifting true
-    frames. Resetting combos_at re-queues every game for the incremental
-    pass; the kv marker makes it exactly once."""
+    """Re-queue games once when combo extraction changes. The scan replaces
+    each game's rows, including the row-frame metadata used by viewers."""
     from ..store import indexer
-    if indexer.kv_get(conn, "combos_frame_basis") == _FRAME_BASIS:
+    if indexer.kv_get(conn, _FRAME_BASIS_KEY) == _FRAME_BASIS:
         return
     conn.execute("UPDATE games SET combos_at = NULL")
-    indexer.kv_set(conn, "combos_frame_basis", _FRAME_BASIS)
-    conn.commit()
+    # A partially completed metadata refresh for the previous version can't
+    # skip games whose combo rows have changed in this version.
+    conn.execute("DELETE FROM kv WHERE key = 'combos_wire_refresh_pos'")
+    indexer.kv_set(conn, _FRAME_BASIS_KEY, _FRAME_BASIS)
 
 
 def _scan(job):
@@ -447,13 +444,14 @@ def start_scan():
 
 def counts(conn):
     """Index totals for the Combos tab header / empty state."""
+    from ..store import indexer
     combos_n = conn.execute("SELECT COUNT(*) AS n FROM combos WHERE moves >= 4").fetchone()["n"]
     scanned = conn.execute(
         "SELECT COUNT(*) AS n FROM games WHERE combos_at IS NOT NULL"
     ).fetchone()["n"]
-    pending = conn.execute(
-        f"SELECT COUNT(*) AS n FROM games g WHERE {_candidate_where()}"
-    ).fetchone()["n"]
+    current_basis = indexer.kv_get(conn, _FRAME_BASIS_KEY) == _FRAME_BASIS
+    pending = conn.execute(f"""SELECT COUNT(*) AS n FROM games g
+        WHERE {_candidate_where(stale_only=current_basis)}""").fetchone()["n"]
     return {"combos": combos_n, "games_scanned": scanned,
             "games_pending": pending}
 
@@ -492,14 +490,18 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                  stage=None, opponent=None, min_moves=None, min_damage=None,
                  kills=None, min_start=None, max_start=None, kind=None,
                  date_from=None, date_to=None,
-                 sort="recent", direction=None, limit=50, offset=0):
+                 sort="recent", direction=None, limit=50, offset=0,
+                 killed=None, min_frames=None, max_frames=None):
     """Filterable combo list. `char`/`opp_char` are attacker/victim external
     ids. `mine` = 'me' (my combos) or 'vs' (combos done to me), resolved
     through the user's claimed codes. `kind` = 'true' (hitstun/tech-chase
     the whole way) or 'string' (victim regained control between hits); rows
     extracted before the flag existed match neither until re-analyzed.
     `date_from`/`date_to` are ISO date prefixes compared against start_at
-    (lexicographic — '2024-01' style prefixes work)."""
+    (lexicographic — '2024-01' style prefixes work). `killed` (True/False)
+    keeps only combos that took / did not take a stock, and `min_frames` /
+    `max_frames` bound a combo's length in frames (the Combos tab sends
+    none of these; the user's AI may, tracker/mcp/data_tools.py)."""
     codes = [c.upper() for c in user_codes if c]
     where, params = [], []
     if mine == "me" and codes:
@@ -535,6 +537,15 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
         params.append(min_damage)
     if kills:
         where.append("c.did_kill = 1")
+    if killed is not None:
+        where.append("c.did_kill = ?")
+        params.append(1 if killed else 0)
+    if min_frames is not None:
+        where.append("c.end_frame - c.start_frame + 1 >= ?")
+        params.append(min_frames)
+    if max_frames is not None:
+        where.append("c.end_frame - c.start_frame + 1 <= ?")
+        params.append(max_frames)
     if kind == "true":
         where.append("c.true_combo = 1")
     elif kind == "string":
@@ -564,7 +575,7 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                 WHERE {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?
             )
             SELECT c.*, g.path AS game_path, g.players AS game_players,
-                   g.duration_s AS game_duration
+                   g.duration_s AS game_duration, g.last_frame AS game_last_frame
             FROM page JOIN combos c ON c.id = page.id
                 JOIN games g ON g.id = c.game_id
             ORDER BY {order_sql}""",
@@ -604,6 +615,7 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                 "start_at": r["start_at"],
                 "players": json.loads(r["game_players"] or "[]"),
                 "duration_s": r["game_duration"],
+                "last_frame": r["game_last_frame"],
             },
         })
     return {"total": total, "combos": combos}

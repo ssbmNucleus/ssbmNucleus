@@ -1,9 +1,8 @@
 # Now Playing: the song name at match start
 
-*Written 2026-10-19, restyled 2026-11-20 (then moved clear of the match clock
-and hidden while paused, the same day). The ACE half describes ACE Build
-1.0.1 as extracted on this machine and is not maintained. The Nucleus half
-describes `app/backend/projects/nowplaying/`; keep it current.*
+The Nucleus Gecko code derives from the decompilation and MexTK structure
+definitions. ACE Build 1.0.1 provided the prior example. The old investigation
+and measurement logs are in git history.
 
 ## Summary
 
@@ -26,25 +25,6 @@ describes `app/backend/projects/nowplaying/`; keep it current.*
   (`upgrade.py`, under "Existing projects" below); nothing else in it changes,
   and a project without the code never gets it. It is an ordinary code that
   users can untick or remove.
-
-## How ACE 1.0.1 does it
-
-| Piece | Role |
-|---|---|
-| `plugins/bgm_display.dat` (4,289 B) | HSD archive with two roots. `function` is a MexTK function blob (0x78C B of code, one hook: `CreateHUD_b802f3a60`). `bgm` is a joint and animation for the banner. |
-| `MxPt.dat` root `patch_loader` | ACE's loader. At boot it loads each `plugins/*.dat` it has enabled in ACE's own save data (`aksave`) and stores the archive pointer in the plugin's `plugin` struct. |
-
-At `0x802F3A60` (the final `blr` of `ifAll_802F390C`, the in-match HUD setup)
-the hook creates a GObj with the `bgm` banner model. The GObj's proc waits
-until `Ground_801C5A94()` (`stage_info.x98`, the current BGM id) is not -1. It
-then reads `MEX_GetData(MXDT_MEXDATA)->music->labels[id]`, draws the label with
-the SIS text library, and makes the text follow one of the banner's joints. When
-the banner animation ends, the text and GObj are destroyed. It also moves the
-banner left when a widescreen code has patched `0x8036A4A8`.
-
-Without `patch_loader` the archive pointer is never set, so the file does not
-work on a vanilla-based Nucleus build. Porting the loader would also bring in
-ACE's save data, its music override and its results-screen patch.
 
 ## The Nucleus code
 
@@ -182,63 +162,10 @@ first. Tests: `tests/backend/test_now_playing_upgrade.py`.
 
 ## Verification
 
-- `tests/backend/test_now_playing_code.py`: the committed words match the
-  assembly source; the C2 is valid; the name budget fits the encoder's
-  128-byte buffer and the state block; the bar and rule end at least 5 px
-  above the clock's digits and below the overscan line, with the glyphs inside
-  the bar at the approved size; the GObj's p_link is not one a match pause
-  stops, and the proc reads the pause bits (1 and 2, not the debug freeze);
-  `d_pairs` covers every printable ASCII symbol once; the helper runs
-  `add-code`, and skips ACE packs.
-- `tests/backend/test_now_playing_upgrade.py`: V1 and V2 entries both move to
-  the current code, edited ones of either are left alone.
-- 2026-10-19: a project created with `mexcli create`, given the code by
-  `add_new_project_gecko_codes`, and exported has the C2 in its `codes.gct`.
-  The ACE 1.0.1 ISO is detected and skipped.
-- In game: see the status line at the end of this section.
+See `tests/backend/test_now_playing.py` for layout, pause, character mapping and
+project insertion, and `tests/backend/test_now_playing_upgrade.py` for
+preserving edits while upgrading known entries.
 
-**In-game status, clock and pause (2026-11-20, current code):** checked on an
-ISO exported the app's way (`app/scratch/nowplaying-timer-fix/build.py`:
-`mexcli create` from the vanilla ISO, the code added as the V2 hex, Final
-Destination's songs labelled with a long name and Battlefield's with
-`Battlefield`, then `MexManager.export_iso`). The export upgraded the V2 entry
-and `codes.gct` holds the new C2, not V2. The drivers (`ingame.py`,
-`ingame2.py`, the harness pieces `Session.start` uses) set Stock, 4 stocks,
-8:00, with Fox and a DK bag (two human ports, no CPU).
-- **Clock.** In the hold, with the clock counting, the rule runs y 46 to 48 and
-  the clock's digit ink starts at y 55, a 7 px gap for the cut long name
-  (`Final Destination Theme (Exte...`, 362 px of bar, across the clock) and
-  for the short one. Before, it was 1 px (`gap.json`).
-- **Pause.** Paused during the hold, both texts sit at x -1000 and `s` stays
-  put: through frozen steps, through 4 s of the game's own pause, and through
-  2 s of a pause and unpause pressed in real time. On unpause the bar is back
-  at x 0 at once, `s` carries on from where it stopped, and the slide out and
-  the hide at `s` 269 follow as before. The pause view's corner bracket is
-  clear.
-- **Second match.** After L+R+A+START back to the CSS, Battlefield shows the
-  banner again; it slides in, holds, slides out in real time and is hidden.
-  The game kept running (health checks) and the Dolphin log has no assert.
-- **Evidence.** `app/scratch/nowplaying-timer-fix/sheet.png` (frames, zooms of
-  the gap and of the paused corner next to the same crops from before),
-  `frames/`, `ingame-result.json`, `ingame2-result.json`.
-- **Not checked.** Training mode's pause (bit 2) and the free camera (bit 3)
-  in game, a CRT, widescreen codes, kana labels.
-
-**In-game status, first restyle:** the banner was verified 2026-11-20 with the harness
-(`boot_match`, Fox solo, no CPU). The test ISO,
-`app/scratch/nowplaying-restyle/nowplaying-restyle-test.iso`, was built with
-`mexcli` from the vanilla ISO and given custom music labels: a 95-character
-name, `Déjà Vu 🎵 100% Rock & Roll! (Live) #1?`, and a name made of every
-awkward ASCII symbol.
-- **Stages.** It ran on Battlefield, Dream Land, Final Destination, Pokémon
-  Stadium and Yoshi's Story (whose label is vanilla). On each, the banner
-  starts at in-game frame 1, and the name in RAM matches a Python model of the
-  copy.
-- **Slide.** The harness freezes 200 frames into the match, so the slide-in was
-  replayed by setting the frame counter back to 0, then stepping.
-- **Frames and sheet.** The frames are in `app/scratch/nowplaying-restyle/frames/`
-  and the sheet is `contact-sheet.png`. They show the slide in (frames 1-14),
-  the hold, the slide out (frames 255-268) and the banner gone (frame 269),
-  plus the cut long name, the m-ex-mangled name and the symbol name.
-- **Not checked then** (the clock, the pause and an app-exported ISO are
-  covered above): widescreen codes, kana labels.
+The November 2026 app-exported ISO checks exercised short and truncated song
+names, clock clearance, match pause and a second match. They covered ordinary
+match pause, with training and debug pause modes outside the run.

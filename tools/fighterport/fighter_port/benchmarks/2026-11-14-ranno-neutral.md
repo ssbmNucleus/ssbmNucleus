@@ -93,7 +93,7 @@ at the segment boundary, preserving residual time.
 
 An owned Dolphin results-screen check entered demo row2 and reached row8/frame69, the end of
 source frame389; it held there while the emulator advanced59 more frames. Slippi's Salty Runback
-skip was adjusted only in that owned session's RAM using the existing results_probe procedure.
+skip was adjusted only in that owned session's RAM with the archived `results_probe.py`.
 The session was closed afterward. This accepts continuation control, not visual presentation:
 the final fighter is partly above the camera. The source animation's retained body motion and
 results framing need further work. Segment128..192 also has a reported between-frame error

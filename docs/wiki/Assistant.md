@@ -257,12 +257,19 @@ Hover a conversation to reveal its **×** delete button; keyboard focus reveals 
 Deleting a conversation does not undo its vault changes. **New chat** starts
 fresh. Shift+Enter adds a line; Enter sends. You can draft the next question during a turn.
 
+If a conversation was saved damaged (for example the app closed while Randall was working), it still opens:
+a line at the top says some of it could not be read back, and any step that cannot be shown says so in its
+place. An attached file that has since been removed shows **No longer available**. If the whole conversation
+cannot be shown, the AI tab says so and offers **Start a new chat**, **Delete this conversation** and **Open
+another chat**; your other chats and your vault are not affected.
+
 A new chat looks like a new chat in the Claude app: Randall, one line, and the message box in the middle of
 the page. Under the box are five starting points in two groups, **Characters** and **Stages**:
 
 - **Retexture a costume**: pick a costume from your vault or the stock roster (or name one, from the website
   too), then describe the look. The result saves itself to your vault as a new costume when Randall's reply
-  ends; asking for changes in the same chat updates that costume.
+  ends; asking for changes in the same chat updates that costume. On stock Jigglypuff, you can ask for the
+  bow, headband, flower or crown by name to recolor that part.
 - **Import a character model**: pick the fighter, attach the model and send.
 - **Create a character**: build a whole new fighter, starting from a model. It is shown greyed out with a
   "Use MCP" label: it is not started from Randall's chat. Connect your own AI in Settings > Nucleus > AI; porting a
@@ -432,8 +439,9 @@ types cannot be transferred, and the saved variant still needs in-game testing.
 
 Settings > Nucleus > AI > **Connect your own AI (MCP)** lets Claude Code, Claude Desktop, Codex or OpenCode use Randall's
 tools. Review your AI app's tool approval settings before connecting it. For some actions, only your answer in
-the Nucleus window counts. Connecting a **creation toolkit** folder (Nucleus then runs the Python in that folder)
-shows "Connect a creation toolkit?" with the folder; choose **Allow** only for a Nucleus checkout you set up
+the Nucleus window counts. Connecting a **creation toolkit** folder (Nucleus then runs the Python in that folder and
+tells it where your vanilla Melee disc is, which its fighter ports build on) shows "Connect a creation toolkit?" with
+the folder; choose **Allow** only for a Nucleus checkout you set up
 yourself. Your AI cannot open files on a network share (`\server\share`), and in-game tests always use the
 Slippi Dolphin set in Settings.
 
@@ -441,6 +449,16 @@ For OpenCode, select **OpenCode**, copy the setup, and save it as `opencode.json
 If you already have `opencode.json` or `opencode.jsonc`, merge the `mcp` section into it and keep your other settings.
 Run `opencode mcp list` from that folder and look for `nucleus` marked connected.
 OpenCode's free models are an option.
+
+Your AI can also read your Tracker: your record by character, matchup, stage, opponent and month, your games,
+one game in full, your combos and your deep stats (neutral, punish and defence), and the same analyses the
+Tracker's coach runs. These only read your own replays on this computer and send nothing anywhere. It can build
+Combo Video projects too: add combos, taunts and other moments or any stretch of a game, trim and reorder
+clips to the beat of a song, set each clip's camera, pick skins and a song file from your computer, and set
+transitions between clips, from cuts and fades to wipes, slides and transitions it writes itself.
+The Combo Video editor shows its changes straight away (if you have unsaved changes it asks first). When your
+AI asks for a quick export, the Nucleus window draws it, so keep Nucleus open; the editor's preview shows only
+cuts and fades, the exported video shows every transition.
 
 Porting fighters from other games and building custom stages (`native_port`, `stage_workbench`) are not part of
 the installer: they run in the creation toolkit, a copy of Nucleus's source you set up once. Settings > Nucleus > AI >

@@ -40,10 +40,11 @@ function GameChips({ set, games, onWatch }) {
 export default function SetDetailModal({ detail, onClose, onWatch, replayRevision }) {
   const [map, setMap] = useState(null)
   const sets = useMemo(
-    () => detail.sets.slice().sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)),
+    () => (detail.sets ?? []).slice().sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)),
     [detail.sets])
 
   useEffect(() => {
+    if (!sets.length) return undefined
     let live = true
     setMap(null)
     matchForSets(sets, replayRevision).then((m) => { if (live) setMap(m) })
@@ -59,7 +60,7 @@ export default function SetDetailModal({ detail, onClose, onWatch, replayRevisio
 
   return (
     <div className="tg-detail-backdrop" onClick={() => { playSound('boop'); onClose() }}>
-      <div className="tg-detail" onClick={(e) => e.stopPropagation()}>
+      <div className="tg-detail" role="dialog" aria-modal="true" aria-label={detail.title} onClick={(e) => e.stopPropagation()}>
         <div className="tg-detail-head">
           <div className="tg-detail-title">
             <strong>{detail.title}</strong>
@@ -69,6 +70,25 @@ export default function SetDetailModal({ detail, onClose, onWatch, replayRevisio
                   onClick={() => { playSound('boop'); onClose() }}>✕</button>
         </div>
         <div className="tg-detail-sets">
+          {detail.bracketSet?.slots.map((slot, index) => (
+            <div className="tg-detail-set-line tgb-slot" key={slot.entrant_id ?? index}>
+              <span className="tgb-name">
+                {slot.name || '—'}{slot.seed != null && <small>seed {slot.seed}</small>}
+              </span>
+              {slot.entrant_id != null && slot.entrant_id === detail.bracketSet.winner_id && <strong>Won</strong>}
+              <span className="tg-set-score">{slot.score === -1 ? 'DQ' : slot.score ?? '—'}</span>
+            </div>
+          ))}
+          {detail.advances?.length > 0 && (
+            <div className="tg-detail-advances">
+              {detail.advances.map((a) => (
+                <span key={`${a.outcome}-${a.round}`}>
+                  <small>{a.outcome === 'Winner' ? 'Winner goes to' : 'Loser goes to'}</small>
+                  {a.round}
+                </span>
+              ))}
+            </div>
+          )}
           {sets.map((s) => (
             <div className="tg-detail-set" key={s.id}>
               <div className="tg-detail-set-line">

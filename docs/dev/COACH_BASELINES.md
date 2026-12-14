@@ -25,14 +25,14 @@ excluded). `summit` is the small top-pro corpus. Packs exist for every
 character with enough games in those populations (opponents of Falco count,
 so Marth/Fox/etc. packs fall out of the FALCO shards for free).
 
-Death causes are classified per stock (see `analyzer_v2.py`): `raw` (killed by
+Death causes are classified per stock (see `tracker/stats/analyzer.py`): `raw` (killed by
 knockback of an onstage hit), `edgeguard` (final hit taken while offstage),
 `failed_recovery` (died offstage well after an onstage hit), `tech_chase`
 (died right after a knockdown), `sd` (died untouched for 4s+). Deaths carry
 their frame index (`f`) so own-replay deaths can be clip-linked.
 
 **Adding a situation miner** (the OOS/ledge/tech state machines in
-`analyzer_v2.py` are the pattern): verify action-state ids against the local
+`tracker/stats/analyzer.py` are the pattern): verify action-state ids against the local
 decomp enum (`melee/src/melee/ft/chara/ftCommon/forward.h` — CapturePulledHi
 = 223 anchor; ids below 223 are canonical Slippi table territory), emit
 `(option, dmg_swing, died)` tuples on a new row field, register the field in
@@ -42,8 +42,7 @@ decomp enum (`melee/src/melee/ft/chara/ftCommon/forward.h` — CapturePulledHi
 games re-mine incrementally in-app.
 
 **In-app deep stats** (`tracker/stats/deep_stats.py`, routes in
-`tracker/routes/stats.py`): the same analyzer (`tracker/stats/analyzer.py`, the
-vendored `analyzer_v2.py`) runs over the
+`tracker/routes/stats.py`): the same analyzer (`tracker/stats/analyzer.py`) runs over the
 USER'S own replays per character — background job with progress
 (`/api/nucleome/deep/*`), rows in nucleome.db keyed by `ANALYZER_VERSION`,
 surfaced in the Stats page panel (character filter active) and the coach
@@ -53,8 +52,7 @@ tools (`my_deep_stats`, `start_deep_analysis`, `my_situation_mix`).
 
 ```
 fetch_shards*.py        download shard tarballs ($MELEE_SHARDS, default ~/melee-shards)
-analyzer_v2.py          per-player frame stats for one game (both players),
-                        incl. embedded OOS situation events
+analyzer_v2.py          entry point to the shared tracker/stats/analyzer.py
 mine_shards_v2.py       extract -> analyze -> delete, per same-tier shard;
                         rows to $MELEE_MINE_ROWS/<shard>.jsonl (resumable)
 mine_own_v2.py          my games + summit corpus rows + my OOS mix
@@ -62,7 +60,7 @@ build_packs_v2.py       rows -> baseline packs (writes straight into
                         app/backend/tracker/baselines/)
 ```
 
-Regen recipe (after adding a stat to `analyzer_v2.py`):
+Regen recipe after adding a stat to `tracker/stats/analyzer.py`.
 
 ```
 venv/Scripts/python.exe mine_shards_v2.py --workers 10   # hours; resumable

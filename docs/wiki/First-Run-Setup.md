@@ -68,10 +68,10 @@ At a high level, setup prepares:
   installs that finished setup before this feature existed pick it up
   automatically.
 
-## Playing in Unlocked on Windows and Linux
+## Playing in Unlocked
 
-On a new Windows or Linux install, Nucleus opens in **Unlocked**. The switch under the name in the top
-left (**Nucleus**, **Tracker**, **Unlocked**) changes modes.
+On a new Windows, Linux, or supported Mac install, Nucleus opens in **Unlocked**. The switch under
+the name in the top left (**Nucleus**, **Tracker**, **Unlocked**) changes modes.
 
 Use **Volume** and **Music** beside the tabs at the top of the window. Changes apply while you play.
 The bar also saves your choices for the next game you open. Turn **Music** back on to hear it at
@@ -79,10 +79,18 @@ its previous level. If you change either setting again in a project game, its la
 over when you close the game.
 
 In **Unlocked → Games**, click **Install** on the **Nucleus Unlocked** card to install the game client.
-You need your own Melee 1.02 disc image and a processor with AVX2. On Linux you also need 64-bit x86
-and a graphics driver with OpenGL 4.5.
-Installing or updating keeps your saves, settings, and Melee disc.
+You need your own Melee 1.02 disc image. On Mac, Unlocked appears when you run the Apple silicon
+version of SSBM Nucleus natively on macOS 15 or later.
+Windows and Linux need a processor with AVX2. Linux also needs 64-bit x86 and OpenGL 4.5.
+Installing or updating keeps your saves, settings, and Melee disc. Updates move packs from the old
+version's `TexturePacks` folder and keep their switches. If the old version is still on disk,
+Unlocked can recover missing packs when the app starts with the game closed. Packs that cannot be
+moved stay in the older version. The move is limited to `TexturePacks`. Custom music, borders,
+menu backgrounds, and shaders are outside its scope.
 Choose the **Vanilla** card to play Melee with nothing changed.
+
+This release leaves custom fighters out of **Nucleus Unlocked**. You can still edit them in
+**Character Creator**, share them as ZIPs, and use them in projects and ISO builds.
 
 The Linux client release determines its minimum glibc version (currently 2.38, which Ubuntu 24.04 meets).
 **Games** shows the requirement above the cards if your PC cannot run the client. Games with a Dolphin
@@ -90,9 +98,22 @@ target can still run there. **Report a problem or idea** shows how the last game
 If **Open data folder** fails, the **Games** page shows the folder path so you can open it yourself.
 
 Under **Unlocked → Games**, a project exported with **Add Unlocked Game** has its own card.
+Older cards made from a modded ISO, Vault patch or bundle are hidden and their files stay on disk.
+You can still open patches and bundles in Slippi Dolphin with **Play** in the Vault.
 It starts on the clean disc with its own **Mods** catalog and uses the same client update check
 and Slippi account selection as your other added games. Expand **Changed** for costume color changes and **Left out** to see each omitted mod
 and its reason.
+
+Start **Nucleus Unlocked** from the app, then open **Mods → Manage → Characters** in the game.
+Open an installed skin and press **Z** for **Retake portrait**. Choose a saved pose with the D-pad
+and **A**. Paired Ice Climbers use the default pose. Press **B** to leave and cancel a pending
+retake. The new portrait appears in Manage and on character select and stays after a restart.
+Keep SSBM Nucleus open while you retake it.
+
+For the desktop pose editor, close the game and open **⋯ → Installed skins** on the
+**Nucleus Unlocked** or project game card. Skins that were loaded directly from a disc are hidden.
+Click **Retake portrait** beside a skin, then use **Retake CSP** or pick a pose with **Pose**.
+Choose **Use it** to save the preview for the next time you play that game.
 
 When you start a game, the card briefly shows **Checking for updates…**. If a newer version is
 required, click **Update**, then click **Play** when it finishes. If the update fails or you cancel
@@ -141,6 +162,11 @@ Select **Game settings** in **Settings → Unlocked** or on the **Games** page t
 settings window. The button says **Settings window open** while it is open. If the window fails to start,
 the reason appears below the shortcut until you try again. **Settings → Unlocked** also shows the current
 client version and any update ready for the next game.
+
+The settings window uses the same Unlocked profile as the built-in game. Unlocked refreshes a
+copy of your Slippi account before launch and leaves the Slippi account folder untouched.
+On Windows, the **Slippi** account menu under **Your games** lists sign-ins from both the stable
+Slippi build and Mainline Beta when both have a saved sign-in.
 
 Use the Unlocked top bar to adjust **Volume** and mute or unmute **Music** at its saved level.
 

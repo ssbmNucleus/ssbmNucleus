@@ -146,13 +146,17 @@ if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate assistant; then
 else
     unset VITE_ASSISTANT_PREVIEW
 fi
-# Play (Unlocked, the Nucleus game client's launcher; Windows and Linux only) is
-# packaged_off, and gates.py release_features opens it on no macOS build host: its UI
-# is built in only for a Play test build (NUCLEUS_PREVIEW_FEATURES=play). See build.bat.
+# Keep the frontend and packaged metadata in step with the backend's Play gate.
 unset VITE_PLAY_PREVIEW
+RELEASE_FEATURES_OVERRIDE=()
 if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play; then
     export VITE_PLAY_PREVIEW=1
 fi
+if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play --stable; then
+    RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)
+    echo "Packaging with release features: play"
+fi
+"$VENV_PYTHON" "$SCRIPT_DIR/generate_extra_types.py"
 npm run build || { echo -e "${RED}vite build failed${NC}"; exit 1; }
 cd "$PROJECT_ROOT"
 echo -e "${GREEN}✓ frontend built${NC}"
@@ -183,7 +187,8 @@ ELECTRON_VERSION=$(node -p "require('./node_modules/electron/package.json').vers
 # absolute path ("cannot read entitlement data" otherwise, first seen on 0.8.12).
 ENTITLEMENTS="$PACKAGE_STAGE/build-resources/entitlements.mac.plist"
 ./node_modules/.bin/electron-builder --mac --projectDir "$PACKAGE_STAGE" --config.directories.output="$PACKAGE_OUTPUT" --config.electronVersion="$ELECTRON_VERSION" \
-    --config.mac.entitlements="$ENTITLEMENTS" --config.mac.entitlementsInherit="$ENTITLEMENTS"
+    --config.mac.entitlements="$ENTITLEMENTS" --config.mac.entitlementsInherit="$ENTITLEMENTS" \
+    ${RELEASE_FEATURES_OVERRIDE[@]+"${RELEASE_FEATURES_OVERRIDE[@]}"}
 
 rm -rf "$PACKAGE_STAGE"
 

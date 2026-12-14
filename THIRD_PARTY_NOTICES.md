@@ -226,30 +226,25 @@ linked into the application.
   license text stays inside its `*.dist-info` folder.
 
 ### FFmpeg
-- **License**: GPL-3.0-or-later. FFmpeg is configured with `--enable-gpl
-  --enable-version3` and statically linked with GPL libraries — x264, x265,
-  Xvid, davs2, xavs2, vid.stab, Rubber Band, libdvdread, libdvdnav, libdvdcss
-  and FFTW (all GPL-2.0-or-later) — and with libraries that require the
-  version 3 terms: GMP and aribb24 (LGPL-3.0-or-later) and OpenCORE AMR
-  (Apache-2.0). It is also compiled against the AviSynth+ and frei0r plugin
-  headers; those two are loaded at run time only if the user has installed
-  them, and neither ships with this application.
+- **License**: GPL-3.0-or-later. This static GPL build uses `--enable-gpl`
+  and `--enable-version3` and includes libx264. The pinned recipe below records
+  the linked libraries, their sources, and the build configuration.
 - **Copyright**: Copyright (c) the FFmpeg developers and the authors of the
   libraries above; Windows build by BtbN's FFmpeg-Builds
 - **Repository**: https://github.com/FFmpeg/FFmpeg
-- **Build recipe**: https://github.com/BtbN/FFmpeg-Builds at commit
-  `6c9aec5fc9a72ec3abedd1fa84db141fa18cf52b` (release
-  `autobuild-2026-09-30-13-08`), built with `./build.sh win64 gpl 9.0` from
-  FFmpeg commit `2a571b606854520cf89804d8030c8b328e621689` (branch
-  `release/9.0`).
-- **Source**: https://github.com/FFmpeg/FFmpeg/commit/2a571b606854520cf89804d8030c8b328e621689
+- **Build recipe**: https://github.com/FFmpeg-Builds/FFmpeg-Builds at commit
+  `572b5a81cf03f3b5cee8763e21d8bac1201edf0b` (release
+  `autobuild-2026-12-10-15-30`), built with `./build.sh win64 gpl 9.1` from
+  FFmpeg commit `0cad0744d7b8346c4100412f72cf338f814862d9` (branch
+  `release/9.1`).
+- **Source**: https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7b8346c4100412f72cf338f814862d9
   for FFmpeg itself. The source of every library linked into the binary is
   pinned, by upstream URL and commit, in the build recipe above
   (`scripts.d/` at that commit), which rebuilds this exact binary.
-- **Note**: Version 9.0.2 (`ffmpeg version n9.0.2-17-g2a571b6068-20260930`),
+- **Note**: Version 9.1 (`ffmpeg version n9.1-34-g0cad0744d7-20261210`),
   the static Windows x64 GPL build
-  (`ffmpeg-n9.0.2-17-g2a571b6068-win64-gpl-9.0.zip`, sha256
-  `a0e45723c72141975f51d8666302e614711745f3102b704ca3f82c897a58d278`),
+  (`ffmpeg-n9.1-34-g0cad0744d7-win64-gpl-9.1.zip`, sha256
+  `6cf03dd7d3c6ef2a2f7fd75773c1a4103af6f7cd24d1af4f998e63b749907102`),
   distributed unmodified and invoked as a separate process to encode game
   recordings. It is never linked into the application. Ships at
   `utility/ffmpeg/bin/ffmpeg.exe`; ffplay, ffprobe, the docs and presets are
@@ -267,9 +262,9 @@ linked into the application.
 
 ### UnRAR
 - **License**: UnRAR freeware license (see `utility/unrar*/license.txt`)
-- **Copyright**: Copyright (c) 1993-2025 Alexander Roshal
+- **Copyright**: Copyright (c) 1993-2026 Alexander Roshal
 - **Source**: https://www.rarlab.com/rar_add.htm
-- **Note**: Version 7.12, distributed as unmodified official binaries and invoked
+- **Note**: Version 7.23, distributed as unmodified official binaries and invoked
   as a separate process to read `.rar` mod archives. Ships at
   `utility/unrar/UnRAR.exe` (Windows), `utility/unrar-linux/unrar` and
   `utility/unrar-mac/unrar`, each alongside the license text the author requires

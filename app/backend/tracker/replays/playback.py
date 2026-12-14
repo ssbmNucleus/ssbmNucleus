@@ -193,6 +193,23 @@ def _drain_stderr(proc):
     return tail
 
 
+def _drain_stdout(proc, on_line):
+    """Hand each stdout line (the --cout status lines, about 60 a second) to
+    ``on_line``, in a thread, for as long as Dolphin runs: read the whole
+    time for the same reason as stderr."""
+    def pump():
+        try:
+            for raw in iter(proc.stdout.readline, b""):
+                try:
+                    on_line(raw.decode("utf-8", "replace"))
+                except Exception:  # noqa: BLE001 — a bad line must not stop the reader
+                    pass
+        except Exception:  # noqa: BLE001 — a dead pipe must never kill playback
+            pass
+
+    threading.Thread(target=pump, daemon=True).start()
+
+
 def _early_exit(proc, grace_s=LAUNCH_GRACE_S):
     """Return code if Dolphin exited during startup, else None."""
     deadline = time.time() + grace_s
@@ -277,16 +294,21 @@ def _write_comm(entries):
     return path
 
 
-def _launch_playback(dolphin, comm_path, iso_path, job=None):
+def _launch_playback(dolphin, comm_path, iso_path, job=None, on_status=None):
     """Start playback Dolphin, register it for embed/Stop and as the job's,
-    and fail loudly if it dies during startup. Returns the process."""
+    and fail loudly if it dies during startup. Returns the process.
+    ``on_status`` (a seekable watch's, seek.py) gets each line Dolphin prints
+    with ``--cout``: the frame it is playing."""
     from core.child_env import child_environment
-    proc = subprocess.Popen([dolphin, "-i", comm_path, "-b", "-e", iso_path],
-                            stdout=subprocess.DEVNULL,
+    status = ["--cout"] if on_status else []
+    proc = subprocess.Popen([dolphin, "-i", comm_path, *status, "-b", "-e", iso_path],
+                            stdout=subprocess.PIPE if on_status else subprocess.DEVNULL,
                             stderr=subprocess.PIPE, env=child_environment())
     _track(job, proc, dolphin)
     tail = _drain_stderr(proc)
     proc.stderr_tail = tail     # for _crash_message once it has played
+    if on_status:
+        _drain_stdout(proc, on_status)
     # Do not announce "Playing" until Dolphin has survived long enough to
     # have opened something. It used to be set on the line after Popen,
     # so a Dolphin that died on startup left the modal cheerfully claiming

@@ -118,6 +118,7 @@ export default function CustomCharactersGrid({
   pendingBuiltins = [],
   isLoading,
   onSelectCharacter,
+  onEdit,
   onBack,
   onRefresh
 }) {
@@ -130,6 +131,14 @@ export default function CustomCharactersGrid({
   const justDraggedRef = useRef(false) // suppress the click that follows a drag
 
   const items = previewOrder || customCharacters
+  // Reimporting a shared ZIP keeps its display name. Distinguish the
+  // entries before the user chooses which one to overwrite.
+  const names = new Set()
+  const duplicates = new Set()
+  for (const { name } of items) {
+    if (names.has(name)) duplicates.add(name)
+    names.add(name)
+  }
 
   const handleDragStart = (e, slug) => {
     draggedSlugRef.current = slug
@@ -197,6 +206,7 @@ export default function CustomCharactersGrid({
         >
           ← Back to Characters
         </button>
+        <span>Use the pencil to edit moves in Character Creator.</span>
       </div>
 
       <div
@@ -247,9 +257,14 @@ export default function CustomCharactersGrid({
                 <span className="character-initial">{char.name[0]}</span>
               </div>
             </div>
-            <p className="skin-count">
-              <span>{char.costume_count}</span> costume{char.costume_count !== 1 ? 's' : ''}
+            <p className="skin-count" title={char.name}>
+              <span>{char.name}</span> · {duplicates.has(char.name)
+                ? char.slug
+                : `${char.costume_count} costume${char.costume_count !== 1 ? 's' : ''}`}
             </p>
+            {!char.climbers && <button type="button" className="btn-edit"
+              title={`Edit ${duplicates.has(char.name) ? char.slug : char.name} in Character Creator`} aria-label={`Edit ${duplicates.has(char.name) ? char.slug : char.name} in Character Creator`}
+              onClick={e => { e.stopPropagation(); playSound('boop'); onEdit(char.slug) }}>✎</button>}
           </div>
         ))}
         {!isLoading && pendingBuiltins.map((builtin) => (

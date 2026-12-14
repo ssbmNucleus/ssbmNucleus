@@ -5,9 +5,16 @@ import { loadLiteClip } from './liteClipLoader'
 import { createRenderer } from './meleeRender'
 import { stateLabel, moveName, controllerSVG } from './meleeReadout'
 import { esc, urlId } from './liteHtml'
+import { liveCharAt } from './liteHud'
+import { loadHudArt } from './liteHudArt'
+import { gameEvents, activeEvent, jumpIndex, gameClock } from './liteEvents'
+import {
+  NO_SECTION, setSectionEdge, sectionFromDrag, sectionRange, advance, gifStride,
+  rowClock, sectionLabel, gifFileName,
+} from './liteSection'
 import {
   P, pcolor, getCharmaps, stepCamera, viewFromCam, paintFrame,
-  drawRandall, paintHudCanvas,
+  drawRandall, paintMeleeHud, gameScreenBox,
 } from './litePaint'
 import './WatchLiteModal.css'
 
@@ -28,22 +35,16 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
   const [status, setStatus] = useState('loading')
   const [playing, setPlaying] = useState(true)
   const [gif, setGif] = useState(null)   // null | {pct} | 'done'
-
-  const liveName = useCallback((i) => {
-    const s = stateRef.current
-    const form = s.bundle.frames.form && s.bundle.frames.form[i]
-    if (form) { const c = form[s.pi]; if (c === 'S') return 'Sheik'; if (c === 'Z') return 'Zelda' }
-    return s.bundle.meta.players[i].char_name
-  }, [])
+  const [events, setEvents] = useState([])   // combos and kills (liteEvents)
+  const [activeEv, setActiveEv] = useState(-1)
+  const [sel, setSel] = useState(NO_SECTION)   // the section to export (liteSection)
 
   // Character identity renders as a stock icon everywhere in this panel, not
-  // as a name. Follows Zelda/Sheik transforms the same way liveName does
-  // (external char ids: 18 = Zelda, 19 = Sheik).
+  // as a name. Follows Zelda/Sheik transforms frame by frame (external char
+  // ids: 18 = Zelda, 19 = Sheik).
   const liveChar = useCallback((i) => {
     const s = stateRef.current
-    const form = s.bundle.frames.form && s.bundle.frames.form[i]
-    if (form) { const c = form[s.pi]; if (c === 'S') return 19; if (c === 'Z') return 18 }
-    return s.bundle.meta.players[i].char
+    return liveCharAt(s.bundle, i, s.pi)
   }, [])
 
   const liveIcon = useCallback((i) => {
@@ -107,26 +108,14 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     if (inputRef.current.__h !== html) { inputRef.current.innerHTML = html; inputRef.current.__h = html }
   }, [liveIcon])
 
+  // The 1v1 exchange banner over the stage. The damage HUD itself is painted
+  // on the canvas, the way the game draws it (litePaint.paintMeleeHud).
   const paintHud = useCallback((idx) => {
     const s = stateRef.current
     if (!hudRef.current || !s.bundle) return
     const f = s.bundle.frames, meta = s.bundle.meta, sf = meta.start_frame + idx
-    const NP = meta.players.length
-    const card = (i) => {
-      const p = meta.players[i]
-      const name = p.tag || p.code || liveName(i)
-      const stk = Math.max(0, Math.min(4, f.stk[i][idx]))
-      const col = pcolor(s.bundle, i)
-      const dots = Array.from({ length: stk }).map(() => `<i style="background:${col}"></i>`).join('')
-      return `<div class="wl-hudcard ${NP === 2 ? 'wl-hudcard--' + i : ''}">
-        <img class="wl-hud-icon" src="${API}/stock/${urlId(p.char)}/${urlId(p.costume ?? 0)}" alt="" onerror="this.style.visibility='hidden'"/>
-        <span class="wl-hud-who"><b>${esc(name)}</b></span>
-        <span class="wl-hud-stocks">${dots}</span>
-        <span class="wl-hud-pct">${Math.round(f.pct[i][idx])}<b>%</b></span>
-      </div>`
-    }
-    let html
-    if (NP === 2) {                              // 1v1: cards + the exchange banner
+    let html = ''
+    if (meta.players.length === 2) {
       const act = activeConv(sf)
       let banner
       if (act) {
@@ -139,14 +128,12 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
         else if (c1 === 4 && c0 !== 4) banner = `${liveIcon(0)} <b style="color:${P[0]}">in advantage</b>`
         else banner = `<span style="color:#7b8497">neutral — ${CAT_NAME[c0]} vs ${CAT_NAME[c1]}</span>`
       }
-      html = card(0) + `<div class="wl-hudbanner">${banner}</div>` + card(1)
-    } else {                                     // doubles / FFA: just the fighter cards
-      html = meta.players.map((_, i) => card(i)).join('')
+      html = `<div class="wl-hudbanner">${banner}</div>`
     }
     // Only touch the DOM when something actually changed — re-inserting the
     // <img> stock icon every frame thrashes the main thread (looks like lag).
     if (hudRef.current.__h !== html) { hudRef.current.innerHTML = html; hudRef.current.__h = html }
-  }, [liveName, liveIcon, activeConv])
+  }, [liveIcon, activeConv])
 
   const drawTimeline = useCallback((idx) => {
     const s = stateRef.current, cv = tlRef.current
@@ -188,6 +175,18 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
         ctx.fillText(meta.players[+a].char_name, 4, top + 9)
       }
     }
+    // the section picked for export: a band, and a bar at each edge set so far
+    const sel = s.sel
+    if (sel && (sel.a != null || sel.b != null)) {
+      const ix = (i) => fx(meta.start_frame + i)
+      const r = sectionRange(sel, meta.n)
+      if (r) {
+        ctx.fillStyle = 'rgba(53, 208, 190, .2)'
+        ctx.fillRect(ix(r.a), 0, Math.max(2, ix(r.b) - ix(r.a)), h)
+      }
+      ctx.fillStyle = '#eaeef7'
+      for (const e of [sel.a, sel.b]) if (e != null) ctx.fillRect(ix(e) - 1, 0, 2, h)
+    }
     const px = fx(meta.start_frame + idx)
     ctx.strokeStyle = '#35d0be'; ctx.lineWidth = 1.5
     ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke()
@@ -205,8 +204,14 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     const ctx = cv.getContext('2d')
     paintFrame(ctx, s.bundle, s.anim, s.renderer, idx, view, dpr)
     if (s.bundle.meta.stage === 8) drawRandall(ctx, s.bundle.meta.start_frame + idx, view, dpr)
+    if (showPanel) paintMeleeHud(ctx, s.bundle, idx, gameScreenBox(cv.width, cv.height), s.hudArt)
     if (overlays) {
-      if (showPanel) { paintInputs(idx); paintPanel(idx); paintHud(idx) }
+      s.pi = idx   // the frame liveChar/liveIcon read
+      if (showPanel) {
+        paintInputs(idx); paintPanel(idx); paintHud(idx)
+        const a = activeEvent(s.events || [], idx)   // light the list row now playing
+        if (a !== s.activeEv) { s.activeEv = a; setActiveEv(a) }
+      }
       drawTimeline(idx)
     }
   }, [showPanel, paintInputs, paintPanel, paintHud, drawTimeline])
@@ -218,7 +223,8 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     // clamp dt: after a stall (GC, tab throttle) a huge delta would teleport the
     // playhead and read as a stutter — cap the step at ~3 frames.
     const dt = Math.min(0.05, (t - s.last) / 1000); s.last = t
-    s.pos = (s.pos + dt * 60) % s.bundle.meta.n
+    // inside a picked section, playback loops it (a preview of the export)
+    s.pos = advance(s.pos, dt * 60, s.bundle.meta.n, sectionRange(s.sel, s.bundle.meta.n))
     const idx = Math.floor(s.pos)
     const ov = !s.lastOv || (t - s.lastOv) >= 55   // ~18 fps overlay refresh
     if (ov) s.lastOv = t
@@ -254,6 +260,76 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     draw(s.pos, true)
   }, [draw, setRunning])
 
+  // A click in the combos/kills list: play from just before that moment.
+  const jumpTo = useCallback((ev) => {
+    const s = stateRef.current
+    if (!s.bundle) return
+    s.pos = Math.min(s.bundle.meta.n - 1, jumpIndex(ev))
+    if (seekRef.current) seekRef.current.value = String(s.pos)
+    draw(s.pos, true)
+    if (!s.playing) setRunning(true)
+  }, [draw, setRunning])
+
+  // ---- the section to export (liteSection) ----
+  const setSection = useCallback((next) => {
+    const s = stateRef.current
+    s.sel = next
+    setSel(next)
+    if (s.bundle) drawTimeline(Math.floor(s.pos || 0))
+  }, [drawTimeline])
+
+  // Start or End button (I / O): that edge at the playhead.
+  const markEdge = useCallback((edge) => {
+    const s = stateRef.current
+    if (!s.bundle) return
+    setSection(setSectionEdge(s.sel, edge, Math.floor(s.pos || 0)))
+  }, [setSection])
+
+  // Press on the conversion strip seeks, as before; dragging along it picks a
+  // section (the stage follows the drag).
+  const onTimelineDown = useCallback((e) => {
+    const s = stateRef.current, cv = tlRef.current
+    if (!s.bundle || !cv) return
+    const x0 = e.clientX
+    seekTo(x0)
+    if (!showPanel) return
+    const rowAt = (clientX) => {
+      const r = cv.getBoundingClientRect()
+      return Math.max(0, Math.min(s.bundle.meta.n - 1,
+        Math.round((clientX - r.left) / Math.max(1, r.width) * (s.bundle.meta.n - 1))))
+    }
+    const from = rowAt(x0)
+    let dragging = false
+    const move = (ev) => {
+      if (!dragging && Math.abs(ev.clientX - x0) < 4) return
+      dragging = true
+      s.sel = sectionFromDrag(from, rowAt(ev.clientX))
+      seekTo(ev.clientX)
+    }
+    const up = (ev) => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      if (dragging) setSection(sectionFromDrag(from, rowAt(ev.clientX)))
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }, [seekTo, showPanel, setSection])
+
+  useEffect(() => {
+    if (!showPanel) return undefined
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const t = e.target
+      if (t && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName)
+          || (t.tagName === 'INPUT' && t.type !== 'range'))) return
+      const k = e.key.toLowerCase()
+      if (k === 'i') markEdge('a')
+      else if (k === 'o') markEdge('b')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showPanel, markEdge])
+
   // Frame-exact stepping for the trailer capture (capture-lite-combo.mjs):
   // real-time playback can't be screen-recorded without stutter/drift, so the
   // capture pauses and walks frames one by one, screenshotting each. Dev only.
@@ -272,35 +348,39 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     return () => { delete window.__wlStep }
   }, [draw, setRunning])
 
-  // ---- GIF export ----
+  // ---- GIF export: the picked section if there is one, else the whole clip ----
   const exportGif = useCallback(async () => {
     const s = stateRef.current
     if (!s.bundle || gif) return
     setRunning(false)
     setGif({ pct: 0 })
     const n = s.bundle.meta.n
+    const range = showPanel ? sectionRange(s.sel, n) : null
+    const lo = range ? range.a : 0, hi = range ? range.b : n - 1, len = hi - lo + 1
     const W = 480, H = 270, dpr = 1
     const off = document.createElement('canvas'); off.width = W; off.height = H
     const ctx = off.getContext('2d')
     const cam = {}
-    // ~20-30 fps source -> lighter gif; for very long clips (a full game can be
-    // 8000+ frames) widen the stride so the encode stays bounded (~900 frames).
-    const step = Math.max(n > 900 ? 3 : 2, Math.ceil(n / 900))
+    // ~20-30 fps source -> lighter gif; for very long stretches (a full game can
+    // be 8000+ frames) widen the stride so the encode stays bounded (~900 frames).
+    const step = gifStride(len)
     const enc = GIFEncoder()
     const delay = Math.round((step / 60) * 1000)
     try {
-      for (let i = 0; i < n; i += step) {
-        stepCamera(cam, s.bundle.frames, i, i === 0)
+      const art = s.hudArt || await loadHudArt(s.bundle).catch(() => null)
+      const box = gameScreenBox(W, H)
+      for (let i = lo; i <= hi; i += step) {
+        stepCamera(cam, s.bundle.frames, i, i === lo)
         const view = viewFromCam(cam, W, H)
         paintFrame(ctx, s.bundle, s.anim, s.renderer, i, view, dpr)
         if (s.bundle.meta.stage === 8) drawRandall(ctx, s.bundle.meta.start_frame + i, view, dpr)
-        paintHudCanvas(ctx, s.bundle, i, W, H)
+        paintMeleeHud(ctx, s.bundle, i, box, art)
         const { data } = ctx.getImageData(0, 0, W, H)
         const palette = quantize(data, 256)
         const index = applyPalette(data, palette)
         enc.writeFrame(index, W, H, { palette, delay })
-        if ((i / step) % 6 === 0) {
-          setGif({ pct: Math.round((i / n) * 100) })
+        if (((i - lo) / step) % 6 === 0) {
+          setGif({ pct: Math.round(((i - lo) / len) * 100) })
           await new Promise((r) => setTimeout(r, 0))
         }
       }
@@ -308,14 +388,14 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
       const blob = new Blob([enc.bytes()], { type: 'image/gif' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
-      a.href = url; a.download = `${(title || 'clip').replace(/[^\w-]+/g, '_')}.gif`
+      a.href = url; a.download = gifFileName(title, range, s.bundle.meta.start_frame)
       document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 4000)
       setGif('done'); setTimeout(() => setGif(null), 1500)
     } catch {
       setGif(null)
     }
-  }, [gif, setRunning, title])
+  }, [gif, setRunning, title, showPanel])
 
   useEffect(() => {
     let cancelled = false
@@ -330,11 +410,22 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
       s.bundle = clip.bundle; s.anim = clip.anim
       s.renderer = (cm && clip.available) ? createRenderer(cm) : null
       s.cam = {}; s.pos = 0
+      s.events = gameEvents(clip.bundle); s.activeEv = -1
+      setEvents(s.events); setActiveEv(-1)
+      s.sel = NO_SECTION; setSel(NO_SECTION)
       const cv = canvasRef.current
       const dpr = Math.max(1, window.devicePixelRatio || 1)
       cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr
       if (seekRef.current) { seekRef.current.max = String(s.bundle.meta.n - 1); seekRef.current.value = '0' }
       setStatus(s.renderer ? 'ready' : 'dots')
+      // the HUD's pictures (the game's glyphs, emblems, stock icons) arrive
+      // after the clip; until then the HUD draws vector digits
+      s.hudArt = null
+      loadHudArt(clip.bundle).then((art) => {
+        if (cancelled || s.bundle !== clip.bundle) return
+        s.hudArt = art
+        if (!s.playing) draw(Math.floor(s.pos || 0), false, false)
+      }).catch(() => {})
       draw(0, true)
       setRunning(true)
     }).catch(() => { if (!cancelled) setStatus('error') })
@@ -370,8 +461,16 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     return () => ro.disconnect()
   }, [draw])
 
+  const meta = stateRef.current.bundle ? stateRef.current.bundle.meta : null
+  const range = meta ? sectionRange(sel, meta.n) : null
+  const notReady = status === 'loading' || status === 'error'
   const gifLabel = gif && gif !== 'done' ? `Exporting… ${gif.pct || 0}%`
-    : gif === 'done' ? 'Saved ✓' : '⬇ Export GIF'
+    : gif === 'done' ? 'Saved ✓' : range ? '⬇ Export section GIF' : '⬇ Export GIF'
+  const sectionNote = !meta ? '' : range ? `Section ${sectionLabel(range, meta.start_frame)}`
+    : sel.a != null ? `Start ${rowClock(sel.a, meta.start_frame)} · now set the end`
+    : sel.b != null ? `End ${rowClock(sel.b, meta.start_frame)} · now set the start`
+    : `Whole clip · Start / End${meta.players.length === 2 ? ' or a drag on the strip' : ''} picks a part`
+  const pctOf = (i) => `${(i / Math.max(1, meta.n - 1)) * 100}%`
 
   const body = (
     <div className="wl-clip">
@@ -391,17 +490,41 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
         <button className="wl-mini" onClick={() => setRunning(!playing)}
                 disabled={status === 'loading' || status === 'error'}
                 aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
-        <input ref={seekRef} className="wl-seek" type="range" min="0" max="0"
-               defaultValue="0" onInput={onScrub}
-               onMouseDown={() => setRunning(false)} aria-label="Seek" />
+        <div className="wl-seekwrap">
+          {showPanel && meta && (sel.a != null || sel.b != null) && (
+            <div className="wl-seekmarks">
+              {range && (
+                <div className="wl-seeksel" style={{ left: pctOf(range.a), width: `calc(${pctOf(range.b)} - ${pctOf(range.a)})` }} />
+              )}
+              {[sel.a, sel.b].map((e, k) => e != null && (
+                <div key={k} className="wl-seekedge" style={{ left: pctOf(e) }} />
+              ))}
+            </div>
+          )}
+          <input ref={seekRef} className="wl-seek" type="range" min="0" max="0"
+                 defaultValue="0" onInput={onScrub}
+                 onMouseDown={() => setRunning(false)} aria-label="Seek" />
+        </div>
+        {showPanel && (
+          <>
+            <button className="wl-mini wl-mark" onClick={() => markEdge('a')} disabled={notReady}
+                    title="Start the section to export here (I)">Start</button>
+            <button className="wl-mini wl-mark" onClick={() => markEdge('b')} disabled={notReady}
+                    title="End the section to export here (O)">End</button>
+            {(sel.a != null || sel.b != null) && (
+              <button className="wl-mini" onClick={() => setSection(NO_SECTION)}
+                      title="Clear the section" aria-label="Clear section">✕</button>
+            )}
+          </>
+        )}
         {!showPanel && (
           <button className="wl-mini wl-gif" onClick={exportGif}
                   disabled={!!gif || status === 'loading' || status === 'error'}
                   title="Export this clip as a GIF">GIF</button>
         )}
       </div>
-      <canvas ref={tlRef} className="wl-clip-tl"
-              onMouseDown={(e) => seekTo(e.clientX)} title="conversions — click to seek" />
+      <canvas ref={tlRef} className="wl-clip-tl" onMouseDown={onTimelineDown}
+              title={showPanel ? 'conversions — click to seek, drag to pick a section' : 'conversions — click to seek'} />
     </div>
   )
 
@@ -410,11 +533,67 @@ export default function WatchLiteClip({ gameId, start, end, clipRef, title, subt
     <div className="wl-clip-withpanel">
       {body}
       <div className="wl-side">
-        <button className="wl-gifbig" onClick={exportGif}
-                disabled={!!gif || status === 'loading' || status === 'error'}
-                title="Save this clip as a GIF">{gifLabel}</button>
+        <div className="wl-export">
+          <button className="wl-gifbig" onClick={exportGif}
+                  disabled={!!gif || notReady}
+                  title={range ? 'Save the picked section as a GIF' : 'Save this clip as a GIF'}>{gifLabel}</button>
+          <div className="wl-section-note">{sectionNote}</div>
+        </div>
         <div ref={inputRef} className="wl-inputbox" />
         <div ref={panelRef} className="wl-panel" />
+        <EventList bundle={stateRef.current.bundle} events={events} active={activeEv}
+                   loading={status === 'loading'} onPick={jumpTo} />
+      </div>
+    </div>
+  )
+}
+
+// The game's combos and kills in play order (liteEvents); a click jumps the
+// viewer to just before that moment, and the row now playing is lit.
+function EventList({ bundle, events, active, loading, onPick }) {
+  const combos = events.filter((e) => e.kind === 'combo').length
+  const kills = events.length - combos
+  const one = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+  const row = (ev, k) => {
+    const who = ev.kind === 'death' ? ev.target : ev.actor
+    const p = bundle.meta.players[who] || {}
+    const name = p.tag || p.code || p.char_name || ''
+    const icon = `${API}/stock/${urlId(liveCharAt(bundle, who, ev.idx))}/${urlId(p.costume ?? 0)}`
+    const death = ev.kind === 'death'
+    return (
+      <button key={k} type="button" className={`wl-ev wl-ev--${ev.kind}${k === active ? ' is-active' : ''}`}
+              style={{ '--pc': pcolor(bundle, who) }} onClick={() => onPick(ev)}
+              title={death ? `${name} lost a stock` : `${name}: ${ev.hits} ${ev.hits === 1 ? 'hit' : 'hits'}, ${ev.moves}`}>
+        <img className="wl-ev-icon" src={icon} alt=""
+             onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />
+        <span className="wl-ev-body">
+          <span className="wl-ev-top">
+            <b className="wl-ev-dmg">{death ? 'Lost a stock' : `${Math.round(ev.damage)}%`}</b>
+            {!death && ev.startPct != null && (
+              <span className="wl-ev-pct">{Math.round(ev.startPct)}→{Math.round(ev.endPct)}%</span>
+            )}
+            {death && ev.endPct != null && <span className="wl-ev-pct">at {Math.round(ev.endPct)}%</span>}
+            {ev.kind === 'kill' && <span className="wl-ev-kill">KILL</span>}
+            <span className="wl-ev-time">{gameClock(bundle.meta.start_frame + ev.idx)}</span>
+          </span>
+          {!death && <span className="wl-ev-moves">{ev.hits} {ev.hits === 1 ? 'hit' : 'hits'} · {ev.moves}</span>}
+        </span>
+      </button>
+    )
+  }
+  return (
+    <div className="wl-events">
+      <div className="wl-events-head">
+        <span>{bundle && bundle.meta.players.length !== 2 ? 'Kills' : 'Combos & kills'}</span>
+        {events.length > 0 && (
+          <span className="wl-events-count">
+            {bundle.meta.players.length === 2 ? `${one(combos, 'combo')} · ` : ''}{one(kills, 'kill')}
+          </span>
+        )}
+      </div>
+      <div className="wl-events-list">
+        {bundle && events.length ? events.map(row)
+          : <p className="wl-events-none">{loading ? 'loading…' : 'No combos or kills in this clip.'}</p>}
       </div>
     </div>
   )

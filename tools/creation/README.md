@@ -75,7 +75,7 @@ terminal state; queueing a job is not completion.
 
 The default port Python is the MCP's interpreter; `FIGHTERPORT_PYTHON` overrides
 it. Existing dependencies use `SSBH_DATA_PY`, `UNITY_PYDEPS`, `RIVALS2_USMAP`,
-`OODLE_DLL`, `MEXTK_DIR`, `PORT_DONOR_ZIP`, `ULTIMATE_DUMP`, `BRAWL_DUMP`.
+`OODLE_DLL`, `MEXTK_DIR`, `PORT_DONOR_ZIP`, `ULTIMATE_DUMP`.
 An optional ignored `app/scratch/creation/settings.json` can hold `python` and
 a `fighterport` object with those dependency paths. Environment values win.
 Only local paths belong there; never credentials or assets. `NUCLEUS_REPO` is

@@ -19,8 +19,9 @@ from flask import Flask
 sys.path.insert(0, str(BACKEND))
 
 from core import jobs  # noqa: E402
-from play import accounts, client, crash_report, launch, shelf  # noqa: E402
+from play import accounts, client, crash_report, launch, platforms, shelf  # noqa: E402
 from play.routes.play import play_bp  # noqa: E402
+from shared.ingame import boot  # noqa: E402
 from tests.backend.test_play_shelf import fake_client, stub_release, use_installed_client  # noqa: E402
 
 UI_KEY = 'window-only-key'
@@ -55,7 +56,7 @@ def slippi(tmp_path, monkeypatch, play):
     """A stand-in Slippi Launcher user folder; `slippi.hold(FOX)` is the Launcher writing its file."""
     folder = tmp_path / 'Slippi Launcher' / 'netplay' / 'User' / 'Slippi'
     folder.mkdir(parents=True)
-    monkeypatch.setattr(accounts, 'launcher_user_file', lambda: folder / 'user.json')
+    monkeypatch.setattr(accounts, 'launcher_user_files', lambda: [folder / 'user.json'])
     monkeypatch.setattr(launch, 'slippi_folders', lambda: (str(folder), None))
     monkeypatch.setattr(launch, 'tracker_replay_folder', lambda: None)
 
@@ -114,6 +115,23 @@ def test_a_second_account_is_remembered_and_the_first_is_kept(play, slippi):
     assert [a['connectCode'] for a in seen['accounts']] == ['FALC#456', 'FOX#123']   # the active first
     assert seen['active']['id'] == FALCO_ID              # no choice made: still whatever the Launcher holds
     assert (play / 'accounts' / FOX_ID / 'user.json').read_bytes() == FOX
+
+
+def test_both_windows_builds_feed_the_account_picker(web, tmp_path, monkeypatch, no_real_slippi_account):
+    launcher = tmp_path / 'Slippi Launcher'
+    for build, raw in [('netplay', FOX), ('netplay-beta', FALCO)]:
+        folder = launcher / build / 'User' / 'Slippi'
+        folder.mkdir(parents=True)
+        (folder / 'user.json').write_bytes(raw)
+    monkeypatch.setattr(boot, 'launcher_dir', lambda: str(launcher))
+    monkeypatch.setattr(client, 'platform', lambda: platforms.WINDOWS)
+    monkeypatch.setattr(accounts, 'launcher_user_files', no_real_slippi_account)
+
+    listed = web.get('/api/play/accounts').get_json()
+    assert [(a['connectCode'], a['active']) for a in listed['accounts']] == [('FOX#123', True), ('FALC#456', False)]
+    switched = web.post('/api/play/accounts/active', json={'id': FALCO_ID}, headers=WINDOW)
+    assert switched.get_json()['active']['connectCode'] == 'FALC#456'
+    assert (accounts.account_dir(FALCO_ID) / 'user.json').read_bytes() == FALCO
 
 
 def test_a_refreshed_file_replaces_the_stored_copy(play, slippi):
@@ -223,10 +241,43 @@ def _user_dir(entry_id='retail'):
     return Path(args[args.index('--user-dir') + 1])
 
 
-def test_with_no_choice_the_game_starts_as_it_always_did(play, slippi, ready):
+def test_the_default_account_is_copied_and_refreshed_at_each_launch(play, slippi, ready):
     slippi.hold(FOX)
-    assert _user_dir() == slippi.dir
-    assert not accounts.accounts_root().exists()         # a launch alone reads and stores nothing
+    folder = _user_dir()
+    assert folder == play / 'accounts' / 'launcher'
+    assert (folder / 'user.json').read_bytes() == FOX
+    slippi.hold(FALCO)
+    assert _user_dir() == folder and (folder / 'user.json').read_bytes() == FALCO
+
+
+def test_launch_and_settings_leave_slippi_untouched(play, slippi, ready, monkeypatch):
+    slippi.hold(FOX)
+    (slippi.dir / 'disc-path').write_text('original disc')
+    before = _tree(slippi.dir)
+    command = launch.plan(shelf.get('retail'))
+    profile = Path(command.args[command.args.index('--user-dir') + 1])
+
+    # The real client can create tmp/ and delete disc-path under --user-dir.
+    writer = """
+import sys
+from pathlib import Path
+user = Path(sys.argv[sys.argv.index('--user-dir') + 1])
+(user / 'tmp').mkdir()
+(user / 'tmp' / 'settings.runtime').write_text('client state')
+(user / 'disc-path').unlink(missing_ok=True)
+"""
+    command.args[:1] = [sys.executable, '-c', writer]
+    assert launch.start(command).wait(timeout=15) == 0
+    assert (profile / 'tmp' / 'settings.runtime').is_file()
+    assert _tree(slippi.dir) == before
+    assert sorted(p.name for p in slippi.dir.iterdir()) == ['disc-path', 'user.json']
+
+    monkeypatch.setattr(jobs, 'start', lambda kind, run, **kw: run(None))
+    monkeypatch.setattr(launch, 'run_session', lambda job, command, **kw: command)
+    settings = launch.open_settings_window()
+    assert Path(settings.args[settings.args.index('--user-dir') + 1]) == profile
+    for flag in ('--settings-path', '--sysgen-data-dir', '--log-file', '--card-dir', '--replay-dir', '--shader-cache'):
+        assert Path(settings.args[settings.args.index(flag) + 1]).is_relative_to(play)
 
 
 def test_the_chosen_account_is_the_games_user_folder(play, slippi, ready):
@@ -235,9 +286,9 @@ def test_the_chosen_account_is_the_games_user_folder(play, slippi, ready):
     folder = _user_dir()
     assert folder == play / 'accounts' / FOX_ID
     assert json.loads((folder / 'user.json').read_bytes())['connectCode'] == 'FOX#123'   # what the game reads
-    # Choosing the account the Launcher holds is the Launcher's folder again, as before.
+    # The current Launcher account also uses the Play-owned profile.
     accounts.choose(FALCO_ID)
-    assert _user_dir() == slippi.dir
+    assert _user_dir() == play / 'accounts' / 'launcher'
 
 
 def test_a_launch_brings_the_chosen_accounts_copy_up_to_date(play, slippi, ready):
@@ -260,7 +311,7 @@ def test_a_chosen_account_that_was_deleted_by_hand_falls_back(play, slippi, read
     _both(slippi)
     accounts.choose(FOX_ID)
     (play / 'accounts' / FOX_ID / 'user.json').unlink()
-    assert _user_dir() == slippi.dir
+    assert _user_dir() == play / 'accounts' / 'launcher'
     seen = accounts.listing()
     assert seen['active']['id'] == FALCO_ID and seen['chosen'] is False
 
@@ -272,8 +323,15 @@ def _tree(folder):
             for p in folder.rglob('*') if p.is_file()}
 
 
-def test_forgetting_deletes_plays_copy_only(play, slippi):
+@pytest.mark.parametrize('duplicate', [False, True], ids=['one-file', 'two-files'])
+def test_forgetting_deletes_plays_copy_only(play, slippi, duplicate):
     _both(slippi)
+    if duplicate:
+        own = accounts.game_user_file()
+        own.parent.mkdir(parents=True)
+        own.write_bytes(user_json('Falco Local', 'FALC#456', FALCO_UID))
+        assert accounts.sync() == [FALCO_ID]
+        assert accounts.sync() == []
     accounts.choose(FOX_ID)
     before = _tree(slippi.dir)
     after = accounts.forget(FALCO_ID)

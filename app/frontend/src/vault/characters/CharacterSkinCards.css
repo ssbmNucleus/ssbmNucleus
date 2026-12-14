@@ -515,6 +515,7 @@
 }
 
 .skin-card:hover .btn-edit,
+.skin-card:focus-visible .btn-edit,
 .character-card:hover .btn-edit,
 .mmod-card:hover .btn-edit,
 .cover-card:hover .btn-edit {

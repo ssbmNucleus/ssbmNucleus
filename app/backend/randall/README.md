@@ -21,9 +21,9 @@ code keep "recolor".
 | `website/` | Finding and downloading mods from ssbmnucleus.net into the vault: search, inspect, one approval, quarantine, safety check, import, likes, and which downloads are already in the vault. |
 | `delivery/` | Putting a result in the game: project installs (`projects.py`), "My game" (`destination.py`), `deliver_to_game` and its undo (`deliver*.py`), in-game play sessions and checks (`game_tests.py`). |
 | `reports/` | What Randall sends to the developer: "Report this chat" (`chat_report*.py`), wishes (confirmed missing capabilities, `wishes.py` over `wish_*.py`) and the transport both use. |
-| `coach/` | The Tracker coach (the Analyst tab). |
+| `coach/` | The Tracker coach (the Analyst tab); `mcp_tools.py` offers its read-only analyses over the app's MCP. |
 | `routes/` | The HTTP layer: `/api/assistant`, chat reports, wishes, and the coach's routes. |
-| `mcp/` | Randall's tools as an MCP server for the user's own AI (`POST /api/mcp` in `shared/routes/mcp.py`), model import jobs, whose AI usage its calls spend (`credits.py`), the collection and build tools (`build_tools.py`: import to the vault, stage skins, custom characters and stages, extras, music, ISO export), and the creation toolkit gateway. [APP_MCP.md](../../../docs/dev/APP_MCP.md) |
+| `mcp/` | Randall's tools as an MCP server for the user's own AI (`POST /api/mcp` in `shared/routes/mcp.py`), model import jobs, whose AI usage its calls spend (`credits.py`), the collection and build tools (`build_tools.py`: import to the vault, stage skins, custom characters and stages, extras, music, ISO export), the Tracker's tools (`tracker_tools.py` registers the replay data, Combo Video and coach families, each behind its gate), and the creation toolkit gateway. [APP_MCP.md](../../../docs/dev/APP_MCP.md) |
 
 Import direction: `assistant/` registers the tools of the feature folders (`recolor/`, `model_import/chat/`,
 `website/`, `delivery/`) and reads `reports/`; the feature folders import `assistant/` helpers (`mod_files`,

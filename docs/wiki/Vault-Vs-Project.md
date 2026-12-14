@@ -71,6 +71,12 @@ instead of opening an empty library elsewhere. An interrupted move retains the
 original data and partial copy; use the startup recovery choices to return to
 the original library or retry with a new empty destination.
 
+If Nucleus offers **Use this folder** when you start the app, select it to see
+the folder path, last-used date, and counts of Vault skins and projects. Confirm
+if it is your library. Nucleus remembers the folder and resumes any scheduled
+move. If the folder is in use, close other Nucleus windows and tools and try
+again. After an unfinished move, open your original folder.
+
 The model import tools (Settings > Nucleus > AI > Model import tools) are not
 copied: they are a download Nucleus can repeat, so after the move the card
 offers **Download** again. The original folder keeps its copy until you delete it.

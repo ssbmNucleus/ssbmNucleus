@@ -2,6 +2,21 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { parseNucleusUrl, ProtocolHandoffQueue } = require('../../app/electron/protocol/protocol-handoff');
+const { createNucleusProtocol } = require('../../app/electron/protocol/nucleus-protocol');
+
+test('an isolated profile listens for links without claiming the OS association', () => {
+  const claims = [];
+  const listeners = new Map();
+  const app = {
+    setAsDefaultProtocolClient: scheme => claims.push(scheme),
+    on: (event, listener) => listeners.set(event, listener),
+  };
+  createNucleusProtocol({ app, ctx: {}, isolatedUserData: true }).registerClient();
+  assert.deepEqual(claims, []);
+  assert.equal(typeof listeners.get('open-url'), 'function');
+  createNucleusProtocol({ app, ctx: {} }).registerClient();
+  assert.deepEqual(claims, ['nucleus']);
+});
 
 test('cold links wait for renderer readiness and advance only after ack', () => {
   const sent = [];

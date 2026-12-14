@@ -15,6 +15,12 @@ sys.path.insert(0, str(BACKEND))
 from projects.install import fighter_source  # noqa: E402
 from projects.install import melee_unlocked as mu  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def enable_unlocked_fighters(monkeypatch):
+    monkeypatch.setenv('NUCLEUS_UNLOCKED_FIGHTERS', '1')
+
+
 FAKE_DRIVER = '''\
 import argparse, os
 ap = argparse.ArgumentParser()

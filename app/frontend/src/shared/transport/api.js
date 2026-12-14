@@ -96,6 +96,9 @@ const WINDOW_ONLY = [
   url => url.includes('/api/mcp/window'),
   // the window's sign-in, whose usage MCP AI calls spend
   (url, write) => write && url.includes('/api/mcp/account'),
+  (url, write) => write && url.includes('/api/nucleome/luckystats/'),
+  url => /\/api\/nucleome\/luckystats\/fantasy\/contest(?:\?|$)/.test(url),
+  url => url.includes('/api/nucleome/luckystats/fantasy/leaderboard?') && new URL(url).searchParams.has('league_id'),
   // Play: start a game, choose the folder it runs from, change the shelf
   (url, write) => write && url.includes('/api/play/'),
   (url, write) => write && /\/settings\/(vanilla-iso|slippi-path)$/.test(url),

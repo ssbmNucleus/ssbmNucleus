@@ -30,7 +30,9 @@ with a clear JSON-RPC error.
 | AI usage | `randall/mcp/credits.py`, `POST /api/mcp/account`, `app/frontend/src/randall/assistant/mcpAccount.js` | Whose usage AI calls spend: the signed-in person's, as in the chat (below). |
 | Settings card | `app/frontend/src/settings/McpSection.jsx` (+ `mcpCommands.js`) | Settings > AI > "Connect your own AI (MCP)", only when `ASSISTANT_ENABLED`. Copyable commands from `window.electron.getMcpLaunch()` (`mcp:launch` in `electron/ipc/system.js`: the app's own executable, plus the app folder in a checkout). On Linux that is the AppImage file (`$APPIMAGE`), never `process.execPath`, which inside an AppImage is its `/tmp/.mount_*` FUSE mount and is gone when the app quits (`electron/shell/stable-executable.js`); a macOS `.app` gives the binary inside the bundle. |
 | Problem reports | `randall/mcp/report_tools.py`, `randall/reports/problem_report.py`, `GET /api/mcp/window/problem-reports`, `POST .../<id>/review`, `POST .../<id>/discard`, `app/frontend/src/randall/assistant/McpProblemReports.jsx`, `problemReport.js` | `report_problem` assembles a report for the developer on this computer and sends nothing; the person reads it in the window, ticks what goes, and sends it through "Report this chat"'s own submit, or discards it (below). |
-| Frozen build | `tools/build/mex_backend.spec` | `collect_submodules('randall.mcp')` under `ASSISTANT_SHIPS`. Nothing imports `tools/`. |
+| Tracker tools | `randall/mcp/tracker_tools.py` (registration), `tracker/mcp/` (replay data), `tracker/video/combo_video/mcp_tools.py`, `mcp_light.py`, `transitions.py` (Combo Video), `randall/coach/mcp_tools.py` (the coach's analyses) | Each family lives with its feature and is listed, callable and imported only while its gate is on: `nucleome` (the Tracker), `combo_video`, `randall` (the coach). Below, "Tracker". |
+| Combo Video window | `app/frontend/src/tracker/mcpComboVideo.js`, `tracker/video/mcpLightExport.js`, `POST /api/nucleome/combo-video/mcp-light/<job>` | The window draws a quick export the AI asked for (`mcp_combo_video_light`), and the open editor reloads a project the AI changed (`mcp_combo_video_changed`). |
+| Frozen build | `tools/build/mex_backend.spec` | `collect_submodules('randall.mcp')` and `('tracker.mcp')` under `ASSISTANT_SHIPS`, Combo Video's MCP modules when it ships. Nothing imports `tools/`. |
 
 ## Connecting
 
@@ -94,7 +96,9 @@ userData, stderr empty).
 
 ## Tools
 
-`tools/list` gives 60 tools (annotations in brackets: RO read-only, D destructive, W open world).
+`tools/list` gives 77 tools with every feature on (annotations in brackets: RO read-only, D destructive, W open
+world). A checkout without the Tracker coach (the public source drop) has no `tracker_analysis`, so there
+`tools/list` gives 76 tools; a build with Combo Video or the Tracker switched off lists fewer ("Tracker" below).
 
 Randall's: `search_vault` [RO], `inspect_mod` [RO], `present_vault_skins` [RO], `search_docs` [RO],
 `search_website_mods` [RO W], `inspect_website_mod` [RO W], `download_website_mod` [W, approval],
@@ -113,6 +117,12 @@ shows that session in its panel instead), `native_port`,
 `stage_workbench`, `toolkit_tools` [RO], `toolkit_call` [W], `connect_creation_toolkit`, `creation_toolkit_status`
 [RO], `report_problem` (a report the user sends from the window, below; the call sends nothing),
 `problem_report_status` [RO].
+
+Tracker (MCP-only, below): `tracker_stats` [RO], `tracker_games` [RO], `tracker_game` [RO], `tracker_deep_stats`
+[RO], `tracker_combos` [RO], `tracker_moments` [RO], `tracker_analysis` [RO] (the coach), `combo_video_projects` [RO],
+`combo_video_project` [RO], `combo_video_hits` [RO], `combo_video_song` [RO], `combo_video_positions` [RO],
+`combo_video_preview` [RO], `combo_video_edit`, `combo_video_add_song`, `combo_video_render`, `combo_video_frames`
+[RO]; `job_status` follows the renders.
 
 Collection and builds (MCP-only, below): `import_to_vault`, `search_vault_mods` [RO], `install_stage_skin` [D],
 `install_custom_characters` [D], `install_custom_stages` [D], `install_extra` [D], `inspect_project_stages` [RO],
@@ -300,6 +310,213 @@ its button in-process (`_route`, the `game_tests._invoke` pattern), so a result 
 None of these needs the clean Melee ISO: an export starts from the build. The xdelta patch export
 (`/api/mex/xdelta/create`) is the step that diffs against it, and it is not offered.
 
+### Tracker
+
+The user's AI can read the player's own replay data and make Combo Video montages (owner, 12-03: "mcp for combo
+video stuff (like so you could make custom transitions or something) and for the ai tracker data analysis thing").
+`randall/mcp/tracker_tools.py` only registers; the tools live with their feature, each family behind its gate, read
+at call time: the replay data while `nucleome` is on, Combo Video while `combo_video` is on too, the coach's
+analyses while `randall` is on. A closed gate's tools are neither listed nor callable ("Unknown tool"), and a build
+without the code imports cleanly (`tests/backend/test_app_mcp_tracker.py` blocks the packages in a child). The
+families return plain dicts and raise `ValueError` with words for the AI; slow calls go through `calls.run` like the
+rest.
+
+**Replay data** (`tracker/mcp/data_tools.py`, read-only). Each tool runs the code its Tracker page uses, with the
+same filters everywhere: `character` (the player's), `opponent_character`, `opponent` (part of a connect code or tag),
+`stage` (names, nicknames or ids), `since`/`until` (YYYY, YYYY-MM or YYYY-MM-DD).
+- `tracker_stats {group_by?}`: the Stats tab's `aggregate.compute_stats`, always the overview plus one breakdown
+  (`character`, `matchup`, `stage`, `opponent`, `month`, `session`, `time_of_day`, `quits`), at most `limit` rows
+  (says when it cut). `compute_stats` gained the opponent, opponent-character and stage filters for this.
+- `tracker_games {result?, limit<=50, offset}`: the Replays tab's `indexer.query_games` (which gained the date
+  range), newest first, with the stocks and percent at the end; `total` and `more` page it.
+- `tracker_game {game_id}`: one game, its combos (both sides, at most 40) and its deep-stats row when mined.
+- `tracker_deep_stats {character, since?, until?, last_n?, opponent_character?, stage?, situations?}`: the deep
+  pack (`deep_stats.build_player_pack`): neutral, punish and defence metrics with a glossary, deaths and kills,
+  tech, recovery, per matchup and stage. It never starts mining (the Stats tab does); unmined, it says how many
+  games are waiting.
+- `tracker_combos {role?, ...}`: the Combos tab's `combo_index.query_combos` (which gained `killed` true/false and a
+  length range, `min_seconds`/`max_seconds`); `combo_id`s feed Combo Video.
+- `tracker_moments {character, kinds, ...}`: filler that is not a combo, for montages (owner, 12-03: "little cute
+  like pichu taunting or doing stuff idk to fill space"): runs of the player's action states, kinds `taunt` (the
+  common Appeal states plus the character's own, `gamestate.attack_states('taunt', kind)`), `respawn`, `entrance`,
+  `idle`, `ledge`, `shield`, `crouch`, and `game_end` (the last 3 s of a won game, from the index alone). The Tracker
+  keeps no index of action states, so this is a bounded scan with the Tracker's own parser (`game_trace.load_trace`,
+  cached): the player's games newest first, at most `max_games` (40, up to 200) and about 30 s, and the answer says
+  how many were read, skipped (with why) and left.
+
+Units, said in every description: replay positions are Slippi frames (60 a second, -123 the first frame, 0 GO);
+positions in a finished video are video frames (60 a second from 0) or seconds.
+
+Ranked and unranked are not told apart: the index does not record a game's mode. **No raw SQL tool:** the index
+(`nucleome.db`) also holds the cloud vault's Patreon token and the replay paths in the same file, so a query tool
+could read them out; these tools never return either. Opponents' tags and codes come from the user's own replays
+and are returned as the app shows them. "The player" is the codes the Tracker counts as the user; with none set, the
+tools say where to set them.
+
+**The coach's analyses** (`randall/coach/mcp_tools.py`): the Tracker AI already has a query layer, the coach's
+tools (`coach_tools_v2.TOOLS`), so it is exposed instead of written again: `tracker_analysis {query, arguments,
+help?}` runs one of them with its own schema (unknown or missing parameters are refused with the schema's names;
+`help` answers the full description). Read-only ones only: `start_deep_analysis` and `queue_clips` are left out. No
+AI is called. The file is under `randall/coach/`, so the public drop leaves it out with the coach.
+
+**Combo Video** (`tracker/video/combo_video/mcp_tools.py`):
+- `combo_video_projects` [RO] (projects, songs, the transition kinds; there are no text overlays),
+  `combo_video_project {project_id}` [RO] (every clip with its frames, place in the video, transition, skins, replay
+  players and footage state; the bin; where each transition sits).
+- `combo_video_edit {project_id? | name, base_version?, ops}`: the editor's buttons as ops applied in order and saved
+  once through the editor's own save route (`create_timeline` / `update_timeline` in-process, so the same checks):
+  `add` (a `combo_id`, or a `game_id` with frames, `lead_in`/`lead_out`, to the timeline or the bin), `remove`,
+  `move`, `duplicate`, `trim`, `transition`, `look` (a clip's skins over the project's), `project_look`, `music`,
+  `song` (a `song_id`, or `path`: a local audio file through the request-path gate, copied in by the Upload song
+  route), `camera`, `rename`. `add` takes any replay frame range (`game_id`, `start_frame`, `end_frame`, with
+  `lead_in`/`lead_out`), or a `combo_id`, and a `camera`. `camera {mode: game|fixed|move, start, end}` is the clip's
+  camera from main (`combo_video/camera.py`): a framing is `zoom` 0.3-3, `yaw` -80-80 degrees, `pan_x`/`pan_y`
+  -100-100, `lift` -80-80, relative to the game camera; the ranges are in the op schema, and a value outside one is
+  refused with it (the editor clamps; an AI is told). Tracked presets `{mode: follow|close|sweep|finisher, freeze,
+  port}` film the clip with a free camera planned from the fighters' positions (`combo_video/tracked.py`); `freeze`
+  holds the last hit 80 frames (the clip gets 80 frames longer, and `combo_video_project` counts them); `port` picks
+  the clip's own player. `{mode: "path", keyframes}` is the editor's Path (`combo_video/camera_path.py`): 1-64
+  keyframes `{frame, x, y, distance, yaw, pitch, fov}` at replay frames (the point on the stage it looks at, the
+  eye's distance from it, orbit and height in degrees, vertical field of view; omitted numbers default, ranges in
+  the schema), joined by a smooth curve that never overshoots (Catmull-Rom tangents, Fritsch-Carlson limited), held
+  before the first and after the last; two frames alike are refused. A keyframe's `x` or `y` may be `"me"`,
+  `"opponent"` or `"both"` (their midpoint) to follow that fighter, and a keyframe may be a fit, `{frame, fit, fill,
+  window?, yaw, pitch, fov}`, that says what to frame instead of `x`, `y` and `distance` (see "Aiming the Path
+  camera" below; old paths of six numbers load unchanged). `mode: "default"` (or a `camera` op without a
+  mode) leaves the clip on the project's style; `game` is the game's camera whatever the style.
+  `{op: "camera_style", style}` sets the project's style (Render for real's Camera style: `game`, the default, or a
+  preset). freeze/port with a non-tracked mode, start/end with a preset or a path, or keyframes without a path, are
+  refused. A clip reads back as its own camera (`freeze_frames` with a freeze) or
+  `{mode: "default", renders_with}`; the project carries `camera_style`. A bad op is refused by index with nothing saved; `base_version` refuses a stale edit. The answer
+  warns of a skin a real render could not find. Each save emits `mcp_combo_video_changed`: the open editor reloads
+  that project, or asks first when it has unsaved changes.
+- Time and impact (owner, 12-04, ticket 112: what the Pichu video did outside the editor), also `combo_video_edit`
+  ops: `{op: "speed", clip, speed}` (0.25-2; slow motion repeats frames, a freeze's hold stays 1x; no new
+  recording), `{op: "cut_after_hit", clip?, after?, off?}` (ends a clip `after` replay frames, default 34 and
+  10-120, after its last hit, read from the replay by `combo_video/hits.py`; without `clip`, every clip that has
+  a hit, the others named in `warnings`; `off` drops the option and keeps the end; a `trim` of the end drops it
+  too), `{op: "effects", clip?, intensity}` (`off`/`subtle`/`strong`, `default` on a clip; without `clip`, the
+  project's default) and `{op: "beat_sync", on}` (every save then plans each clip's `warp` so its impacts land on
+  beats: `combo_video/beat_sync.py`). A clip reads back with `speed`, `cut_after_hit`, `effects` (its own, or
+  `{mode: "default", renders_with}`) and `beat_sync_warp`; the project with `effects` and `beat_sync`; the song
+  with `tempo`, `beats` (a count) and `first_beat_seconds`.
+- `combo_video_hits {project_id, clip?}` [RO]: per clip the player and the opponent (port, character, tag), every
+  move on the opponent (`frame`, `damage`, `move`: the name of the player's last landed attack on that frame, e.g.
+  `fair`, `up-B`; multi-hits one move), `last_hit`, `killed` and `death_frame`, a kill's `kill` (`direction`: the
+  blast zone crossed, from the opponent's Dead action: `top`, `left`, `right` or `bottom`; `blast_frame`, its first
+  dead frame; `move`), the `impacts` (strength), and where each lands in the video (`video_frame`, `seconds`) at
+  the clip's current speed, plus `last_hit_at` and `frames_after_last_hit`. Replays are parsed with the camera's reader (cached); one that
+  cannot be read gives that clip an `error` and the others still answer.
+- `combo_video_song {song_id, project_id?, from_seconds?, to_seconds?}` [RO]: `tempo`, `seconds`, `beat_count` and
+  the beat times (at most 600 an answer, `cut` says how to page; a window must be finite and in order); with `project_id` also `video.beat_frames`, the
+  beats on that project's video clock (song time = offset + video time). Beats are found once when a song is
+  added (`combo_video/beats.py`, numpy) and kept in its record.
+- `combo_video_add_song {path}`: the Upload song route with the file.
+- `combo_video_render {project_id, mode, clip?}` -> `job_id`, followed by `job_status` (long-poll up to 50 s;
+  `server.call_tool` hands these core.jobs ids to `tracker_tools.job_status`). `real` is `/export/start` (Dolphin,
+  every clip with its looks), `clip` is `/clip-renders` (an already rendered clip answers at once, `rendered-<key>`).
+  `light` is the editor's Quick export, which only the window can draw (WebCodecs): `mcp_light.py` makes a
+  `combo_video_light_export` job, emits `mcp_combo_video_light`, and waits up to 20 s for a window to claim it
+  (`POST /api/nucleome/combo-video/mcp-light/<job>` `{state: claim|progress|done|error}`); the window
+  (`mcpComboVideo.js` in App.jsx, any page, loading `video/mcpLightExport.js` through a glob) draws the saved project
+  with the same real footage the editor would use, runs `/export/mux`, and reports the file (it must be an .mp4 in the
+  recordings folder). No window: the job fails saying Nucleus must be open. Cancel (jobs list or `jobs.cancel`)
+  answers `stop` to the window's next report, and the drawing stops.
+- `combo_video_frames {job_id, frames?, width?}` [RO]: up to 8 JPEG frames of the finished video as MCP images; by
+  default the first, middle and last frame of each transition (`transitions.cuts`), else four through the video;
+  or `seconds` (video times) or `frames` (video frames), labelled with both.
+
+**Aiming the Path camera** (owner, 12-08, ticket 144: an AI made three real clips and had to write its own solver;
+these are what it needed). One module holds the numbers and the maths, `combo_video/framing.py`: the positions, the
+projection, the safe area, the fit solver, the followed fighters, the warnings and the schematic. The render's hook
+(`assemble.camera_hook`) and the editor's preview (`POST /camera-path`, which now takes the clip's `game_id`) call
+`framing.path_table`, which solves fits and reads followed fighters from the replay and then calls
+`camera_path.table`, still the only place a path becomes a camera per frame.
+- The picture. The real render shows the game's own 642x528 picture (1.216:1), pillarboxed in the 4:3 clip (875x720
+  of 960x720) and in the 1280x720 video. Picture units run -1 to 1 across its width and height, x right, y up. The
+  camera is a pinhole at the eye looking at `x, y` on the stage's plane (z = 0), no roll; `fov` is vertical and the
+  horizontal half-angle's tangent is 1.2173 times the vertical one's (the game camera's aspect; at distance d the
+  picture is 2 d tan(fov/2) stage units tall at the point it looks at). The eye: `x + d cos(pitch) sin(yaw)`,
+  `y + d sin(pitch)`, `z = d cos(pitch) cos(yaw)`. Positive `yaw` swings the eye right (+x) of what it looks at, so
+  the stage's right side is nearer the lens; positive `pitch` raises it, looking down. Worked example (a test):
+  `{x: 0, y: 20, distance: 140, yaw: 20, pitch: 10, fov: 34}` puts the eye at (47.2, 44.3, 129.6); (30, 20) lands
+  at picture (0.58, -0.04), (-30, 20) at (-0.50, 0.04), the floor's middle at (0, -0.45), Battlefield's ledges
+  (+-68.4, 0) at x 1.43 and -1.04 (out of the picture).
+- The HUD, measured on real frames (the lite viewer's HUD, `liteHud.js`, has the same layout): the timer at the top
+  centre, x -0.27..0.32, y 0.64..0.84; each player's percent display along the bottom in its port's slot, centre x
+  (-21 + 14 (port - 1)) / 29.54 (-0.71, -0.24, 0.24, 0.71), 0.25 either side, from y -0.47 down. Safe area:
+  x -0.94..0.94, y -0.44..0.62. Stage units: x right, y up, 0, 0 the middle of the main floor's top; a fighter is a
+  box from its feet, twice `tracked.HEIGHTS` tall and 1.2 of that wide.
+- `combo_video_positions {project_id, clip | game_id, start_frame?, end_frame?, step?, frames?}` [RO]: per fighter
+  one list per field over the frames asked (every `step`-th, or `frames`; at most 600 an answer): `x`, `y`,
+  `facing`, `alive`, `airborne`, `action` (the common action state's name, `Special<n>` past them), `percent`;
+  `port`, `role` (me/opponent: the tracked presets' pick, `tracker.players`), `character`, box `height`/`width`.
+  Once: the stage (legal stages: collision lines baked from real games as in the lite viewer, main floor,
+  platforms, blast zones, the game camera's bounds from its StageCameraInfo; Fountain of Dreams' side platforms at
+  their starting heights; others say they have no geometry).
+- Fit keyframes `{frame, fit: me|opponent|both, fill, window?, yaw, pitch, fov}`: `x`, `y` and `distance` are
+  solved (an iteration in eye space: centre the boxes' picture box in the safe area, dolly to the fill) so the
+  fighters' boxes on `frame`, or over `window` ([first, last], at most 600 frames), span `fill` (0.05-1, default
+  0.6) of the safe area's width or height, whichever they reach first. The solve runs on every edit that sets the
+  path (stored with the keyframe, so the editor shows it) and again at render; the edit answers it (`solved`:
+  the numbers, `reached`, notes when a range held them). `x`, `y` or `distance` with `fit` are refused.
+- Followed keyframes: `x` or `y` `"me"`, `"opponent"` or `"both"` follows the fighter's middle (feet + mid-body
+  height, held while dead, smoothed 0.3 s like the tracked presets; `both` the midpoint while both fight). Between
+  keyframes the fixed parts follow the usual curve and each keyframe's followed part blends in with smoothstep, so
+  two keyframes following the same fighter track it exactly, and a fixed keyframe eases into a followed one without
+  overshoot. It is read from the replay, so a retrim keeps the camera on every frame both trims share.
+- Warnings: every edit that sets or retrims a path clip answers `framing` per clip: `me`, `opponent`, `solved` and
+  `warnings` `[{kind, port?, from, to, frames, what}]` (replay frames, longest first, at most 40): `outside` (less
+  than half of a fighter's box in the picture), `under_percent` / `under_timer` (its middle under one), `small`
+  (shorter than 6% of the picture's height), `below_floor` (the eye under the main floor over the stage),
+  `past_backdrop` (the point looked at past the game camera's bounds by 30 units, a yaw past 25 degrees, or the
+  eye past a blast zone: an estimate; the trial saw Yoshi's Story's backdrop end at about 22). Dead or respawning
+  fighters are never warned about. Warnings never refuse an edit.
+- `combo_video_preview {project_id, clip, camera?, frames? | count?, width?}` [RO]: a PNG strip (one MCP image) of
+  up to 8 frames: the picture's shape, the stage's lines, blast zones (red) and the game camera's bounds (olive)
+  projected through the clip's path (or `camera`, a path not yet set), each fighter's box in its port's colour with
+  a nose on the side it faces, the HUD shaded and the safe area dashed; plus each frame's eye, look-at point and
+  fighter boxes in picture units, the solved fits and the warnings. A wireframe of the same projection: no models.
+- The projection was checked on the trial's real Dolphin render of a Path clip on Battlefield (t114-render, 240
+  frames, yaw -50..45, pitch -10..55, fov 24..50): Battlefield's floor and platform lines, projected through the
+  clip's own camera table, land on the platforms in all seven frames looked at (app/scratch/t144/projection/
+  overlay.py, not kept in git), and front on at frame 630 the main stage's ledges land at 133.5 and 826.5 px of the
+  960x720 clip against the model's visible edges at 126 and 833 (its rim is about 1.4 units wider than the collision
+  line; `test_the_projection_lands_on_the_real_render` keeps those numbers). The trial's own fit, an aspect of 1.195
+  on those two edges, was that rim.
+- The cut (found by the trial: clips landed 2 to 6 frames late). The dump's slots run on a 60 a second clock (its
+  AVI rate is 60/1) while the game makes about 60.05 frames a second of emulated time; when two frames fall in one
+  slot Dolphin drops one, so the slot of a frame drifts about one per 1,100 frames. Read on the in-game timer of four
+  real renders: slot - frame was 122 at frames 600-720, 121 at 780-839, 118/119 at 4689-5089, 115/116 at 7143,
+  114/115 at 7283-7832. `assemble.dump_slot` models it (within a frame of all those, missing one by a frame); the
+  old constant 121 cut late clips up to 7 frames late. Cached clips re-record (clip_cache.RENDER_VERSION 6). The
+  camera hooks were never affected: they count game frames.
+- Timing for music sync: `combo_video_project` and every edit answer each clip's `starts_at_frame`/`ends_at_frame`
+  (video frames, inclusive) and `starts_at_seconds`/`ends_at_seconds`, `total_frames` and `seconds`, the song's
+  length (ffmpeg reads it once) and offset (song time = offset + video time), and each transition's cut and blend
+  window in frames and seconds. Transitions never shift those times (held frames, below).
+
+**Transitions** (`transitions.py`). A clip's `transition` is the one into it. `cut` and `fade` (dip through black)
+are the editor's; the rest are ffmpeg `xfade` transitions: `fadewhite`, `crossfade`, `wipeleft/right/up/down`,
+`slideleft/right/up/down`, `circleopen`, `circleclose`, `pixelize`, and `custom` with `transition_expr`.
+`transition_frames` (2-120, default 24) is the whole length, capped at half of either neighbour. No transition moves a
+frame or changes the length: for a blend each clip is held on its edge frame (`tpad` clone) for the other half, so the
+blend covers the last h frames of one clip and the first h of the next, and the song stays in sync. The final render's
+`_assemble` and the light export's mux (`mux_graph`, from the `clips` field the window now sends) draw the same graph;
+with no blend the final render's graph is exactly the old one and the mux still copies the video. The editor's preview
+draws only cut and fade; the inspector says so and offers every built-in (choosing one drops a custom expression).
+
+A custom transition is an xfade custom expression, never a filtergraph: `check_expr` drops spaces (ffmpeg's evaluator
+does too, so what is checked is what it reads), then allows only letters, digits and `. + - * / ^ ( ) ,` (no quote,
+backslash, colon, semicolon, bracket or `=`, so it cannot leave its quoted option or add a filter, file, device or
+protocol), at most 400 characters and 24 brackets deep, and only these names: `X Y W H P PLANE A B PI E PHI` and the
+pure functions (`a0..a3`, `b0..b3`, trigonometry, `if`, `lerp`, `clip`, comparisons, ...). Refused: `while`, `root`,
+`taylor` (loops that could hang a render), `st`, `ld`, `print`, `random`. `combo_video_edit` also runs a new
+expression once through ffmpeg on two tiny frames, so an argument mistake shows at once. The blend runs in `gbrp`
+(PLANE 0 green, 1 blue, 2 red; every plane full size) and P goes from 1 (the clip before) to 0 (the next). What it
+cannot do: read anything but the two frames at the cut (no other clip, file, text, picture or audio), keep state
+between pixels, or last longer than 120 frames.
+
 ### AI usage (who pays)
 
 The AI-backed tools (`credits.AI_TOOLS`: `generate_material`, the one call the chat hands its turn's key,
@@ -394,7 +611,8 @@ opens the public repo's `tools/creation/SETUP.md` (its `CREATION_TOOLKIT_GUIDE` 
   for `stage_workbench`, and that the source games are the user's own.
 - **`connect_creation_toolkit {path}`** checks `<path>/tools/harness/harness_mcp.py` and a Python at
   `app/venv` or `.venv` without running anything, then asks the person in the app window (`window.confirm`,
-  "Connect a creation toolkit?" naming the folder and the Python it will run; the AI client's own prompt is not
+  "Connect a creation toolkit?" naming the folder and the Python it will run, and that it is told where the
+  vanilla disc is; the AI client's own prompt is not
   enough, since a prompt-injected AI can talk its user past it). Only after Allow does it run that Python once
   (the package probe), save the folder in `<vault>/assistant/mcp.json` and report what it found (python, harness,
   dotnet). Deny, no answer within 5 minutes (`CONFIRM_SECONDS`; the call becomes a `call-` job after 45 s), a bad
@@ -405,7 +623,11 @@ opens the public repo's `tools/creation/SETUP.md` (its `CREATION_TOOLKIT_GUIDE` 
   (stdio, no window, stderr to `<logs>/creation_toolkit.log`, owned by the backend so it ends with it, without the
   app's `NUCLEUS_*`, PyInstaller and `PYTHONPATH` variables), initializes it once, keeps it, and restarts it if it
   died or the folder changed. `native_port` and `stage_workbench` are forwarded as themselves; their result
-  comes back as the child returned it. Both are job-shaped there (start, then `op: status`).
+  comes back as the child returned it. Both are job-shaped there (start, then `op: status`). Before it starts
+  the child, `share_vanilla_disc` writes the app's vanilla Melee disc to the checkout's own
+  `app/storage/vanilla_iso.json` when that file is not there: a port builds its project from that disc, and a
+  checkout nobody runs the app from never records one, so every port stopped at preflight (Discord #147). The
+  window's question says so.
 - **The rest of the harness:** `toolkit_tools {names?}` [RO] lists the harness tools in `toolkit.PASSTHROUGH`
   (summaries, or full descriptions and schemas for `names`, read from the child's own `tools/list`, so a newer
   checkout describes itself) and `toolkit_call {tool, arguments}` runs one. Harness results name their
@@ -443,6 +665,8 @@ opens the public repo's `tools/creation/SETUP.md` (its `CREATION_TOOLKIT_GUIDE` 
   SSS, pause, HUD) into a build, the CSS/SSS layout editors (only the automatic re-fit runs), the xdelta and
   texture-pack exports, and custom characters' own costume lists. Patches and bundles are imported but make a
   whole game from the clean ISO in the vault; they are not put into a build.
+- Of Combo Video: deleting projects, songs or clip renders, and starting the Tracker's own scans and deep-stats
+  mining (the window's buttons do those). The editor has no titles or text overlays, so neither do the tools.
 - Resources, prompts, SSE streams and progress notifications.
 
 ## Tests
@@ -469,6 +693,31 @@ opens the public repo's `tools/creation/SETUP.md` (its `CREATION_TOOLKIT_GUIDE` 
   replace-slot installs on a temp build while the window has another open; custom characters and stages with
   their re-fits, extras routing and music through recording handlers; an export job followed by `job_status` and
   saved for real; `menu_grid` against the window's constants, and (slow) against `cssGridLayout.js` run by node.
+- `tests/backend/test_app_mcp_tracker.py`: the families' listing and annotations, a closed gate and left-out code
+  listing and running none of their tools (and, slow, the server in a child that cannot import Combo Video or the
+  coach), every replay-data tool on a seeded index with filters, caps and refusals, a Combo Video timeline built,
+  reordered, trimmed, dressed and refused through the tools and read back by the editor's route, songs, a light
+  export drawn by a stand-in window (claim, progress, done, no window, cancel, error), real and clip renders through
+  the editor's routes, frames around each transition and at given times (slow, ffmpeg), `tracker_analysis`
+  (`@needs('randall')`), combos by kill and length, moments (taunt, respawn, game end) read from a synthetic replay
+  with a missing one reported, a timeline with cameras, a song from a path and its timing in frames and seconds,
+  and speed, cut after the last hit (one clip and every clip), effects, a song's beats and beat sync through the
+  ops, `combo_video_hits` and `combo_video_song`; aiming a path on a synthetic replay: positions with the stage,
+  a fit and a followed keyframe set with the framing answered, the preview's picture, refusals, and the hits'
+  move names and kill.
+- `tests/backend/test_combo_video_framing.py`: the projection against the real render's numbers and the worked
+  example, fits reaching their fill (four angles) and over a window, a fighter leaving the picture warned for
+  exactly its frames, the HUD, small, floor and backdrop warnings, followed keyframes tracking a moved fighter and
+  surviving a retrim, keyframes stored clean, the schematic, the dump's slot drift, and move names and kill
+  direction.
+- `tests/backend/test_combo_video_speed_effects.py`: the timing model (speed, the freeze's 1x hold, warps), hits,
+  kills and impacts on synthetic positions, the effect and speed filters (and, slow, a real ffmpeg showing exactly
+  the frames the editor maps), a click track's beats, the sync, and the routes and save.
+- `tests/backend/test_combo_video_transitions.py`: the allow-list (good expressions, and each kind of bad one), the
+  timeline's fields, the old graph unchanged without blends, held frames and offsets, the light mux and its route,
+  and (slow) a real ffmpeg keeping every frame and drawing the wipe and the custom wipe where expected.
+- `app/frontend/src/tracker/video/mcpLightExport.test.js`: the window's light export (claim, draw with real
+  footage, mux with the clips, taken, stopped, failed) and the transition helpers.
 - `tests/tools/test_app_mcp_toolkit_schemas.py`: the static schemas match the harness.
 - `tests/electron/mcp-relay.test.js`: forwarding, notifications, parse errors, starting the app and waiting, giving
   up, 401 and refused-connection recovery, 404, and the discovery file.

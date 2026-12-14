@@ -1,7 +1,7 @@
 /**
  * Signed in-app updater.
  *
- * The release manifest is authenticated with an embedded Ed25519 public key.
+ * The release manifest is authenticated with the embedded Ed25519 public keys.
  * Each artifact also has a mandatory SHA-256 and byte length, and production
  * downloads are pinned to the HTTPS releases origin.
  *
@@ -44,9 +44,24 @@ const MANIFEST_TIMEOUT_MS = 30000;
 let manifestTimeoutMs = MANIFEST_TIMEOUT_MS;
 const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024 * 1024;
 const WINDOWS_SPAWN_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2400, 4800];
-const PUBLIC_KEY_PATH = !app.isPackaged && process.env.NUCLEUS_UPDATE_PUBLIC_KEY_PATH
-  ? path.resolve(process.env.NUCLEUS_UPDATE_PUBLIC_KEY_PATH)
-  : path.join(__dirname, 'update-public-key.pem');
+function readTrustedUpdateKeys() {
+  const devKey = !app.isPackaged && process.env.NUCLEUS_UPDATE_PUBLIC_KEY_PATH;
+  const primaryKeyPath = devKey ? path.resolve(devKey) : path.join(__dirname, 'update-public-key.pem');
+  const nextKeyPath = path.join(__dirname, 'update-public-key-next.pem');
+  const keys = [fs.readFileSync(primaryKeyPath)];
+  if (!devKey) {
+    try {
+      keys.push(fs.readFileSync(nextKeyPath));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return keys.map(pem => {
+    const key = crypto.createPublicKey(pem);
+    if (key.asymmetricKeyType !== 'ed25519') throw new Error('Update public key must be Ed25519');
+    return key;
+  });
+}
 
 let cachedUpdate = null;
 let installing = false;
@@ -171,13 +186,8 @@ function verifyManifestSignature(manifest) {
   }
   const unsigned = { ...manifest };
   delete unsigned.signature;
-  const publicKey = fs.readFileSync(PUBLIC_KEY_PATH, 'utf8');
-  const verified = crypto.verify(
-    null,
-    Buffer.from(canonicalJson(unsigned), 'utf8'),
-    publicKey,
-    signatureBytes,
-  );
+  const message = Buffer.from(canonicalJson(unsigned), 'utf8');
+  const verified = readTrustedUpdateKeys().some(key => crypto.verify(null, message, key, signatureBytes));
   if (!verified) throw new Error('Update manifest signature verification failed');
   return unsigned;
 }

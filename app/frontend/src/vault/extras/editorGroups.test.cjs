@@ -11,7 +11,7 @@ const context = vm.createContext({
   useCallback: fn => fn,
   useMemo: fn => fn(),
 })
-for (const relative of ['shared/data/extraTypes.js', 'vault/lib/relativeRecolor.js',
+for (const relative of ['shared/data/extraTypes.generated.js', 'vault/lib/relativeRecolor.js',
   'vault/extras/pictograms.js', 'vault/extras/EditorControls.jsx']) {
   const source = fs.readFileSync(path.join(frontend, 'src', relative), 'utf8')
     .replace(/^import .*$/gm, '').replaceAll('export default ', '').replaceAll('export ', '')

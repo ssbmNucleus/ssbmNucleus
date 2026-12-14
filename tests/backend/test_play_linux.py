@@ -3,7 +3,7 @@ feed, its package (a ZIP and sidecar like the Windows one, with the programs mar
 release-build check that reads the game library itself, the install, and the command that starts the
 game. The platform is handed to each rule as a value, so all of this runs on any host; the few
 checks that need real file modes are skipped where there are none. No network, throwaway keys."""
-from tests.paths import BACKEND, REPO
+from tests.paths import APP, BACKEND, REPO
 import hashlib
 import io
 import json
@@ -26,7 +26,7 @@ from flask import Flask
 sys.path.insert(0, str(BACKEND))
 
 from core import jobs  # noqa: E402
-from play import client, client_feed, launch, managed, platforms, routing, shelf  # noqa: E402
+from play import client, client_feed, launch, managed, platforms, shelf  # noqa: E402
 from play.routes.play import play_bp  # noqa: E402
 from tests.backend.test_play_client_feed import Key, Session, encoded, make_feed, make_release  # noqa: E402
 from tests.backend.test_play_shelf import use_installed_client  # noqa: E402
@@ -136,7 +136,7 @@ def linux_feed(zip_bytes, sidecar_bytes, sidecar, *, base=LINUX_HOST, min_app='0
 
 def source_of(key, platform):
     """The production origin and folder of `platform`, with a throwaway key."""
-    return replace(client_feed.production_source(platform), public_key=key.public)
+    return replace(client_feed.production_source(platform), public_keys=(key.public,))
 
 
 def offer_and_files(release=None, platform=LINUX):
@@ -177,30 +177,27 @@ def test_what_a_shipped_windows_app_reads_is_unchanged():
     assert client_feed.PLATFORM_KEY == WINDOWS.key
     assert client_feed.PACKAGE_NAME.format(version='0.1.1') == WINDOWS.package_name('0.1.1')
     assert client_feed.RELEASES_HOST == platforms.RELEASES_HOST
-    assert (client.SOURCE_EXE, client.GAME_DLL, client.COMPAT_EXE) == (
-        WINDOWS.source_exe, WINDOWS.game_library, WINDOWS.compat_exe)
+    assert (client.SOURCE_EXE, client.GAME_DLL) == (WINDOWS.source_exe, WINDOWS.game_library)
     src = client_feed.production_source(WINDOWS)
     assert (src.feed_url, src.scheme, src.host, src.port, src.path_prefix, src.test, src.platform) == (
         client_feed.CLIENT_FEED_URL, 'https', 'releases.ssbmnucleus.net', 443, '/client/windows/', False, WINDOWS)
 
 
 @pytest.mark.parametrize('system, expected', [
-    ('win32', WINDOWS), ('linux', LINUX), ('linux2', LINUX), ('darwin', None), ('cygwin', None), (None, None)])
+    ('win32', WINDOWS), ('linux', LINUX), ('linux2', LINUX), ('cygwin', None), (None, None)])
 def test_which_computers_have_a_client(system, expected):
     assert platforms.for_system(system) is expected
 
 
-def test_play_is_supported_on_windows_and_linux_and_says_so_elsewhere(monkeypatch):
-    for system, supported in (('win32', True), ('linux', True), ('darwin', False)):
+def test_play_is_supported_on_windows_and_linux(monkeypatch):
+    for system, supported in (('win32', True), ('linux', True), ('cygwin', False)):
         monkeypatch.setattr(platforms.sys, 'platform', system)
         assert client.supported() is supported
-    assert client.UNSUPPORTED == 'Nucleus Unlocked runs on Windows and Linux only for now.'
     # Where there is no client the names fall back to Windows; nothing is ever started there.
     assert platforms.host() is WINDOWS
     monkeypatch.setattr(platforms.sys, 'platform', 'linux')
     assert platforms.host() is LINUX and client.platform() is LINUX
     assert platforms.by_key('linux') is LINUX and platforms.by_key('windows-x86_64') is WINDOWS
-    assert platforms.by_key('mac') is None
 
 
 # --------------------------------------------------------------------------- the feed
@@ -284,13 +281,14 @@ def test_the_real_feed_and_the_stand_in_follow_the_platform(monkeypatch, tmp_pat
     pem.write_text(key.pem, encoding='ascii')
     env = {client_feed.TEST_FEED_ENV: 'http://127.0.0.1:8123/latest.json', client_feed.TEST_KEY_ENV: str(pem)}
     stand_in = client_feed.source(env, platform=LINUX)
-    assert stand_in.test is True and stand_in.platform is LINUX and stand_in.public_key == key.public
+    assert stand_in.test is True and stand_in.platform is LINUX and stand_in.public_keys == (key.public,)
     # A packaged build reads neither variable, on either platform.
     monkeypatch.setattr(client_feed, '_frozen', lambda: True)
+    monkeypatch.setattr(sys, '_MEIPASS', str(APP), raising=False)  # where a packaged build keeps its keys
     for platform in (WINDOWS, LINUX):
         packaged = client_feed.source(env, platform=platform)
         assert packaged.test is False and packaged.feed_url == platform.feed_url
-        assert packaged.public_key == client_feed.production_source(platform).public_key
+        assert packaged.public_keys == client_feed.production_source(platform).public_keys
     # Asked for this computer's, it answers for this computer.
     monkeypatch.setattr(platforms, 'host', lambda: LINUX)
     assert client_feed.source({}).feed_url == LINUX.feed_url and client_feed.production_source().platform is LINUX
@@ -510,13 +508,9 @@ def test_a_linux_client_folder_is_verified_by_its_own_names(linux, tmp_path, mon
     use_installed_client(monkeypatch, folder)
     checked = client.check_folder(str(folder), release=True)
     assert checked == folder.resolve() and linux == [folder.resolve() / 'melee_source']
-    assert client.executable(checked, 'source') == checked / 'melee_source'
+    assert client.executable(checked) == checked / 'melee_source'
     described = client.status()
     assert described['valid'] is True and described['version'] == '0.1.1' and described['playback'] is True
-    assert described['engines'] == {'source': True, 'compat': False}
-    with pytest.raises(client.ClientError) as none:
-        client.executable(checked, 'compat')
-    assert str(none.value) == client.NO_COMPAT_ENGINE
     # A Windows client folder is not a Linux one, and the sentence names the Linux files.
     windows = tmp_path / 'windows'
     windows.mkdir()
@@ -625,14 +619,15 @@ def command_for(platform, folder, tmp_path, **kw):
         play_root=tmp_path / 'play', data_dir=tmp_path / 'play' / 'data' / 'retail', platform=platform, **kw)
 
 
-def test_linux_starts_the_program_itself_with_every_place_named(tmp_path):
+def test_linux_starts_the_program_itself_with_every_place_named(tmp_path, monkeypatch):
+    monkeypatch.setenv('NUCLEUS_UNLOCKED_FIGHTERS', '1')
     lin = linux_client(tmp_path / 'linux')
     win = tmp_path / 'windows'
     win.mkdir()
     (win / 'melee_source.exe').write_bytes(b'MZ')
-    slippi, replays = tmp_path / 'SlippiOnline' / 'Slippi', tmp_path / 'Slippi'
-    linux_cmd = command_for(LINUX, lin, tmp_path, slippi_user_dir=slippi, replay_dir=replays)
-    windows_cmd = command_for(WINDOWS, win, tmp_path, slippi_user_dir=slippi, replay_dir=replays)
+    slippi, replays = tmp_path / 'play' / 'accounts' / 'launcher', tmp_path / 'Slippi'
+    linux_cmd = command_for(LINUX, lin, tmp_path, user_dir=slippi, replay_dir=replays)
+    windows_cmd = command_for(WINDOWS, win, tmp_path, user_dir=slippi, replay_dir=replays)
     assert linux_cmd.args[0] == str(lin / 'melee_source')
     assert Path(linux_cmd.args[0]).name not in ('Nucleus.sh', 'melee_source.exe')
     play, data = tmp_path / 'play', tmp_path / 'play' / 'data' / 'retail'
@@ -646,13 +641,13 @@ def test_linux_starts_the_program_itself_with_every_place_named(tmp_path):
         '--replay-dir', str(replays),
         '--log-file', str(data / 'melee_port.log'),
         '--shader-cache', str(play / shelf.SHADER_CACHE_DIR),
-        '--fighters-dir', 'none', '--no-remember-iso', '--no-dialogs']
+        '--fighters-dir', str(play / 'Fighters'), '--no-remember-iso', '--no-dialogs']
     # The same options in the same order as Windows: only the program and its Sys folder differ.
     assert [a for a in linux_cmd.args[1:] if a != str(lin / 'Sys')] == \
            [a for a in windows_cmd.args[1:] if a != str(win / 'Sys')]
     # Nothing the game writes is inside the client folder (a versions/ folder is replaced by an update).
     writes = ('--settings-path', '--user-dir', '--sysgen-data-dir', '--card-dir', '--replay-dir', '--log-file',
-              '--shader-cache')
+              '--shader-cache', '--fighters-dir')
     for option in writes:
         place = Path(linux_cmd.args[linux_cmd.args.index(option) + 1])
         assert lin not in place.parents and place != lin, option
@@ -676,18 +671,23 @@ def test_the_other_linux_windows_use_the_program_too(tmp_path):
 
 
 def test_plan_on_linux_reads_the_installed_program(linux, monkeypatch, tmp_path):
+    monkeypatch.setenv('NUCLEUS_UNLOCKED_FIGHTERS', '1')
     folder = linux_client(tmp_path / 'client')
     use_installed_client(monkeypatch, folder)
     iso = tmp_path / 'melee.iso'
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
-    monkeypatch.setattr(launch, 'slippi_folders', lambda: (str(tmp_path / 'SlippiOnline' / 'Slippi'), None))
+    slippi = tmp_path / 'SlippiOnline' / 'Slippi'
+    slippi.mkdir(parents=True)
+    (slippi / 'user.json').write_text('{"uid":"fixture","playKey":"fixture","connectCode":"FOX#123"}')
+    monkeypatch.setattr(launch, 'slippi_folders', lambda: (str(slippi), None))
     monkeypatch.setattr(launch, 'tracker_replay_folder', lambda: None)
     cmd = launch.plan(shelf.get('retail'))
     assert cmd.args[0] == str(folder.resolve() / 'melee_source')
-    assert cmd.args[cmd.args.index('--user-dir') + 1] == str(tmp_path / 'SlippiOnline' / 'Slippi')
+    assert cmd.args[cmd.args.index('--user-dir') + 1] == str(shelf.play_root() / 'accounts' / 'launcher')
     assert cmd.args[cmd.args.index('--sys-dir') + 1] == str(folder.resolve() / 'Sys')
-    assert '--no-dialogs' in cmd.args and cmd.args[cmd.args.index('--fighters-dir') + 1] == 'none'
+    assert '--no-dialogs' in cmd.args
+    assert cmd.args[cmd.args.index('--fighters-dir') + 1] == str(shelf.play_root() / 'Fighters')
     vanilla = launch.plan(shelf.get('vanilla'))
     assert vanilla.args[-1] == '--vanilla-only'
     assert Path(vanilla.args[vanilla.args.index('--user-dir') + 1]).is_relative_to(shelf.play_root())
@@ -765,11 +765,22 @@ def test_an_end_without_an_exit_code_is_read_from_the_crash_file(tmp_path, monke
 
 # --------------------------------------------------------------------------- the player's Slippi folders
 
-def test_where_the_slippi_account_is_looked_for():
+def test_where_the_slippi_account_is_looked_for_on_windows(tmp_path):
+    launcher = tmp_path / 'Slippi Launcher'
+    stable, beta = (launcher / build / 'User' / 'Slippi' for build in ('netplay', 'netplay-beta'))
+    for folder in (stable, beta):
+        folder.mkdir(parents=True)
+    (beta / 'user.json').write_text('{}', encoding='utf-8')
+
+    candidates = launch.slippi_user_dir_candidates(WINDOWS, home=str(tmp_path), env={}, launcher=str(launcher))
+    assert candidates == [str(stable), str(beta)]
+    assert launch.pick_slippi_user_dir(candidates) == str(beta)
+    (stable / 'user.json').write_text('{}', encoding='utf-8')
+    assert launch.pick_slippi_user_dir(candidates) == str(stable)
+
+
+def test_where_the_slippi_account_is_looked_for_on_linux():
     j = os.path.join
-    windows = launch.slippi_user_dir_candidates(WINDOWS, home='C:/Users/me', env={},
-                                                launcher=j('C:/Users/me/AppData/Roaming', 'Slippi Launcher'))
-    assert windows == [j('C:/Users/me/AppData/Roaming', 'Slippi Launcher', 'netplay', 'User', 'Slippi')]
     home = '/home/me'
     found = launch.slippi_user_dir_candidates(LINUX, home=home, env={}, launcher=j(home, '.config', 'Slippi Launcher'))
     assert found[:4] == [
@@ -812,29 +823,8 @@ def test_slippi_folders_on_linux_finds_slippi_dolphins_own_folder(monkeypatch, t
     monkeypatch.setattr(boot, 'launcher_dir', lambda *parts: os.path.join(str(home), '.config', 'Slippi Launcher', *parts))
     monkeypatch.setattr(launch, 'tracker_replay_folder', lambda: str(home / 'Slippi'))
     assert launch.slippi_folders(LINUX) == (str(account), str(home / 'Slippi'))
-    # Windows looks only under the Launcher's netplay folder, as before.
+    # Windows looks only under the Launcher's install folders.
     assert launch.slippi_folders(WINDOWS) == (None, str(home / 'Slippi'))
-
-
-# --------------------------------------------------------------------------- added games
-
-def test_an_added_game_that_needs_code_cannot_start_on_linux(monkeypatch, tmp_path):
-    entry = {'id': 'g1', 'name': 'Mod', 'disc': {'kind': 'owned'}, 'options': {'engine': 'auto'},
-             'fighters': [{'name': 'Wolf', 'file': 'PlWf.dat', 'code': routing.CODE_OWN}]}
-    plugins = tmp_path / 'fighters'
-    plugins.mkdir()
-    (plugins / routing.plugin_name('Wolf')).write_bytes(b'MZ a Windows plugin')
-    monkeypatch.setattr(routing, 'own_fighters', lambda e: plugins)
-    monkeypatch.setattr(client, 'known_facts', lambda folder: None)
-    # Windows: its plugin covers it. Linux loads no plugins and has no compatibility engine.
-    assert routing.effective_engine(entry, None, platform=WINDOWS) == (shelf.ENGINE_SOURCE, None)
-    assert routing.effective_engine(entry, None, platform=LINUX) == (shelf.ENGINE_COMPAT, client.NO_COMPAT_ENGINE)
-    clone = {**entry, 'fighters': [{'name': 'Dr. Luigi', 'file': 'PlDl.dat', 'code': routing.CODE_NONE}]}
-    assert routing.effective_engine(clone, None, platform=LINUX) == (shelf.ENGINE_SOURCE, None)
-    assert routing.effective_engine(ENTRY, None, platform=LINUX) == (shelf.ENGINE_SOURCE, None)
-    with pytest.raises(client.ClientError) as refused:
-        client.executable(tmp_path, shelf.ENGINE_COMPAT, platform=LINUX)
-    assert 'Play it in Dolphin' in str(refused.value)
 
 
 # --------------------------------------------------------------------------- install and update, end to end
@@ -867,7 +857,7 @@ def linux_site(linux, tmp_path, monkeypatch):
     key = Key()
     site = LinuxServer(key)
     real = client_feed.production_source
-    monkeypatch.setattr(client_feed, 'production_source', lambda platform=None: replace(real(platform), public_key=key.public))
+    monkeypatch.setattr(client_feed, 'production_source', lambda platform=None: replace(real(platform), public_keys=(key.public,)))
     monkeypatch.setattr(managed, 'make_fetcher',
                         lambda src, **options: client_feed.Fetcher(src, session=site.session, **options))
     # The program answers with the version of the folder it is in.
@@ -1145,5 +1135,6 @@ def test_each_platforms_client_is_published_to_its_own_folder():
         sys.path.pop(0)
     assert release_to_r2.CLIENT_PREFIX == release_to_r2.client_prefix() == 'client/windows'
     assert release_to_r2.client_prefix('linux') == 'client/linux'
+    assert release_to_r2.client_prefix('mac') == 'client/mac'
     with pytest.raises(SystemExit):
-        release_to_r2.client_prefix('mac')
+        release_to_r2.client_prefix('unsupported')

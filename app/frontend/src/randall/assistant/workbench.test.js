@@ -516,3 +516,20 @@ test('an import is titled by the file the user attached until it saves, then by 
   assert.deepEqual(state.gallery, [])
   assert.deepEqual(tabIds(state), ['3d'])
 })
+
+// Issue 110: a repeated retexture step was stored with the tool journal's summary as its result, `files` among it
+// as the words "1 item(s)"; reading that as a list threw, and the throw blanked the whole window.
+test('a result whose files are not a list is read as having none', () => {
+  const opened = tool('skin_lab_open', { session_id: 's1', source_file_id: 'src', skin_target: { character: 'Jigglypuff' },
+    files: [png('render')] })
+  const applied = tool('skin_lab', { session_id: 's1', files: [png('edited')], skin_target: { character: 'Jigglypuff' },
+    checkpoint_file: dat('cp1') }, { arguments: { session_id: 's1', action: 'apply' } })
+  const replay = tool('skin_lab', { session_id: 's1', action: 'apply', files: '1 item(s)',
+    checkpoint_file: `sha256:${'1'.repeat(64)}`, skin_target: `sha256:${'2'.repeat(64)}`, viewer_update: 'sha256:x' },
+  { arguments: { session_id: 's1', action: 'apply' }, reused_operation: true })
+  const vanilla = tool('open_vanilla_file', { character: 'Jigglypuff', color: 'Bu', files: '2 item(s)' })
+  let state
+  assert.doesNotThrow(() => { state = workbenchState([turn(vanilla, opened, applied, replay)]) })
+  assert.equal(state.model.fileId, 'cp1')
+  assert.deepEqual(state.gallery.map(item => item.key), ['render', 'edited'])
+})

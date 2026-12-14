@@ -14,7 +14,7 @@ app opens the paths it stores, and opening one on a stranger's server hands it t
 * :func:`merge_into` adds a backup's Tracker data to this computer's store for a merge restore.
 
 Sanitizing drops every trigger, view and virtual table (a trigger could rewrite the token the app stores later),
-the cloud ledgers (:data:`SYNC_TABLES`), and rebuilds ``kv`` with the app's own definition
+the cloud ledgers and Combo Video render bookkeeping (:data:`EXCLUDED_TABLES`), and rebuilds ``kv`` with the app's own definition
 without :data:`LOCAL_KV_KEYS`; then VACUUM, so no deleted row is left in a free page. A store a backup brought
 also loses every row that names a network path, and every Combo Video song whose file name is not one the app
 makes (:func:`_drop_foreign_paths`). The app installs its own game delete guard after sanitizing.
@@ -50,6 +50,7 @@ def install_game_delete_guard(conn):
 SECRET_KV_KEYS = (
     'vault_app_token',   # tracker/cloud/vault_jobs.TOKEN_KEY: the Patreon app token, the key to the cloud library
     'friends_session',   # shared/account/session.SESSION_KEY: the Discord sign-in (Supabase access + refresh token)
+    'luckystats_account',  # tracker/routes/luckystats.ACCOUNT_KEY: the Lucky Stats API key and profile pick
 )
 #: Kept per sign-in beside it, so they follow it the same way.
 ACCOUNT_KV_KEYS = (
@@ -66,6 +67,9 @@ SYNC_KV_KEYS = ('vault_last_sync_at', 'combos_wire_refresh', 'combos_wire_refres
                 'vault_codes_removed', 'vault_raw_retry_after')
 SYNC_TABLES = ('vault_objects', 'vault_upload_history', 'vault_shared_links',
                'vault_raw', 'vault_raw_conv', 'vault_raw_combos')
+#: Render records and last failure messages are derived from rendering a saved Combo Video clip.
+#: The Combo Video store recreates these tables empty when a restored project is opened.
+EXCLUDED_TABLES = (*SYNC_TABLES, 'cv_clip_renders', 'cv_clip_render_failures')
 #: Folders on this computer (storage_relocation.TRACKER_PATH_KEYS, which a data-folder move rewrites): they mean
 #: nothing on another PC, and one from a crafted backup could name a stranger's server.
 PATH_KV_KEYS = ('replay_root_override', 'replay_folders', 'replay_scan_empty', 'recording_dir')
@@ -170,7 +174,7 @@ def _sanitize(path, incoming=False):
                     "SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view') "
                     "OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%')").fetchall():
                 conn.execute(f'DROP {"TABLE" if kind == "table" else kind.upper()} IF EXISTS {_ident(name)}')
-            for table in SYNC_TABLES:
+            for table in EXCLUDED_TABLES:
                 conn.execute(f'DROP TABLE IF EXISTS {_ident(table)}')
             _rebuild_kv(conn)
             if incoming:
@@ -258,8 +262,8 @@ def _verify_sanitized(conn, incoming=False):
     kinds = {kind for (kind,) in conn.execute('SELECT DISTINCT type FROM sqlite_master')}
     left = conn.execute(f'SELECT count(*) FROM kv WHERE lower(key) IN ({_marks(LOCAL_KV_KEYS)})',
                         LOCAL_KV_KEYS).fetchone()[0]
-    if left or kinds & {'trigger', 'view'} or _tables(conn) & set(SYNC_TABLES):
-        raise TrackerStoreError('Tracker data copy still holds account state')
+    if left or kinds & {'trigger', 'view'} or _tables(conn) & set(EXCLUDED_TABLES):
+        raise TrackerStoreError('Tracker data copy still holds excluded data or schema')
     if incoming and _foreign_rows(conn):
         raise TrackerStoreError('Tracker data copy still names a network path')
 

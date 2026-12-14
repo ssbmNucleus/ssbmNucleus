@@ -84,7 +84,7 @@ export default function CharactersGrid({ characters, allCharacters, isLoading, o
               </div>
             </div>
             <p className="skin-count">
-              <span>{customCharacterCount}</span> character{customCharacterCount !== 1 ? 's' : ''}
+              <span>Custom Characters</span> ({customCharacterCount})
             </p>
           </div>
           )}

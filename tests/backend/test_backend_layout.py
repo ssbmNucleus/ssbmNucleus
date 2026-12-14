@@ -7,7 +7,7 @@ because a move silently re-points them (character_detector's UTILITY_DIR did
 exactly that during the cleanup and no other test noticed).
 """
 from tests.gated import present
-from tests.paths import BACKEND
+from tests.paths import APP, BACKEND
 from pathlib import Path
 import subprocess
 import sys
@@ -101,9 +101,8 @@ def test_randall_assistant_holds_the_chat_only():
 
 def test_character_detector_utility_dir_resolves():
     from vault.importing import character_detector
-    from core.config import PROJECT_ROOT
-    assert character_detector.SCRIPT_DIR == PROJECT_ROOT
-    assert character_detector.UTILITY_DIR == PROJECT_ROOT / "utility" / "tools" / "processor"
+    assert character_detector.SCRIPT_DIR == APP
+    assert character_detector.UTILITY_DIR == APP / "utility" / "tools" / "processor"
     assert character_detector.UTILITY_DIR.is_dir()
 
 

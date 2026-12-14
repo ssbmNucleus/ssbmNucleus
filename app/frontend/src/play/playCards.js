@@ -38,7 +38,7 @@ export const TARGET_LABELS = { mu: 'Melee Unlocked', dolphin: 'Dolphin' }
 // Unlocked folder's client with everything it has. 'vanilla' is the same client with --vanilla-only.
 export const NUCLEUS_ID = 'retail'
 // What a card says where there is no game client (macOS): the backend's play/platforms.py sentence.
-export const UNSUPPORTED_PLATFORM = 'Nucleus Unlocked runs on Windows and Linux only for now.'
+export const UNSUPPORTED_PLATFORM = 'Nucleus Unlocked runs on Windows, Linux, and Apple silicon Macs with macOS 15 or later.'
 export const VANILLA_ID = 'vanilla'
 
 // The Nucleus game with Dolphin chosen boots the user's own disc in their Slippi Dolphin, nothing more.
@@ -84,8 +84,7 @@ export const NEEDS_DOLPHIN = 'Playing in Dolphin needs your Slippi Dolphin folde
 
 export function pickTarget(entry, target) {
   const targets = entry?.targets || {}
-  // The two built-in cards have no chooser (EntryActions TargetChooser): they start the Nucleus
-  // client, whatever was remembered from when they had one.
+  // The built-in cards prefer the Nucleus client regardless of the last target.
   const wanted = isBuiltin(entry) ? [] : [target, entry?.lastTarget, entry?.defaultTarget]
   for (const choice of [...wanted, 'mu', 'dolphin']) {
     if (choice && targets[choice]) return choice
@@ -303,13 +302,6 @@ export function cardState({ entry, env = {}, active = null, last = null, target 
   if (!info?.available) {
     return out('unavailable', 'Play', info?.reason || 'This game cannot be played there.', false)
   }
-  if (chosen === 'mu') {
-    if (!isBuiltin(entry) && entry.engine === 'compat' && client.engines && !client.engines.compat) {
-      return out('unavailable', 'Play',
-        'This game needs the compatibility engine (melee_port.exe), and your client does not have it. '
-        + 'Play it in Dolphin, or choose the Source Port in its menu.', false)
-    }
-  }
   if (chosen === 'dolphin' && !slippiPath) {
     if (env.setup?.slippi) return out('needs-dolphin', 'Checking...', 'Checking your Slippi Dolphin folder...', false)
     return out('needs-dolphin', 'Set up Dolphin', NEEDS_DOLPHIN, false, { action: 'slippi' })
@@ -373,13 +365,6 @@ export function addingCard(job) {
 export function replacedEntry(job) {
   return job?.status === 'done' && job.result?.replaced && typeof job.result.entryId === 'string'
     ? job.result.entryId : null
-}
-
-/** The engine line on a card, when it is worth one ('Runs on the compatibility engine...'). */
-export function engineNote(entry) {
-  // The built-in games always run on the Source Port (play/launch.py): no engine line, no choice.
-  if (isBuiltin(entry) || entry?.engine !== 'compat') return null
-  return entry.engineReason || 'Runs on the compatibility engine (slower).'
 }
 
 // ── "Send crash report" on a crashed card (play/crash_report.py, usePlayCrashReport.js) ──

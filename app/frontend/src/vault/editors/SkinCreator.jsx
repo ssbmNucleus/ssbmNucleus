@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { usePanelResize } from '../../shared/hooks/usePanelResize'
 import { playSound } from '../../shared/audio/sounds'
 import { appConfirm } from '../../shared/ui/appDialogs'
@@ -44,7 +44,44 @@ import './LayersPanel.css'
 import { useContext } from 'react'
 import { EditorContext } from '../../shared/lib/EditorContext'
 
-export default function SkinCreator({
+import { CHAR_PREFIXES } from '../characters/poses/animData'
+
+const ModelEditor = lazy(() => import('./ModelEditor'))
+
+export function supportsSkinModel(fighter) {
+  return Object.hasOwn(CHAR_PREFIXES, fighter)
+}
+
+// Each editor starts from the saved costume. Mount just one so the native
+// paint viewer and keyboard handlers are released before a model session.
+export default function SkinCreator(props) {
+  const { initialCostume, selectedCharacter, isOpen, onSkinCreatorChange } = props
+  const character = initialCostume?.character || selectedCharacter
+  const supported = initialCostume?.id && !initialCostume.stageCode && supportsSkinModel(character)
+  const [tab, setTab] = useState(null)
+  const modelOpen = isOpen && supported && (tab ?? initialCostume.initialTab) === 'model'
+  useEffect(() => {
+    if (!isOpen) setTab(null)
+    if (!modelOpen) return
+    onSkinCreatorChange?.(true)
+    return () => onSkinCreatorChange?.(false)
+  }, [isOpen, modelOpen, onSkinCreatorChange])
+
+  if (!modelOpen) {
+    return <PaintEditor {...props} onModel={supported ? () => setTab('model') : null} />
+  }
+  const desktop = !!window.electron?.viewerStart
+  return (
+    <Suspense fallback={<div className="skin-creator-overlay">Opening model…</div>}>
+      <ModelEditor character={character} skinId={initialCostume.id} key={initialCostume.id}
+        onPaint={desktop ? () => setTab('paint') : null} canReview={desktop}
+        onClose={props.onClose} onRefresh={props.onRefresh} />
+    </Suspense>
+  )
+}
+
+function PaintEditor({
+  onModel,
   isOpen,
   onClose,
   selectedCharacter,
@@ -85,6 +122,8 @@ export default function SkinCreator({
   const [editedTextures, setEditedTextures] = useState({}) // { [index]: dataUrl }
   const editedTexturesRef = useRef({}) // Ref for interval callback access
   const [isDirty, setIsDirty] = useState(false)
+  const [skinEdit, setSkinEdit] = useState(null)
+  const [savedOver, setSavedOver] = useState(false)
   const [showSaveModal, setShowSaveModal] = useState(false)
   const [skinName, setSkinName] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -458,6 +497,7 @@ export default function SkinCreator({
   // Handle initialCostume for "edit from vault" flow
   useEffect(() => {
     if (isOpen && initialCostume) {
+      setSkinEdit(null)
       startSkinCreatorFromVault(initialCostume)
     }
   }, [isOpen, initialCostume])
@@ -507,7 +547,7 @@ export default function SkinCreator({
     pairLoadRef, restorePaintEdits, paintPairRef, setPaintMembers, sourceRequestRef,
     setSkinCreatorLoading, setSelectedVanillaCostume, hasElectron, selectedCharacter, resolveViewerPose,
     initialCostume, updateEditedTextures, setAdoptedRevision, setPendingCheckpoint, stageWorkspaceRef,
-    setTextureModels,
+    setTextureModels, setSkinEdit,
   })
 
   // Close and cleanup
@@ -559,6 +599,8 @@ export default function SkinCreator({
     setSkinCreatorStep('select')
     setVanillaCostumes([])
     setSelectedVanillaCostume(null)
+    setSkinEdit(null)
+    setShowSaveModal(false)
     setSkinCreatorError(null)
     setModelTextures([])
     setTextureModels(null)
@@ -703,6 +745,7 @@ export default function SkinCreator({
     selectionRevisionRef, setIsSaving, palette, isStage, streamCanvasRef,
     stageWorkspaceRef, setIsDirty, onRefresh, initialCostume, sourceDatNameRef,
     selectedVanillaCostume, selectedPoseName, viewerWs,
+    skinEdit, setSkinEdit, setSavedOver, closeSkinCreator,
   })
 
   if (!isOpen) return null
@@ -714,6 +757,7 @@ export default function SkinCreator({
           {/* Header - only shown in edit step */}
           {skinCreatorStep === 'edit' && (
             <SkinCreatorHeader
+              onModel={assistantConnected ? null : onModel}
               title={isStage ? "Stage Creator" : "Skin Creator"}
               assistantAction={assistantConnected ? <button type="button" onClick={assistantEditor.showSidebar}>Randall</button> : null}
               selectedCharacter={selectedCharacter}
@@ -920,6 +964,9 @@ export default function SkinCreator({
           setSkinName={setSkinName}
           isSaving={isSaving}
           saveError={saveError}
+          skinEdit={skinEdit}
+          isDirty={isDirty}
+          savedOver={savedOver}
           onSave={handleSaveToVault}
           onClose={() => setShowSaveModal(false)}
         />

@@ -39,21 +39,6 @@ def decode(forward, reverse, count):
         native_accepted=False)
 
 
-def from_editor_json(value):
-    if set(value)-set(SLOTS)-{'boneCount','trimmedSize'} or set(SLOTS)-set(value):
-        raise ValueError('Complete recognized editor lookup fields required')
-    count=value['boneCount'];count_check(count)
-    forward=[value[name] for name in SLOTS]
-    if any(type(j) is not int or not (0<=j<count or j==255) for j in forward):
-        raise ValueError('Invalid editor joint index')
-    reverse=[255]*count
-    for slot,joint in enumerate(forward):
-        if joint!=255:reverse[joint]=slot
-    result=decode(forward,reverse,count)
-    result['scope']='Editor JSON projected through HSDRaw last-slot-wins behavior; compare exported and live tables separately.'
-    return result
-
-
 def from_plco(payload, fighter_kind):
     """Read a selected exported ftLoadCommonData table through DAT relocations.
 

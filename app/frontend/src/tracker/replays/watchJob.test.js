@@ -22,6 +22,14 @@ test('a running watch shows its step, capture session and options', () => {
   assert.equal(view.last_recording, 'a.mp4')
 })
 
+test('only a running plain watch has a seek bar', () => {
+  const extra = { phase: 'playing', seekable: true }
+  assert.equal(watchView(watch({ id: 'w1', status: 'running', extra })).seekable, true)
+  assert.equal(watchView(watch({ id: 'w1', status: 'done', extra })).seekable, false)
+  assert.equal(watchView(watch({ id: 'w1', status: 'running', extra: { phase: 'playing' } })).seekable, false)
+  assert.equal(STARTING.seekable, false)
+})
+
 test('an ended watch shows its status and result, and no capture', () => {
   const view = watchView(watch({
     id: 'w1', status: 'done', extra: { phase: 'cleaning', capture_session_id: 's1' },

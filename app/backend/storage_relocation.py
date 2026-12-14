@@ -18,12 +18,14 @@ import sys
 import time
 import uuid
 
-from storage_data_lock import LOCK_FILENAME, acquire_data_root_lock
+from storage_data_lock import DataRootBusyError, LOCK_FILENAME, acquire_data_root_lock
 
 
 SQLITE_HEADER = b'SQLite format 3\0'
 DB_SUFFIXES = {'.db', '.sqlite', '.sqlite3'}
 SCRATCH_NAME = 'scratch'
+LOCATION_MARKER = '.nucleus-data-location.json'
+INCOMPLETE_MARKER = '.nucleus-move-incomplete'
 # Regenerable trees that are not moved: the model import tools are a download the app can repeat (Settings), and on
 # macOS and Linux they hold symlinks, which this worker refuses. The new root simply has none until downloaded again.
 REGENERABLE = {('tools', 'model-import')}
@@ -77,7 +79,7 @@ def _inventory(root):
         for child in sorted(folder.iterdir()):
             _no_links(child)
             rel = child.relative_to(root)
-            if rel.parts == (LOCK_FILENAME,):
+            if rel.parts in ((LOCK_FILENAME,), (LOCATION_MARKER,)):
                 continue
             if rel.parts == (SCRATCH_NAME,):
                 if not child.is_dir():
@@ -281,6 +283,8 @@ def _preflight(source, stage, target):
         raise RelocationError('A drive root cannot be used as a data folder.')
     if not source.is_dir():
         raise RelocationError('The current data drive or folder is unavailable.')
+    if source.name.lower().startswith('.nucleus-move-') or (source / INCOMPLETE_MARKER).exists():
+        raise RelocationError('This folder is an unfinished Nucleus data move. Use your original data folder.')
     # Fail closed if a direct caller accidentally supplies this source checkout.
     if any((source / marker).exists() for marker in ('.git', 'backend', 'frontend', 'package.json')):
         raise RelocationError('Moving a development/source checkout is not supported.')
@@ -349,6 +353,10 @@ def _relocate_locked(source, stage, target, emit, await_activation):
 
         _no_links(stage.parent)
         stage.mkdir()
+        # Keep this marker even if copying fails or the stage is renamed. Only
+        # the Electron owner publishes an identity after receiving 'verified'.
+        with (stage / INCOMPLETE_MARKER).open('xb') as marker:
+            os.fsync(marker.fileno())
         for rel in sorted(directories, key=lambda p: (len(p.parts), str(p))):
             (stage / rel).mkdir()
         (stage / SCRATCH_NAME).mkdir()
@@ -405,12 +413,27 @@ def _await_activation():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', required=True)
-    parser.add_argument('--stage', required=True)
-    parser.add_argument('--target', required=True)
+    parser.add_argument('--lease-root', help='Take the exclusive data-root lease until stdin closes.')
+    parser.add_argument('--source')
+    parser.add_argument('--stage')
+    parser.add_argument('--target')
     parser.add_argument('--await-activation', action='store_true',
                         help='Hold all source locks after verified until stdin activate or abort/EOF.')
     args = parser.parse_args(argv)
+    if args.lease_root:
+        try:
+            with acquire_data_root_lock(_absolute(args.lease_root)):
+                _emit({'phase': 'leased'})
+                sys.stdin.readline()
+            return 0
+        except DataRootBusyError:
+            _emit({'phase': 'error', 'error': 'Close other Nucleus windows and tools, then try again.'})
+            return 1
+        except (OSError, ValueError, RelocationError):
+            _emit({'phase': 'error', 'error': 'Could not get write access to the selected data folder.'})
+            return 1
+    if not all((args.source, args.stage, args.target)):
+        parser.error('a move requires --source, --stage and --target')
     try:
         relocate(args.source, args.stage, args.target,
                  await_activation=_await_activation if args.await_activation else None)

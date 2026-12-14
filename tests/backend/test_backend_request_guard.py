@@ -49,12 +49,46 @@ def test_databases_are_never_served(client):
         assert client.get(path, query_string={'_nucleus_token': TOKEN}).status_code == 404, path
 
 
-def test_non_media_files_need_the_token(client):
+def test_non_image_storage_files_are_refused_even_with_the_token(client):
     assert client.get('/storage/metadata.json').status_code == 401
     assert client.get('/storage/metadata.json', query_string={'_nucleus_token': 'wrong'}).status_code == 401
-    ok = client.get('/storage/metadata.json', headers={'X-Nucleus-Token': TOKEN})
-    assert ok.status_code == 200 and ok.data == b'{"characters": {}}'
-    assert client.get('/storage/metadata.json', query_string={'_nucleus_token': TOKEN}).status_code == 200
+    assert client.get('/storage/metadata.json', headers={'X-Nucleus-Token': TOKEN}).status_code == 404
+    assert client.get('/storage/metadata.json', query_string={'_nucleus_token': TOKEN}).status_code == 404
+
+
+@pytest.mark.parametrize('name, mime', [
+    ('skin_csp.png', 'image/png'), ('screenshot.JPG', 'image/jpeg'), ('screenshot.jpeg', 'image/jpeg'),
+    ('screenshot.gif', 'image/gif'), ('screenshot.webp', 'image/webp'), ('screenshot.bmp', 'image/bmp'),
+    ('nucleome.db', None), ('vault.DB', None), ('vault.db3', None), ('vault.sqlite', None),
+    ('vault.sqlite3', None), ('vault.sqliteBackup', None), ('vault.sqlite3-wal.png', None),
+    ('vault.db-wal', None), ('vault.db-shm', None), ('vault.db-journal', None),
+    ('account.json', None), ('.env', None), ('patreon.token', None), ('private.pem', None),
+    ('skin.zip', None), ('pose.yml', None), ('style.svg', None), ('track.wav', None), ('clip.mp4', None),
+])
+def test_storage_route_allows_only_vault_images(name, mime, tmp_path, monkeypatch):
+    # Exercise the blueprint directly as well as the guarded app.
+    (tmp_path / name).write_bytes(PNG)
+    monkeypatch.setattr(assets, 'STORAGE_PATH', tmp_path)
+    app = Flask('storage-allowlist-test')
+    app.register_blueprint(assets.assets_bp)
+    response = app.test_client().get(f'/storage/{name}')
+    if mime:
+        assert response.status_code == 200 and response.mimetype == mime and response.data == PNG
+    else:
+        assert response.status_code == 404
+
+
+def test_storage_image_symlink_to_database_is_refused(tmp_path, monkeypatch):
+    database = tmp_path / 'vault.db'
+    database.write_bytes(b'synthetic database')
+    try:
+        (tmp_path / 'portrait.png').symlink_to(database)
+    except OSError as error:
+        pytest.skip(f'Cannot create a test symlink: {error}')
+    monkeypatch.setattr(assets, 'STORAGE_PATH', tmp_path)
+    app = Flask('storage-target-test')
+    app.register_blueprint(assets.assets_bp)
+    assert app.test_client().get('/storage/portrait.png').status_code == 404
 
 
 def test_media_loads_the_way_the_frontend_loads_it(client):

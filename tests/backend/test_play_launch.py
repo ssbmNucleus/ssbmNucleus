@@ -23,6 +23,7 @@ from tests.backend.test_play_shelf import fake_client, stub_release, use_install
 
 @pytest.fixture
 def play(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUCLEUS_UNLOCKED_FIGHTERS", "1")
     root = tmp_path / 'play'
     monkeypatch.setattr(shelf, 'play_root', lambda: root)
     monkeypatch.setattr(jobs, '_root_override', tmp_path / 'jobs')
@@ -42,20 +43,25 @@ def _cmd(game, play, entry, **kw):
 
 # --------------------------------------------------------------------------- command lines
 
-def test_the_melee_card_uses_the_slippi_folders(game, play):
+def test_the_melee_card_uses_a_play_profile_and_the_shared_replay_folder(game, play):
     entry = shelf.get('retail')
-    cmd = _cmd(game, play, entry, slippi_user_dir='C:/Slippi/netplay/User/Slippi', replay_dir='C:/Replays')
+    user_dir = play / 'accounts' / 'launcher'
+    cmd = _cmd(game, play, entry, user_dir=user_dir, replay_dir='C:/Replays')
     data = play / 'data' / 'retail'
     assert cmd.args == [
         str(game / 'melee_source.exe'), '--iso', str(Path('C:/Melee.iso')), '--threaded-renderer',
         '--settings-path', str(play / 'port-settings.ini'), '--sys-dir', str(game / 'Sys'),
-        '--user-dir', str(Path('C:/Slippi/netplay/User/Slippi')), '--sysgen-data-dir', str(data),
+        '--user-dir', str(user_dir), '--sysgen-data-dir', str(data),
         '--card-dir', str(data / 'User' / 'GC' / 'CardA'), '--replay-dir', str(Path('C:/Replays')),
         '--log-file', str(data / 'melee_port.log'), '--shader-cache', str(play / 'shadercache'),
-        '--fighters-dir', 'none', '--no-remember-iso', '--no-dialogs']
+        '--fighters-dir', str(play / 'Fighters'), '--no-remember-iso', '--no-dialogs']
+    # The game's Mods > Fighters installs there and makes the folder itself: Play does not.
+    assert play / 'Fighters' not in cmd.make_dirs and data / 'fighters' not in cmd.make_dirs
     assert cmd.cwd == data
     assert cmd.env_set == {} and 'MELEE_FIGHTER_PLUGINS' in cmd.env_unset
     assert cmd.console == data / 'melee_port_console.txt'
+    with pytest.raises(launch.PlayError, match='inside Play data'):
+        _cmd(game, play, entry, user_dir='C:/Slippi/netplay/User/Slippi')
     # The user's own Slippi folders are used, never made.
     assert Path('C:/Slippi/netplay/User/Slippi') not in cmd.make_dirs
 
@@ -78,63 +84,99 @@ def test_vanilla(game, play):
         '--card-dir', str(data / 'User' / 'GC' / 'CardA'), '--replay-dir', str(data / 'Replays'),
         '--log-file', str(data / 'melee_port.log'), '--shader-cache', str(play / 'shadercache'),
         '--fighters-dir', 'none', '--no-remember-iso', '--no-dialogs', '--vanilla-only']
-    # A built-in game never gets a fighters folder, whatever it is handed.
+    # Vanilla never gets a fighters folder and Nucleus Unlocked always its own, whatever they are handed.
     assert _cmd(game, play, shelf.get('vanilla'), fighters_dir=play / 'x').args[-5:-3] == ['--fighters-dir', 'none']
-    assert _cmd(game, play, shelf.get('retail'), fighters_dir=play / 'x').args[-4:-2] == ['--fighters-dir', 'none']
-    # Never with a mod disc.
-    with pytest.raises(launch.PlayError):
-        _cmd(game, play, shelf.get('vanilla'), entry_disc=Path('X:/mod.iso'))
+    assert _cmd(game, play, shelf.get('retail'), fighters_dir=play / 'x').args[-4:-2] == [
+        '--fighters-dir', str(play / 'Fighters')]
 
 
-def _owned(entry_id='0123456789ab', engine='source'):
-    return {'id': entry_id, 'name': 'PokeMelee', 'disc': {'kind': 'owned'}, 'engine': engine,
-            'targets': {'mu': {'available': True}}}
+def test_added_game_and_vanilla_ignore_shared_and_legacy_fighters(play, game, tmp_path, monkeypatch):
+    _ready(game, tmp_path, monkeypatch)
+    monkeypatch.setattr(launch, 'tracker_replay_folder', lambda: None)
+    old = play / 'data' / 'retail' / 'fighters'
+    old.mkdir(parents=True)
+    (old / 'earlier').mkdir()
+    (play / 'Fighters' / 'installed').mkdir(parents=True)
+    entry_id, folder = shelf.reserve()
+    added = {'id': entry_id, 'projectKey': entry_id}
+    for entry in (added, shelf.get('vanilla')):
+        args = launch.plan(entry).args
+        assert args[args.index('--fighters-dir') + 1] == 'none'
+    assert not (folder / 'fighters').exists()
+    assert (old / 'earlier').is_dir() and not (play / 'Fighters' / 'earlier').exists()
+    # An exported project can still bring its own roster.
+    (folder / 'fighters').mkdir()
+    args = launch.plan(added).args
+    assert args[args.index('--fighters-dir') + 1] == str(folder / 'fighters')
 
 
-def test_an_added_game_is_a_mod_disc(game, play):
-    entry = _owned()
-    games = play / 'games' / entry['id']
-    cmd = _cmd(game, play, entry, entry_disc=games / 'disc.iso', fighters_dir=games / 'fighters')
-    data = play / 'data' / entry['id']
-    assert cmd.args == [
-        str(game / 'melee_source.exe'), '--iso', str(Path('C:/Melee.iso')), '--mod-iso', str(games / 'disc.iso'),
-        '--threaded-renderer',
-        '--settings-path', str(play / 'port-settings.ini'), '--sys-dir', str(game / 'Sys'),
-        '--user-dir', str(data / 'User' / 'Slippi'), '--sysgen-data-dir', str(data),
-        '--card-dir', str(data / 'User' / 'GC' / 'Mods' / entry['id']), '--replay-dir', str(data / 'Replays'),
-        '--log-file', str(data / 'melee_port.log'), '--shader-cache', str(play / 'shadercache'),
-        '--fighters-dir', str(games / 'fighters'), '--no-remember-iso', '--no-dialogs']
-    # Its own fighters folder, named by the option; the environment variable is never set.
-    assert cmd.env_set == {} and 'MELEE_FIGHTER_PLUGINS' in cmd.env_unset
-    assert '--vanilla-only' not in cmd.args
-    # Without a folder of its own: no installed fighters and no plugins.
-    bare = _cmd(game, play, entry, entry_disc=games / 'disc.iso')
-    assert bare.args[bare.args.index('--fighters-dir') + 1] == 'none'
+def test_default_launch_ignores_existing_shared_project_and_legacy_fighters(play, game, tmp_path, monkeypatch):
+    monkeypatch.delenv('NUCLEUS_UNLOCKED_FIGHTERS')
+    _ready(game, tmp_path, monkeypatch)
+    monkeypatch.setattr(launch, 'slippi_folders', lambda: (None, None))
+    old = play / 'data' / 'retail' / 'fighters' / 'old.mufighter'
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b'old')
+    (play / 'Fighters').mkdir()
+    entry_id, folder = shelf.reserve()
+    (folder / 'fighters').mkdir()
+    for entry in (shelf.get('retail'), {'id': entry_id, 'projectKey': entry_id}):
+        cmd = launch.plan(entry)
+        assert cmd.args[cmd.args.index('--fighters-dir') + 1] == 'none'
+        assert 'MELEE_FIGHTER_PLUGINS' in cmd.env_unset
+    assert old.read_bytes() == b'old' and not list((play / 'Fighters').iterdir())
 
 
-def test_a_program_that_predates_the_launch_options_does_not_get_them(game, play):
-    entry = _owned(engine='compat')
-    games = play / 'games' / entry['id']
-    old = _cmd(game, play, entry, entry_disc=games / 'disc.iso', options=frozenset())
-    assert not {'--fighters-dir', '--no-remember-iso', '--no-dialogs'} & set(old.args)
-    assert client.launch_options(game / 'melee_port.exe') == frozenset()       # the stand-in names none
+def test_no_fighter_folder_until_first_install(play, game, tmp_path, monkeypatch):
+    _ready(game, tmp_path, monkeypatch)
+    monkeypatch.setattr(launch, 'slippi_folders', lambda: (None, None))
+    entry = shelf.get('retail')
+    launch.plan(entry)
+    assert not (play / 'Fighters').exists()
+    (play / 'data' / 'retail' / 'fighters').mkdir(parents=True)
+    launch.plan(entry)
+    assert not (play / 'Fighters').exists()
+
+
+def test_retail_launch_moves_whole_fighters_once_and_keeps_conflicts(play, game, tmp_path, monkeypatch, caplog):
+    _ready(game, tmp_path, monkeypatch)
+    monkeypatch.setattr(launch, 'slippi_folders', lambda: (None, None))
+    caplog.set_level('INFO')
+    old, new = play / 'data' / 'retail' / 'fighters', play / 'Fighters'
+    (old / 'first' / 'sounds').mkdir(parents=True)
+    (old / 'first' / 'sounds' / 'voice').write_bytes(b'voice')
+    (old / 'first.mufighter').write_bytes(b'plugin')
+    entry = shelf.get('retail')
+    args = launch.plan(entry).args
+    assert args[args.index('--fighters-dir') + 1] == str(new)
+    assert not list(old.iterdir())
+    assert (new / 'first' / 'sounds' / 'voice').read_bytes() == b'voice'
+    assert (new / 'first.mufighter').read_bytes() == b'plugin'
+    assert 'first.mufighter' in caplog.text
+
+    (old / 'first').mkdir()
+    (old / 'first' / 'other').write_bytes(b'old')
+    (old / 'first.mufighter').write_bytes(b'old plugin')
+    (old / 'second').mkdir()
+    caplog.clear()
+    for _ in range(2):
+        launch.plan(entry)
+        assert (new / 'second').is_dir() and not (old / 'second').exists()
+        assert (old / 'first' / 'other').read_bytes() == b'old'
+        assert not (new / 'first' / 'other').exists()
+        assert (new / 'first' / 'sounds' / 'voice').read_bytes() == b'voice'
+        assert (old / 'first.mufighter').read_bytes() == b'old plugin'
+        assert (new / 'first.mufighter').read_bytes() == b'plugin'
+    assert 'first.mufighter' in caplog.text
+
+
+def test_launch_options_are_only_passed_when_supported(game, play):
+    entry = shelf.get('retail')
     assert client.launch_options(game / 'melee_source.exe') == frozenset(client.LAUNCH_OPTIONS)
-    some = _cmd(game, play, entry, entry_disc=games / 'disc.iso', options=frozenset({'--no-dialogs'}))
+    old = _cmd(game, play, entry, options=frozenset())
+    assert not set(client.LAUNCH_OPTIONS) & set(old.args)
+    some = _cmd(game, play, entry, options=frozenset({'--no-dialogs'}))
     assert '--no-dialogs' in some.args and '--fighters-dir' not in some.args
-
-
-def test_an_added_game_on_the_compatibility_engine(game, play):
-    entry = _owned(engine='compat')
-    games = play / 'games' / entry['id']
-    cmd = _cmd(game, play, entry, entry_disc=games / 'disc.iso', fighters_dir=games / 'fighters')
-    assert cmd.args[:5] == [str(game / 'melee_port.exe'), '--iso', str(games / 'disc.iso'),
-                            '--mod-base-iso', str(Path('C:/Melee.iso'))]
-    assert '--mod-iso' not in cmd.args
-    assert cmd.args[cmd.args.index('--card-dir') + 1] == str(play / 'data' / entry['id'] / 'User' / 'GC' / 'Mods'
-                                                             / entry['id'])
-    (game / 'melee_port.exe').unlink()
-    with pytest.raises(client.ClientError):
-        _cmd(game, play, entry, entry_disc=games / 'disc.iso')
 
 
 def test_test_flags_go_last(game, play):
@@ -147,6 +189,9 @@ def test_the_settings_window(game, play):
     work = play / 'data' / '_settings'
     assert cmd.args == [str(game / 'melee_source.exe'), '--settings-window',
                         '--settings-path', str(play / 'port-settings.ini'), '--sys-dir', str(game / 'Sys'),
+                        '--user-dir', str(play / 'data' / 'retail' / 'User' / 'Slippi'),
+                        '--sysgen-data-dir', str(work), '--card-dir', str(work / 'User' / 'GC' / 'CardA'),
+                        '--replay-dir', str(work / 'Replays'), '--shader-cache', str(play / 'shadercache'),
                         '--log-file', str(work / 'melee_settings.log'), '--no-dialogs']
     assert cmd.cwd == work
     assert '_settings' not in {e['id'] for e in shelf.entries()}
@@ -188,7 +233,7 @@ def test_plan_says_what_is_missing(play, game, monkeypatch, tmp_path):
     assert cmd.args[0] == str(game / 'melee_source.exe') and cmd.args[-1] == '--vanilla-only'
     assert cmd.args[cmd.args.index('--fighters-dir') + 1] == 'none' and '--no-dialogs' in cmd.args
     monkeypatch.setattr(client, 'supported', lambda: False)
-    with pytest.raises(launch.PlayError, match='runs on Windows and Linux only'):
+    with pytest.raises(launch.PlayError, match='Apple silicon Macs with macOS 15 or later'):
         launch.plan(shelf.get('retail'))
 
 
@@ -202,6 +247,8 @@ def test_both_built_in_games_save_replays_where_tracker_looks(monkeypatch, play,
     iso.write_bytes(b'')
     monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
     tracker, account = tmp_path / 'Slippi Replays', tmp_path / 'netplay' / 'User' / 'Slippi'
+    account.mkdir(parents=True)
+    (account / 'user.json').write_text('{"uid":"fixture","playKey":"fixture","connectCode":"FOX#123"}')
     monkeypatch.setattr(launch, 'slippi_folders', lambda: (str(account), str(tracker)))
     monkeypatch.setattr(launch, 'tracker_replay_folder', lambda: str(tracker))
     nucleus, vanilla = launch.plan(shelf.get('retail')), launch.plan(shelf.get('vanilla'))
@@ -209,7 +256,7 @@ def test_both_built_in_games_save_replays_where_tracker_looks(monkeypatch, play,
         assert cmd.args[cmd.args.index('--replay-dir') + 1] == str(tracker)
         assert tracker not in cmd.make_dirs              # the user's folder is used, never made
     # Only Nucleus plays with the user's Slippi account; Vanilla keeps its own User/Slippi folder.
-    assert nucleus.args[nucleus.args.index('--user-dir') + 1] == str(account)
+    assert nucleus.args[nucleus.args.index('--user-dir') + 1] == str(play / 'accounts' / 'launcher')
     assert vanilla.args[vanilla.args.index('--user-dir') + 1] == str(play / 'data' / 'vanilla' / 'User' / 'Slippi')
     # With no Tracker folder each keeps its replays in its own folder.
     monkeypatch.setattr(launch, 'slippi_folders', lambda: (None, None))
@@ -427,10 +474,14 @@ STAND_IN = textwrap.dedent('''\
         time.sleep(0.2)
         sys.exit(0)
     if mode == 'then-fatal':
-        # Leave time for the watcher to enumerate processes after the parent exits, and to start
-        # waiting on this copy: one that ends first leaves no exit code to read. A busy machine
-        # takes seconds for that; the watcher's own poll and grace are unchanged.
-        time.sleep(5.0)
+        if os.name == 'nt':
+            deadline = time.monotonic() + 20
+            while not os.path.exists('watching-restart'):
+                if time.monotonic() >= deadline:
+                    sys.exit('The watcher did not attach to the restarted stand-in')
+                time.sleep(0.05)
+        else:
+            time.sleep(5.0)
         print('FATAL: the stage file is missing')
         open('melee_port_crash.txt', 'w').write('FATAL: the stage file is missing, version 1.0.6')
         sys.exit(70)
@@ -462,8 +513,26 @@ STAND_IN = textwrap.dedent('''\
 ''')
 
 
+def _synchronize_windows_restart(monkeypatch, work):
+    from _winapi import CloseHandle, OpenProcess, SYNCHRONIZE
+
+    wait = launch._wait_psutil
+
+    def wait_for_restart(process, should_stop, poll):
+        # Keep the process object alive between psutil's timed waits so Windows
+        # can still return the exit code if the stand-in exits between calls.
+        handle = OpenProcess(SYNCHRONIZE, False, process.pid)
+        try:
+            (work / 'watching-restart').touch()
+            return wait(process, should_stop, poll)
+        finally:
+            CloseHandle(handle)
+
+    monkeypatch.setattr(launch, '_wait_psutil', wait_for_restart)
+
+
 @pytest.fixture
-def stand_in(tmp_path, play):
+def stand_in(tmp_path, play, monkeypatch):
     # `play`: a session notes the running game in the Play folder (running.json); keep it in tmp_path.
     script = tmp_path / 'stand_in.py'
     script.write_text(STAND_IN, encoding='utf-8')
@@ -473,6 +542,8 @@ def stand_in(tmp_path, play):
     work = play / shelf.DATA_DIR / 'retail'
 
     def command(mode):
+        if mode == 'restart' and os.name == 'nt':
+            _synchronize_windows_restart(monkeypatch, work)
         return launch.LaunchCommand(args=[python, '-I', str(script), mode], cwd=work, make_dirs=(work,),
                                     console=work / 'melee_port_console.txt')
     return command
@@ -589,6 +660,20 @@ def test_the_game_is_started_without_nucleus_secrets(stand_in, monkeypatch):
     names = (command.cwd / 'env.txt').read_text().split('\n')
     assert 'PATH' in {n.upper() for n in names}
     assert not [n for n in names if n.upper().startswith('NUCLEUS_')]
+
+
+def test_a_compatible_game_gets_only_the_portrait_credentials(stand_in, monkeypatch):
+    from play import portrait_link
+
+    monkeypatch.setenv('NUCLEUS_BACKEND_TOKEN', 'secret-token')
+    monkeypatch.setenv('NUCLEUS_UI_APPROVAL_KEY', 'secret-key')
+    monkeypatch.setattr(client, 'mentions', lambda _exe, names: frozenset(names))
+    command = stand_in('env')
+    assert _session(command)['result']['outcome'] == 'quit'
+    names = (command.cwd / 'env.txt').read_text().split('\n')
+    assert {name for name in names if name.startswith('NUCLEUS_')} == {
+        portrait_link.PORT_ENV, portrait_link.TOKEN_ENV,
+    }
 
 
 def test_a_disc_that_fails_its_check_starts_nothing(stand_in):
@@ -710,7 +795,7 @@ def test_replays_need_a_folder_that_can_play_them(play, tmp_path, monkeypatch):
     monkeypatch.setattr(launch, 'recorded_iso', lambda: None)
     assert launch.replay_status()['reason'] == launch.NEEDS_ISO
     monkeypatch.setattr(launch, 'retail_iso', lambda: tmp_path / 'm.iso')
-    assert launch.replay_status() == {'available': True, 'reason': None}
+    assert launch.replay_status() == {'available': True, 'reason': None, 'replay_speeds': launch.REPLAY_SPEEDS}
     stub_release(monkeypatch, cpu_supported=False)
     (play / 'client-info.json').unlink()
     assert launch.replay_status() == {'available': False, 'reason': launch.CPU_MESSAGE}

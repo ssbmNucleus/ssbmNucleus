@@ -1,5 +1,10 @@
 """stock_gen.py -- deterministic stock-icon generation for recolored skins.
 
+The preferred look is stock_vibe's (the Nr pixel art with the costume's main
+colour on the accent region Melee's own alts recolour), used whenever our own
+pixel-aligned render of the skin is available. The texture-diff recolor below
+is the fallback when it is not.
+
 Vanilla stock icons are palette swaps of the same pixel art (Fox Nr->Gr is a
 94% pure palette remap), so a recolored costume's icon can be derived instead
 of drawn: measure how the costume's COLORS moved (vanilla DAT textures vs the
@@ -800,9 +805,17 @@ def _has_visible_pixels(icon, minimum=STOCK_MIN_VISIBLE):
     return int((pixels[..., 3] > 100).sum()) >= minimum
 
 
+def _png_bytes(icon):
+    img = Image.fromarray(np.clip(icon, 0, 255).astype(np.uint8))
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    return buf.getvalue()
+
+
 def generate_stock(vanilla_dir, character, costume_code,
                    modded_dat_path=None, modded_csp=None,
-                   head_shot_provider=None, style=None):
+                   head_shot_provider=None, style=None,
+                   reference_csp_provider=None):
     """Generate a stock icon PNG for a modded costume.
 
     vanilla_dir: VANILLA_ASSETS_DIR (Path or str)
@@ -817,8 +830,16 @@ def generate_stock(vanilla_dir, character, costume_code,
       to auto-pick. A forced style never falls through to the other one -- the
       caller asked for that look, so returning the other silently would just
       look like the button did nothing.
+    reference_csp_provider: callable(costume_dir) -> png path/bytes of OUR render
+      of that vanilla costume (same renderer, pose and camera as modded_csp);
+      asked for Nr, and for the replaced slot when it is not Nr.
+      With it and modded_csp, the icon is made the way Melee's own alts are
+      (stock_vibe): the Nr pixel art with the costume's main colour on the
+      character's accent region. Called lazily; callers cache the render.
 
     Method order (style=None):
+      vibe          the skin keeps the vanilla silhouette: Melee-style icon
+                    (stock_vibe); a reshaped silhouette goes to csp-crop
       texture-diff  recolors of the vanilla model (texture lists align)
       csp-crop      model imports: crop the new model's head from a bind-pose
                     head-shot render (consistent pose, head never out of frame)
@@ -846,6 +867,35 @@ def generate_stock(vanilla_dir, character, costume_code,
     stock_exists = stock_path.exists()
     ref_dat = ref / f'{ref.name}.dat'
 
+    # Melee-style icon first: the Nr art with the costume's colour on the
+    # accent region. A forced recolor takes it whatever the silhouette (the
+    # user asked for pixel art); auto only while the skin keeps the vanilla
+    # shape, and sends a reshaped one to the rendered head.
+    nr_dir = ref.parent / (ref.name[:4] + 'Nr')
+    reshaped = False
+    if (style != STYLE_RENDER and modded_csp is not None
+            and reference_csp_provider is not None and (nr_dir / 'stock.png').exists()):
+        from shared.rendering.stock_vibe import vibe_icon
+        try:
+            ref_csp = reference_csp_provider(nr_dir)
+            slot_csp = None
+            if ref != nr_dir and stock_exists:
+                try:
+                    slot_csp = reference_csp_provider(ref)
+                except Exception as e:
+                    logger.info(f"stock_gen: no render of vanilla {ref.name}: {e}")
+            if ref_csp is not None:
+                icon, reason = vibe_icon(ref.parent, ref_csp, modded_csp,
+                                         require_same_shape=style is None,
+                                         slot_icon=stock_path if slot_csp is not None else None,
+                                         slot_csp=slot_csp)
+                if icon is not None:
+                    logger.info(f"stock_gen: generated {character}/{costume_code} via vibe ({reason})")
+                    return _png_bytes(icon), 'vibe'
+                reshaped = reason == 'reshaped'
+        except Exception as e:
+            logger.info(f"stock_gen: vibe icon failed: {e}")
+
     pairs = None
     method = None
     low_confidence = False
@@ -867,7 +917,7 @@ def generate_stock(vanilla_dir, character, costume_code,
     # Material REPAINTS (low mapping consistency) also crop better, but keep
     # the recolor as a fallback if the crop fails for them.
     want_crop = (style == STYLE_RENDER
-                 or (style is None and (pairs is None or low_confidence)))
+                 or (style is None and (pairs is None or low_confidence or reshaped)))
     if want_crop and head_shot_provider is not None:
         icon = None
         try:
@@ -894,11 +944,8 @@ def generate_stock(vanilla_dir, character, costume_code,
         except Exception as e:
             logger.info(f"stock_gen: head crop failed: {e}")
         if icon is not None:
-            img = Image.fromarray(np.clip(icon, 0, 255).astype(np.uint8))
-            buf = io.BytesIO()
-            img.save(buf, format='PNG')
             logger.info(f"stock_gen: generated {character}/{costume_code} via csp-crop")
-            return buf.getvalue(), 'csp-crop'
+            return _png_bytes(icon), 'csp-crop'
 
     if (pairs is None and style != STYLE_RENDER
             and stock_exists and modded_csp is not None):
@@ -911,8 +958,5 @@ def generate_stock(vanilla_dir, character, costume_code,
 
     stock_rgba = _load_rgba(stock_path)
     result = recolor_stock(stock_rgba, pairs[0], pairs[1])
-    img = Image.fromarray(np.clip(result, 0, 255).astype(np.uint8))
-    buf = io.BytesIO()
-    img.save(buf, format='PNG')
     logger.info(f"stock_gen: generated {character}/{costume_code} via {method}")
-    return buf.getvalue(), method
+    return _png_bytes(result), method

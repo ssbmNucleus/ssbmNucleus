@@ -94,8 +94,8 @@ def _vanilla_stock_frame(internal_id: int, costume_index: int) -> Optional[int]:
 class _DolReader:
     """Minimal big-endian DOL address reader for Melee's costume tables."""
 
-    def __init__(self, source: Path | bytes):
-        self.data = source if isinstance(source, bytes) else source.read_bytes()
+    def __init__(self, source: Path):
+        self.data = source.read_bytes()
         self.section_offsets = [self._u32_at(i * 4) for i in range(18)]
         self.section_addresses = [self._u32_at(0x48 + i * 4) for i in range(18)]
         self.section_lengths = [self._u32_at(0x90 + i * 4) for i in range(18)]
@@ -168,22 +168,6 @@ def _read_dol_costume_stock_frames(dol_path: Path) -> dict[str, int]:
     return {_stock_lookup_key(name): frame
             for fighter, slot, name in _dol_costumes(dol_path)
             if (frame := _vanilla_stock_frame(fighter, slot)) is not None}
-
-
-def retail_team_costumes(dol: bytes) -> dict[str, tuple[int, int, int]]:
-    """Read the NTSC 1.02 team costumes as red, blue, green by fighter file prefix."""
-    reader = _DolReader(dol)
-    teams = {}
-    for internal_id, external_id in enumerate(_INTERNAL_TO_EXTERNAL[:27]):
-        if internal_id == 11:  # Nana uses Popo's team choice.
-            external_id = _INTERNAL_TO_EXTERNAL[10]
-        color_table = 0x803D51A0 + external_id * 4
-        indices = tuple(reader.read_u8(color_table + i) for i in (1, 2, 3))
-        costume = reader.read_u32(0x803C2360 + internal_id * 4)
-        name = reader.read_string_pointer(costume) if costume else ''
-        if name.startswith('Pl') and None not in indices:
-            teams[name[2:4]] = indices
-    return teams
 
 
 def _find_disc_file(root: Path, preferred_names: tuple[str, ...]) -> Optional[Path]:

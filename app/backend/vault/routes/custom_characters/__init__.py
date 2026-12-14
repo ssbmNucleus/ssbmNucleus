@@ -44,7 +44,8 @@ from core.config import (STORAGE_PATH, CUSTOM_CHARACTERS_PATH, MEXCLI_PATH, PROJ
                          BACKEND_ASSETS_DIR)
 import mexcli.commands
 from core.helpers import friendly_iso_open_error, is_incompatible_iso_error
-from core.state import metadata_lock
+from core.metadata import metadata_lock, metadata_write_transaction
+from vault.echo import editor
 from core import jobs
 # Slug naming, the bundled-costume meta sync and the vault's default shape are
 # shared with Randall's clone adapter (vault/importing/custom_character_package.py).
@@ -308,6 +309,7 @@ def get_custom_character_icon(slug):
 
 
 @custom_characters_bp.route('/api/mex/custom-characters/<slug>/detail', methods=['GET'])
+@metadata_write_transaction
 def get_custom_character_detail(slug):
     """Return full character detail including costume info with image URLs."""
     try:
@@ -458,11 +460,13 @@ def get_custom_character_stock(slug, index):
 
 
 @custom_characters_bp.route('/api/mex/custom-characters/<slug>/delete', methods=['POST'])
+@metadata_write_transaction
 def delete_custom_character(slug):
     try:
         char_dir = CUSTOM_CHARACTERS_PATH / slug
         if char_dir.exists():
             shutil.rmtree(char_dir)
+        editor.remove_backup(char_dir)
 
         metadata = _read_metadata()
         metadata['custom_characters'] = [
@@ -478,6 +482,7 @@ def delete_custom_character(slug):
 
 
 @custom_characters_bp.route('/api/mex/custom-characters/<slug>/rename', methods=['POST'])
+@metadata_write_transaction
 def rename_custom_character(slug):
     try:
         data = request.json
@@ -525,7 +530,7 @@ def rename_custom_character(slug):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
-def _build_full_vault_export_bytes(slug):
+def _build_full_vault_export_bytes(slug, *, replacements=None, entry_override=None):
     """Zip the WHOLE storage/custom_characters/<slug>/ folder plus a
     nucleus_export.json marker carrying the metadata entry. Returns zip bytes,
     or None if the folder is missing. See export_custom_character for why."""
@@ -540,7 +545,7 @@ def _build_full_vault_export_bytes(slug):
     payload = {
         'nucleus_export': NUCLEUS_EXPORT_KIND,
         'version': 1,
-        'entry': entry or {'slug': slug, 'name': slug},
+        'entry': entry_override or entry or {'slug': slug, 'name': slug},
     }
 
     buf = io.BytesIO()
@@ -548,11 +553,16 @@ def _build_full_vault_export_bytes(slug):
         zf.writestr(NUCLEUS_EXPORT_MARKER, json.dumps(payload, indent=2))
         for path in sorted(char_dir.rglob('*')):
             if path.is_file():
-                zf.write(path, path.relative_to(char_dir).as_posix())
+                member = path.relative_to(char_dir).as_posix()
+                if replacements and member in replacements:
+                    zf.writestr(member, replacements[member])
+                else:
+                    zf.write(path, member)
     return buf.getvalue()
 
 
 @custom_characters_bp.route('/api/mex/custom-characters/<slug>/export', methods=['GET'])
+@metadata_write_transaction
 def export_custom_character(slug):
     """Export EVERYTHING the vault knows about a custom character.
 
@@ -571,6 +581,7 @@ def export_custom_character(slug):
             return send_file(zip_path, as_attachment=True, download_name=f'{slug}.zip')
         return jsonify({'success': False, 'error': 'Custom character folder not found'}), 404
 
+    editor.recover(char_dir)
     export_bytes = _build_full_vault_export_bytes(slug)
     # Stream from the scratch temp dir; send_file reads it before the request
     # ends, so it's safe to leave for the OS to reap.
@@ -589,4 +600,5 @@ def export_custom_character(slug):
 from . import skins  # noqa: E402,F401
 from . import audio  # noqa: E402,F401
 from . import assets  # noqa: E402,F401
+from . import creator  # noqa: E402,F401
 from projects.routes import custom_characters as _project_routes  # noqa: E402,F401

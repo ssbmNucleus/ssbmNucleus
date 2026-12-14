@@ -55,11 +55,10 @@ test('vault deletion retires the right selection and cannot leave ghost cards', 
           slippiDialog={{}} contextMenuApi={{}} skinCreator={{}} onRefresh={refresh}/>;
       }createRoot(document.getElementById('root')).render(<App/>);` },
     bundle: true, jsx: 'automatic', outfile: path.join(scratch, 'bundle.js'),
-    // Vite always defines import.meta.env; shared/config/features.js reads it at load (pulled in via the skin
-    // editor header's MCP import chip). Empty here = a non-DEV build with no preview flags.
-    define: { 'import.meta.env': '{}' },
+    // features.js uses Vite's env and glob at load. This Vault fixture has no preview flags or optional pages.
+    define: { 'import.meta.env': '{}', 'import.meta.glob': 'fixtureGlob' },
     loader: { '.css': 'empty', '.png': 'dataurl', '.svg': 'dataurl' }, logLevel: 'silent',
-    banner: { js: 'window.Audio=class{load(){} play(){return Promise.resolve()} pause(){}};' },
+    banner: { js: 'const fixtureGlob=()=>({});window.Audio=class{load(){} play(){return Promise.resolve()} pause(){}};' },
     nodePaths: [path.join(dependencyRoot, 'frontend/node_modules')],
   })
   const app = await electron.launch({ executablePath, args: [path.join(scratch, 'main.cjs')] })

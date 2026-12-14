@@ -5,7 +5,7 @@
  * Games: the shelf (the built-in Nucleus and Vanilla, then every game added from an export,
  * and one being added), the Slippi account the games sign in with (a dropdown that switches between
  * the accounts Play remembers: AccountLine), and a shortcut to game settings.
- * Each card has its Play button, where to play it, and its menu. A game that cannot
+ * Each card has its Play button and its menu. A game that cannot
  * start yet because of setup has that step on its button instead of a disabled Play: Install (the
  * client, from the signed client feed: usePlayClient), Choose ISO and Set up Dolphin (usePlaySetup,
  * which also looks for the ISO by itself the first time the page shows). A game
@@ -19,7 +19,8 @@ import { api } from '../shared/transport/api'
 import { useActiveJob, useJobEnd } from '../shared/jobs/useJobs'
 import AccountLine from './AccountLine'
 import AddingCard from './AddingCard'
-import { EntryMenu, TargetChooser } from './EntryActions'
+import { EntryMenu } from './EntryActions'
+import InstalledSkins from './InstalledSkins'
 import { PLAY_REPORT_TITLE } from './gameReportForm'
 import PlayReportDialog from './PlayReportDialog'
 import PlaySettings, { GameSettingsButton } from './PlaySettings'
@@ -54,6 +55,7 @@ export default function PlayApp({ visible = true, settingsHost, settingsActive }
   })
   const [coverVersions, setCoverVersions] = useState({})
   const [report, setReport] = useState(null)
+  const [skinEntry, setSkinEntry] = useState(null)
   const [revealError, setRevealError] = useState(null)
   const revealData = async () => {
     setRevealError(null)
@@ -119,24 +121,23 @@ export default function PlayApp({ visible = true, settingsHost, settingsActive }
         setup={{ iso: setup.chooseIso, slippi: setup.chooseSlippi }}
         adding={<AddingCard job={adding} />}
         coverVersions={coverVersions}
-        renderActions={(entry, { target, setTarget, updateRequired }) => {
+        renderActions={(entry, { target, updateRequired }) => {
           const running = launcher.active?.params?.entryId === entry.id
           return (
-            <>
-              <EntryMenu entry={entry} running={running} onChanged={shelf.reload} onError={launcher.setError}
-                onCoverChanged={coverChanged}
-                clientDetails={entry.id === NUCLEUS_ID ? details : null}
-                onCheckForUpdates={entry.id === NUCLEUS_ID && canCheck ? () => client.check(true) : null}
-                checkingForUpdates={client.checking}
-                onCheckAndPlay={updateRequired ? () => launcher.launch(entry, target) : null} />
-              <TargetChooser entry={entry} target={target} setTarget={setTarget}
-                disabled={running || launcher.checking === entry.id} />
-            </>
+            <EntryMenu entry={entry} running={running} onChanged={shelf.reload} onError={launcher.setError}
+              onInstalledSkins={entry.id === NUCLEUS_ID || entry.origin?.kind === 'project'
+                ? () => setSkinEntry(entry) : null}
+              onCoverChanged={coverChanged}
+              clientDetails={entry.id === NUCLEUS_ID ? details : null}
+              onCheckForUpdates={entry.id === NUCLEUS_ID && canCheck ? () => client.check(true) : null}
+              checkingForUpdates={client.checking}
+              onCheckAndPlay={updateRequired ? () => launcher.launch(entry, target) : null} />
           )
         }}
       />
       {visible && report && <PlayReportDialog entries={shelf.entries} cardId={report.cardId}
         onClose={() => setReport(null)} onShelfChanged={shelf.reload} />}
+      {visible && skinEntry && <InstalledSkins key={skinEntry.id} entry={skinEntry} onClose={() => setSkinEntry(null)} />}
     </PlayPage></>
   )
 }

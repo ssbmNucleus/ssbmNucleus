@@ -16,7 +16,7 @@ import './ImportFab.css'
 
 const ACCEPT = '.zip,.7z,.rar,.dat,.usd,.xdelta,.ssbm,.iso,.gcm,.png,.jpg,.jpeg,.webp'
 
-export default function ImportFab({ importing, importMessage, onImportFiles }) {
+export default function ImportFab({ importing, importMessage, onImportFiles, onOpenCreator }) {
   const [dragActive, setDragActive] = useState(false)
   const dragDepth = useRef(DOWN)
   const fab = useRef(null)
@@ -92,6 +92,8 @@ export default function ImportFab({ importing, importMessage, onImportFiles }) {
             {importMessage}
           </div>
         )}
+        {onOpenCreator && <button type="button" className="mode-btn creator-shortcut"
+          disabled={importing} onClick={onOpenCreator}>✎ Character Creator</button>}
         <label
           className={`import-fab ${importing ? 'busy' : ''}`}
           onMouseEnter={playHoverSound}

@@ -863,86 +863,12 @@ single-Dolphin results; run the desktop acceptance below.
   `shared.ingame.boot.launch_real` / `iso_dir_from_slippi` for their "Play" endpoints
   (launching a built ISO in the user's real Slippi Dolphin).
 
-
 ## Desktop M2 memory-input verification (2026-09-26)
 
-The six-worker vanilla comparison now passes under opt-in Windows Graphics
-Capture: `NUCLEUS_DOLPHIN_CAPTURE=wgc`, plus the memory-input/slot settings above.
-Install `backend/requirements-ingame-qa.txt` in the project venv for this path
-(the installer does not carry `windows-capture`). The six-worker run is
-`python tools/ingame/verify_memory_input_parallel.py --iso <iso> --baseline <pipe run> --output <dir>`
-from the repo root. The default capture backend remains PrintWindow. WGC retains one subscription
-per verified render HWND and closes it before the owned Dolphin exits. It waits
-for a compositor QPC timestamp after the request; callback arrival alone can
-return a queued older camera image.
-
-Evidence (kept locally, not in the repo): `m2-input-pipe-wgc-03` and
-`m2-input-memory-six-wgc-03`. All six workers exit 0 with 12 images each;
-all raw pad blocks and 12 sampled states match the pipe baseline. Distinct
-PIDs, slots 0-5, directories and overlapping intervals are retained. All input
-samples are unfocused and all owned Dolphins exited. Every differing PNG was
-inspected (20 differences): Marth cape edges and Fox tail secondary motion;
-no missing fighter or stale camera. The comparer correctly returns 2.
-
-Earlier PrintWindow runs contain missing black captures despite successful
-Win32 calls. The initial per-shot WGC lifetime crashed in
-`GraphicsCapture.dll_unloaded`; the two orphaned owned PIDs were closed after
-checking their recorded PID, parent, executable and exact User directory.
-Persistent WGC removed that crash, and timestamp gating removed delayed
-camera images. All failed receipts, logs and visual reviews remain under the
-same benchmark folder. No failed trial is acceptance evidence.
-
-The actual M2 Mario V0 DAT was then inserted into an isolated disc with exact
-FST and DAT readback checks. Its pipe baseline and six memory workers passed:
-`model-corpus/benchmark/m2-benchmark-game/pipe` and `memory-six-idle`.
-All 72 captures and input/state comparisons passed; all 32 differing PNGs were
-inspected. Differences were cape/tail secondary motion and two tiny Mario
-particles at the image edge. An earlier repeat overlapping eight builders and
-eight scorers failed frame-step handshakes in three workers. That failed run
-is retained. Benchmark scheduling now finishes offline work before gameplay.
-
-The original six-fighter workload was reconstructed from its surviving sidecars
-and rerun under `model-corpus/benchmark/m2-original-parallel`: Fox, Link, Mario,
-Marth, Peach and Samus each performed jab frame 3 and forward-smash frame 10
-(the recovered shots exercised on every fighter, a documented superset).
-All six workers exited 0. All 12 images were visually reviewed: correct attacks,
-no blank fighter or stale camera. All six slots returned free, with no remaining
-Dolphin process. The original parallel-test directories remain untouched.
-
-These checks establish the opt-in desktop harness prerequisite. They do not
-establish that every M2 costume passes its own project step-10 game check.
-
-### M2 game scheduling and startup evidence (2026-09-27 UTC)
-
-The M2 benchmark runner prepares cases offline with eight workers, then runs
-cohorts of at most six memory-input Dolphins. Each cohort waits until every
-native check and test-disc build/readback/hash is complete. The runner waits
-for the entire cohort to exit before preparing the next; simply replenishing
-free game slots allowed CPU/IO preparation to overlap other live captures.
-Run-owned barrier receipts retain prepared members and preparation failures.
-This schedule is undergoing a fresh benchmark check; the earlier failed runs
-remain evidence.
-
-`wait_game_frames` still requires the full requested emulated-frame interval.
-Its existing safety budget now bounds inactivity and renews only on observed
-forward counter progress. A scene reset restarts the interval without itself
-renewing the budget; a separate absolute bound prevents endless resets. Dead
-or unreadable processes fail. This replaces a total-time cutoff that rejected
-slow but advancing concurrent emulators, and logs the observed counters and
-reason on failure. The controller acknowledgement protocol is unchanged.
-
-The project game checker writes the primary capture status/error/traceback
-before pruning its reproducible ISO. If Windows still locks that file, the
-checker retains it with a cleanup finding and the original game verdict.
-
-The cohort's readiness publication and reads now share a file lock. Windows
-can expose the renamed readiness filename before the publishing call releases
-its handles; serialization prevents readers from racing that interval.
-
-Frame stepping uses its existing one-second per-frame budget for both handshake
-re-arming and observing the requested frame. It no longer imposes a separate
-250 ms cutoff inside that budget. A failed move step stays failed; the former
-unfreeze/sleep/retry could advance uncounted game frames during a recipe. Failure
-evidence includes game/render/handshake counters, elapsed time, and memory-pad
-publication/consumption/heartbeat when available. These changes require fresh
-game verification; they do not retroactively clear earlier stalls.
+The parallel Windows parity runner is `tools/ingame/verify_memory_input_parallel.py`.
+Use the input and slot configuration above. The six-worker check used
+`NUCLEUS_DOLPHIN_CAPTURE=wgc` with the optional
+`app/backend/requirements-ingame-qa.txt` dependencies. PrintWindow remains
+the default. WGC holds one subscription per verified render HWND and expects
+a fresh compositor timestamp after each capture request. The dated results
+and scheduling measurements are in this document at `8f7622e2c`.

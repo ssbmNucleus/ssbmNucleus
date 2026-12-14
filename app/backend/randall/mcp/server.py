@@ -14,6 +14,8 @@ Methods: ``initialize``, ``ping``, ``tools/list``, ``tools/call``; a notificatio
   checkout, ``connect_creation_toolkit`` and ``creation_toolkit_status``.
 * Problem reports (report_tools.py): ``report_problem`` assembles a report for the developer that only the user can
   send, from the window; ``problem_report_status`` says whether they did. The call itself sends nothing.
+* The Tracker (tracker_tools.py, each family under its feature's gate): the replay data (``tracker_*``), Combo
+  Video (``combo_video_*``, renders followed with ``job_status``) and the coach's analyses (``tracker_analysis``).
 
 A call that is still running after a while answers with a job id (calls.py), so no request runs for minutes. A tool
 failure is an isError result with its message, never an HTTP error. No argument of any tool may name a network path
@@ -23,7 +25,7 @@ import logging
 
 from core.path_safety import is_network_path
 
-from . import build_tools, calls, content, model_jobs, randall_tools, report_tools, toolkit
+from . import build_tools, calls, content, model_jobs, randall_tools, report_tools, toolkit, tracker_tools
 
 SERVER_NAME = 'ssbm-nucleus'
 PROTOCOL = '2025-06-18'
@@ -49,9 +51,15 @@ def _version():
     return os.environ.get('NUCLEUS_APP_VERSION') or 'dev'
 
 
+def instructions():
+    """INSTRUCTIONS, plus a sentence for each Tracker tool family whose feature is on."""
+    more = tracker_tools.instructions()
+    return f'{INSTRUCTIONS} {more}' if more else INSTRUCTIONS
+
+
 def tool_list():
     return (randall_tools.listed() + model_jobs.TOOLS + build_tools.TOOLS + toolkit.TOOLS
-            + toolkit.GATEWAY_TOOLS + report_tools.TOOLS)
+            + toolkit.GATEWAY_TOOLS + report_tools.TOOLS + tracker_tools.listed())
 
 
 def _network_argument(value, key=''):
@@ -87,6 +95,10 @@ def call_tool(name, arguments, *, app):
         return build_tools.job_status(arguments)         # an export_build job (an app iso_export job)
     if name == 'job_status' and randall_tools.is_game_session(arguments):
         return randall_tools.game_status(arguments, app=app)   # a test_in_game play session: wait until it plays
+    if name == 'job_status' and tracker_tools.is_job(arguments):
+        return tracker_tools.job_status(arguments)       # a Combo Video render (a core.jobs job)
+    if tracker_tools.handles(name):
+        return tracker_tools.call(name, arguments, app=app)
     if name in model_jobs.NAMES:
         return model_jobs.call(name, arguments)          # quick: an import only starts its job here
     if name in report_tools.NAMES:
@@ -135,7 +147,7 @@ def handle(message, *, app):
             result = {'protocolVersion': asked if asked in PROTOCOLS else PROTOCOL,
                       'capabilities': {'tools': {'listChanged': False}},
                       'serverInfo': {'name': SERVER_NAME, 'title': 'SSBM Nucleus', 'version': _version()},
-                      'instructions': INSTRUCTIONS}
+                      'instructions': instructions()}
         elif method == 'ping':
             result = {}
         elif method == 'tools/list':

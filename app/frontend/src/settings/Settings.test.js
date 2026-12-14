@@ -109,13 +109,21 @@ function settingsFixture(features = {}, record = false) {
   return { h, Settings: loadJsx('./Settings.jsx', dependencies), inventory, cards }
 }
 
+test('Nucleus settings omit the plugin kit and compiler by default and keep skin exports', () => {
+  const { h, Settings, cards } = settingsFixture()
+  const tree = h.render(() => Settings({ mode: 'nucleus', section: 'nucleus' }))
+  const shown = [...nodes(tree)].map(node => cards.get(node.type))
+  assert.ok(!shown.includes('MeleeUnlockedSection'))
+  assert.ok(shown.includes('ExportSkinsSection'))
+})
+
 test('each settings card is rendered by exactly one section after visiting every tab', () => {
   const { h, Settings, inventory, cards } = settingsFixture()
   const unlockedRef = () => {}
   const onSectionChange = section => { requested = section }
   let requested = null
   let tree
-  const render = () => h.render(() => Settings({ section: requested, onSectionChange, unlockedRef }))
+  const render = () => h.render(() => Settings({ section: requested, onSectionChange, unlockedRef, unlockedFighters: true }))
 
   for (const [section, names] of Object.entries(inventory)) {
     requested = section

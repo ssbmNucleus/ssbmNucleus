@@ -40,8 +40,8 @@ _BUILD_SMOKE_MODEL_IMPORT_MODULES = (
 # (ship_guard.gate_ships: the gate is not packaged_off, or the build asks for it as
 # a preview feature with NUCLEUS_PREVIEW_FEATURES, the same variable the spec reads
 # in the same build), and the frozen smoke below proves it from inside the shipped
-# exe. Since 0.9.0 the assistant ships by default; Combo Video, the Tracker
-# coach (gate "randall", which lives inside the assistant's package) and Play do not.
+# exe. The assistant and Combo Video ship by default. The Tracker coach ships
+# with the assistant when its source is present. Play uses the platform release policy.
 _GATED_PACKAGES = {
     "assistant": ("randall", "nucleus_api", "shared.aiengine", "shared.modellab",
                   # the approval card for a change the assistant proposed
@@ -60,10 +60,12 @@ def _feature_ships(name):
     decided what the spec put in this exe."""
     if not getattr(sys, "frozen", False):
         return True
+    from core.gates import GATES, present, release_features
+    if name == "randall" and (not _feature_ships("assistant") or not present(name)):
+        return False
     wanted = {f.strip().lower() for f in os.environ.get("NUCLEUS_PREVIEW_FEATURES", "").split(",")}
     if name in wanted:
         return True
-    from core.gates import GATES, release_features
     return not GATES[name].packaged_off or name in release_features()
 
 
@@ -87,7 +89,8 @@ def _smoke_gated_packages():
     for feature, packages in _GATED_PACKAGES.items():
         ships = _feature_ships(feature)
         for package in packages:
-            present = any(m == package or m.startswith(package + ".") for m in bundled)
+            present = package in bundled if ships else any(
+                m == package or m.startswith(package + ".") for m in bundled)
             if present != ships:
                 state = "carries" if present else "is missing"
                 raise RuntimeError(f"the build {state} {package} ({feature} "
@@ -158,15 +161,14 @@ def run_build_smoke_test():
         for module_name in _BUILD_SMOKE_MODULES
     )
 
-    # 7z import. py7zr needs Cryptodome, of which the spec bundles only the AES
-    # pieces (CRYPTODOME_KEEP in mex_backend.spec); a password-protected round
-    # trip proves those are all it loads.
+    # Exercise both the Zstandard backend and the AES pieces the spec bundles.
     py7zr = importlib.import_module("py7zr")
     imported.append(("py7zr", py7zr))
     import tempfile
 
     seven = io.BytesIO()
-    with py7zr.SevenZipFile(seven, "w", password="smoke") as writer:
+    filters = [{"id": py7zr.FILTER_ZSTD}, {"id": py7zr.FILTER_CRYPTO_AES256_SHA256}]
+    with py7zr.SevenZipFile(seven, "w", password="smoke", filters=filters) as writer:
         writer.writestr(sample, "sample.txt")
     seven.seek(0)
     with tempfile.TemporaryDirectory() as unpacked:
@@ -174,7 +176,7 @@ def run_build_smoke_test():
             reader.extractall(path=unpacked)
         if (Path(unpacked) / "sample.txt").read_bytes() != sample:
             raise RuntimeError("encrypted 7z round-trip failed")
-    print(f"7z runtime: py7zr {py7zr.__version__}, AES")
+    print(f"7z runtime: py7zr {py7zr.__version__}, Zstandard, AES")
 
     for filename in _BUILD_SMOKE_DATA_FILES:
         data_file = core_config.BACKEND_DATA_DIR / filename

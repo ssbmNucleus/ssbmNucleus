@@ -1,6 +1,6 @@
 {
   "name": "ssbm-nucleus",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "author": "sc00p",
   "license": "GPL-3.0-only",
   "description": "SSBM Nucleus - Costume and Stage Manager for Super Smash Bros. Melee",
@@ -21,11 +21,11 @@
     "install:frontend": "cd frontend && npm install"
   },
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",
-    "electron": "44.11.5",
+    "electron": "45.7.0",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.63.0"
   },

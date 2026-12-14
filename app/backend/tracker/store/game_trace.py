@@ -57,6 +57,25 @@ _OPTIONAL_FIELDS = (
 _INT_SHEIK, _INT_ZELDA = 7, 19
 
 
+def settled_rows(ids):
+    """One row per Slippi frame from the first id to the last: the LAST
+    recording of each frame (a netplay replay records a frame again on each
+    rollback, and the last one is what the game settled on); a frame missing
+    from the stream repeats the one before it. Rows of raw peppi columns, so
+    ``rows[frame - ids[0]]`` is that frame's row."""
+    if not ids:
+        return []
+    last_row = {}
+    for row, frame in enumerate(ids):
+        last_row[frame] = row
+    first, last = ids[0], max(last_row)
+    rows, prev = [], last_row.get(first, 0)
+    for frame in range(first, last + 1):
+        prev = last_row.get(frame, prev)
+        rows.append(prev)
+    return rows
+
+
 def _tolist(arr, n):
     return arr.to_pylist()[:n]
 
@@ -227,14 +246,35 @@ class GameTrace:
     # -- ports ----------------------------------------------------------
     def port_of_code(self, codes):
         """Array index (0/1) of the player whose connect code is in `codes`,
-        or None. `codes` is an iterable of upper-cased connect codes."""
-        wanted = {c.upper() for c in codes if c}
+        or None. `codes` is an iterable of connect codes as the index keeps
+        them ('ABCD#123').
+
+        Slippi writes the code in Shift-JIS with a FULL-WIDTH hash
+        ('ABCD＃123') and peppi hands it back as written; the index
+        (slp_meta._half_width) and every code the user typed use '#'. Both
+        sides are folded to half-width, or no real replay ever matches."""
+        from .slp_meta import _half_width
+        wanted = {_half_width(c).upper() for c in codes if c}
         for i, p in enumerate(self.players):
             try:
-                code = (p.netplay.code or "").upper()
+                code = _half_width(p.netplay.code or "").upper()
             except Exception:
                 code = ""
             if code and code in wanted:
+                return i
+        return None
+
+    def index_of_port(self, slippi_port):
+        """Array index of the player on 1-based Slippi port `slippi_port`
+        (game_players.port, the index's own identity), or None. The ports
+        array holds only occupied ports, so index != port - 1."""
+        for i, p in enumerate(self.players):
+            try:
+                port = int(p.port) + 1
+            except (TypeError, ValueError):
+                port = getattr(p.port, "value", None)
+                port = port + 1 if port is not None else None
+            if port == slippi_port:
                 return i
         return None
 

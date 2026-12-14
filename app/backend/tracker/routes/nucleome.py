@@ -12,6 +12,7 @@ bottom of this file so the blueprint is complete once this module has loaded:
   watch.py    Watch with mods: Dolphin playback, playlists and recording
   icons.py    stage and stock icons, the ISO-derived sprites
   ranks.py    Slippi ranks for connect codes, the player's rank history
+  luckystats.py  Lucky Stats connection, profiles, matchups and regional PR
   cloud.py    the cloud vault behind Nucleus on your phone
   share.py    public replay and combo links
 
@@ -135,5 +136,6 @@ from tracker.routes import lite  # noqa: E402,F401
 from tracker.routes import watch  # noqa: E402,F401
 from tracker.routes import icons  # noqa: E402,F401
 from tracker.routes import ranks  # noqa: E402,F401
+from tracker.routes import luckystats  # noqa: E402,F401
 from tracker.routes import cloud  # noqa: E402,F401
 from tracker.routes import share  # noqa: E402,F401

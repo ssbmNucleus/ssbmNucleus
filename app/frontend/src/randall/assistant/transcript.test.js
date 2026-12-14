@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyPendingInput, applyTurnProgress, mergeTranscript, orderedMessageParts, showWorkingBubble, showLongRunningNotice } from './transcript.js'
+import { applyPendingInput, applyTurnProgress, mergeTranscript, orderedMessageParts, repairTool, repairTranscript, showWorkingBubble, showLongRunningNotice } from './transcript.js'
 
 test('text and tools retain arrival order across rounds, emoji, approval and reload', () => {
   const first = 'Let me check ☁️ and 🐸.'
@@ -139,4 +139,43 @@ test('saved progress restores the notice after reopening without duplicating SSE
   const polled = mergeTranscript([streaming], [{ ...saved, content: 'A saved answer ahead of SSE' }], saved.id)
   assert.equal(polled[0].content, 'A saved ')
   assert.equal(showLongRunningNotice(polled[0], 1_001_000), true)
+})
+
+// Issue 110: a saved chat the panel could not draw blanked the whole window. Whatever a chat holds after a crash
+// mid-turn (or an older build's bug), the panel gets messages it can draw.
+test('a damaged transcript is mended into messages the panel can draw', () => {
+  const sound = [{ id: 'u', role: 'user', content: 'hi' }, { id: 'a', role: 'assistant', content: 'yo', tools: [] }]
+  assert.equal(repairTranscript(sound), sound, 'a sound chat is passed through as it is')
+  assert.deepEqual(repairTranscript(null), [])
+  assert.deepEqual(repairTranscript({ messages: [] }), [])
+  const fixed = repairTranscript([
+    null, 'text', { content: 'no role' },
+    { id: 'u', role: 'user', content: null, context: 'x' },
+    { id: 'v', role: 'user', content: 'pic', context: { files: 'one file' } },
+    { id: 'w', role: 'user', content: 'pics', context: { files: [{ file_id: 'f' }, 'bad', null] } },
+    { id: 'a', role: 'assistant', content: 42, tools: 'none' },
+    { id: 'b', role: 'assistant', content: '', tools: [7, { name: 'skin_lab', result: 'a string', approval: 'yes' },
+      { id: 't', name: 'skin_lab', status: 'done', result: { files: [] }, arguments: ['x'] }] },
+  ])
+  assert.deepEqual(fixed.map(m => m.id), ['u', 'v', 'w', 'a', 'b'])
+  assert.equal(fixed[0].content, ''); assert.equal('context' in fixed[0], false)
+  assert.deepEqual(fixed[1].context.files, [])
+  assert.deepEqual(fixed[2].context.files, [{ file_id: 'f' }])
+  assert.equal(fixed[3].content, '42'); assert.deepEqual(fixed[3].tools, [])
+  const [broken, fine] = fixed[4].tools
+  assert.equal(fixed[4].tools.length, 2)
+  assert.equal(typeof broken.id, 'string'); assert.ok(broken.id)
+  assert.equal(broken.status, 'error')
+  assert.match(broken.result.error, /could not be read/)
+  assert.equal('approval' in broken, false)
+  assert.equal('arguments' in fine, false); assert.deepEqual(fine.result, { files: [] })
+  for (const message of fixed) assert.doesNotThrow(() => orderedMessageParts(message))
+})
+
+test('a streamed tool event that is not a tool is dropped, a sound one kept as it is', () => {
+  const tool = { id: 't', name: 'skin_lab', status: 'running' }
+  assert.equal(repairTool(tool), tool)
+  assert.equal(repairTool(null), null)
+  assert.equal(repairTool('x'), null)
+  assert.equal(repairTool({ name: 'x', status: 'done' }, 'given').id, 'given')
 })

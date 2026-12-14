@@ -24,8 +24,12 @@ Needs:
 - Where the readers find things is set in `app\scratch\creation\settings.json` (ignored by git) or the same
   names as environment variables: `python` (a Python for the port jobs, if not `app\venv`), and under
   `fighterport`: `RIVALS2_USMAP` (Rivals 2 needs a `.usmap` dumped from your own install) and `OODLE_DLL`
-  (`oo2core_9_win64.dll`, shipped with many Unreal games), `ULTIMATE_DUMP`, `BRAWL_DUMP`, `SSBH_DATA_PY`,
+  (`oo2core_9_win64.dll`, shipped with many Unreal games), `ULTIMATE_DUMP`, `SSBH_DATA_PY`,
   `UNITY_PYDEPS`, `MEXTK_DIR`, `PORT_DONOR_ZIP`. `native_port {"op":"info"}` shows which are set.
+- Brawl and Ultimate have no `read_source` step: `port` reads them in place, with `root` set to the extracted Brawl
+  disc or the Ultimate dump.
+- A port builds on your vanilla Melee disc. SSBM Nucleus tells the toolkit where its disc is the first time it runs
+  it (written to `app\storage\vanilla_iso.json`, only when that file is not there yet).
 - `connect_creation_toolkit` also reports which toolkit packages its Python lacks (`missing_packages`).
 
 Once connected, the toolkit also offers the dev harness's useful tools through `toolkit_tools` (list) and `toolkit_call` (run): frame-exact move screenshots, stage screenshots, a solo match driven frame by frame with hitboxes, ISO crash and FPS checks, extras triage, the m-ex CLI, Crazy Hand FSM patches, ISO/DAT readers and the Melee decompilation (`decomp` needs a local doldecomp/melee checkout, `MELEE_DECOMP`).

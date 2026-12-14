@@ -52,7 +52,12 @@ def skeleton_metadata(skeleton):
     return {'order': order, 'parent': parent, 'rename': {n: n for n in names}, 'rest': rest}
 
 
-def animation_channels(animation, names, allow_unbound=()):
+def animation_channels(animation, names, allow_unbound=(), needed=None):
+    """`needed`: bones whose motion the caller will use. A track with inheritance
+    flags this decoder cannot evaluate stops the decode only when it is on one of
+    them; on any other bone (cloth, hair) the track is left out and listed, so
+    that bone keeps its rest pose. None keeps the strict behaviour: every flagged
+    track is an error."""
     end = float(animation.final_frame_index)
     if not np.isfinite(end) or end < 0 or not end.is_integer():
         raise ValueError('expected a finite integer final frame index')
@@ -74,6 +79,10 @@ def animation_channels(animation, names, allow_unbound=()):
                 flags = track.transform_flags
                 if track.compensate_scale or any(getattr(flags, f) for f in (
                     'override_translation', 'override_rotation', 'override_scale', 'override_compensate_scale')):
+                    if needed is not None and node.name not in needed:
+                        ignored.append({'group': 'Transform', 'node': node.name,
+                                        'reason': 'inheritance flags on a bone the transfer does not use; left at rest'})
+                        continue
                     raise ValueError(f'unsupported transform inheritance flags: {node.name}')
                 if len(track.values) not in (1, end + 1):
                     raise ValueError(f'track must be constant or cover all frames: {node.name}')

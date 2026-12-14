@@ -3,8 +3,7 @@ Starting a game from the shelf, and watching it until it closes.
 
 The command line follows Melee Unlocked's launch contract: every path the game
 writes goes to the entry's own data folder (``shelf.data_dir``), which is also
-its working folder (the Mods folder and the crash files follow the working
-folder, not a flag), except
+its working folder (including the crash files), except
 
   * the game's settings: one port-settings.ini in the Play folder, shared by every
     game on the shelf (the first game copies the Melee Unlocked folder's own one into it,
@@ -12,7 +11,7 @@ folder, not a flag), except
     couples its Mods catalog to the settings path, so project sessions stage
     the current shared INI beside their catalog and merge the settings the game saved on exit;
   * the built-in "Nucleus Unlocked" entry (id retail), which uses the Slippi folders the user already
-    has: the netplay Dolphin's User/Slippi folder (their account) and, as its launch replay folder,
+    has: a fresh copy of the account in netplay Dolphin's User/Slippi folder and, as its launch replay folder,
     the one Tracker indexes (Tracker's own choice, else the Slippi Launcher's). A replay folder the
     player saves in the game's own settings (``replay_folder`` in the settings file it is given)
     takes precedence over that launch folder; Tracker reads that setting too and lists the folder
@@ -24,10 +23,13 @@ A Slippi account chosen on the page (play/accounts.py) that is not the one the g
 itself is given as ``--user-dir``: that account's own folder in Play's ``accounts`` folder. Vanilla
 never gets one.
 
-Every game brings its own fighters: ``--fighters-dir`` is the added entry's own
-``games/<id>/fighters`` folder when it has one, else ``none`` (the built-in Nucleus and
-Vanilla always ``none``), so fighters installed in the Melee Unlocked folder never show
-up in a game that did not bring them. ``--no-remember-iso`` keeps the game from
+Unless unlocked_fighters is enabled, all games get ``--fighters-dir none`` to suppress
+the client's fallback to a folder beside the game. With the gate open,
+the built-in Nucleus Unlocked gets ``--fighters-dir`` pointing to Play's ``Fighters``
+folder beside NewStages and MenuMods. The game creates it on first install unless
+Play moved earlier installs there. An added entry gets only the fighters its project
+brought in ``games/<id>/fighters``, otherwise ``none`` (Fighters stays dimmed).
+Vanilla always gets ``none``. ``--no-remember-iso`` keeps the game from
 recording the disc in %LOCALAPPDATA%\\MeleeUnlocked\\launcher.ini, and ``--no-dialogs``
 turns its message boxes off: a refusal, fatal error or crash is logged, written to a
 file and ends the game with its code, and the card says what happened in words
@@ -47,9 +49,9 @@ working folder (some refusals are printed there and not logged).
 A replay from Tracker (``watch_replay``) runs the same program as a replay viewer:
 ``--replay <file> --sys-dir <Melee Unlocked>\\SysPlayback`` with the user's disc, no
 installed fighters, no dialogs, and everything it writes in Play's own ``data/_replay``
-folder (the viewer records what it shows: that recording goes to ``_replay/Replays``,
-cleared before each replay, never to the user's Slippi replay folder). The file must be a
-replay Tracker has indexed, on this computer, and pass slp_meta's size and shape checks.
+folder (the viewer records what it shows in ``_replay/Replays``, cleared before each replay).
+Tracker supplies its indexed replay file and the client checks whether its contents can be
+played. Tracker does not look up any modded disc.
 
 Job kind ``play_launch`` (one at a time, kept in memory only): its ``extra.phase``
 is 'launching' then 'running' (with ``extra.pid``), and its result says how the game
@@ -74,7 +76,7 @@ package's Nucleus.sh: that script adds the unpacked folder's own places (its Use
 port-settings.ini, and a remembered disc path), and nothing the player owns may live in a
 versions/<version>-<hash> folder that the next update replaces. Every place is on the command line
 instead, under Play's data exactly as on Windows (--settings-path, --user-dir, --card-dir,
---replay-dir, --sysgen-data-dir, --log-file, --shader-cache, and the working folder for Mods and
+--replay-dir, --sysgen-data-dir, --log-file, --shader-cache, and the working folder for
 crash files). The game is started in its own session (it must outlive the backend), with the
 library folders a packaged Nucleus set for itself left out (client.program_environment), and only
 on a processor with AVX2 (client.cpu_refused, then the program's own ``cpu_supported``). The
@@ -97,14 +99,13 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from core import jobs
-from play import client, session_settings, shelf
-from shared import play_watch
+from core import gates, jobs
+from play import client, platforms, session_settings, shelf
 
 logger = logging.getLogger(__name__)
 
@@ -170,8 +171,8 @@ def _one_start(start_session):
     """Reserve the launch before planning it, then hand off to the single play_launch job."""
     @wraps(start_session)
     def guarded(*args, **kwargs):
-        from play import project
-        with exclusive_start():
+        from play import managed, project
+        with exclusive_start(), managed.reserve_client():
             if project.importing():
                 raise PlayError('Wait for the project export to finish.', 409)
             running = jobs.active_job(LAUNCH_KIND)
@@ -213,46 +214,35 @@ def _launch_flags(options, fighters_dir):
     return flags
 
 
-def build_command(*, client_folder, entry, retail_iso, play_root, data_dir, engine=None,
-                  slippi_user_dir=None, replay_dir=None, entry_disc=None, fighters_dir=None,
+def build_command(*, client_folder, entry, retail_iso, play_root, data_dir,
+                  user_dir=None, replay_dir=None, fighters_dir=None,
                   options=client.LAUNCH_OPTIONS, extra_args=(), platform=None, settings_file=None):
     """The command that starts `entry`. Every path is given: this only arranges them.
 
-    `client_folder` must be one client.check_folder verified. `slippi_user_dir` and
-    `replay_dir` are the user's own Slippi folders for the built-in Nucleus entry (None:
-    the entry's own). `entry_disc` is an added entry's disc, played as a mod disc on the
-    Source Port or as the disc itself on the compatibility engine, with the retail disc
-    as its base. `fighters_dir` is the entry's own fighters folder (None: ``none``, no
-    installed fighters and no plugins). `options` are the launch options the program
+    `client_folder` must be one client.check_folder verified. `user_dir` is a Play-owned
+    account profile (None: the entry's own). `replay_dir` is Tracker's replay folder or None
+    to record under the entry. `fighters_dir` is the project's fighters folder (None: ``none``,
+    no installed fighters and no plugins). Nucleus Unlocked uses the shared Play folder.
+    `options` are the launch options the program
     accepts (client.launch_options). `extra_args` is for tests only (``--hidden --frames 600``).
-    `platform` is whose client it is (default: this computer's): it names the program, nothing else."""
-    engine = engine or entry.get('engine') or shelf.ENGINE_SOURCE
-    if entry.get('builtin') or entry.get('id') in shelf.BUILTIN_IDS or entry.get('projectKey'):
-        engine = shelf.ENGINE_SOURCE    # Nucleus and Vanilla never use the retired compatibility engine
+    `platform` selects the program and resource paths (default: this computer's client)."""
     folder, play_root, data = Path(client_folder), Path(play_root), Path(data_dir)
-    exe = client.executable(folder, engine, platform=platform)
-    if (entry.get('options') or {}).get('vanilla') or entry.get('builtin') or entry.get('id') in shelf.BUILTIN_IDS:
-        fighters_dir = None             # the built-in games never have installed fighters
+    exe = client.executable(folder, platform=platform)
     vanilla = bool((entry.get('options') or {}).get('vanilla'))
-    if vanilla and entry_disc is not None:
-        raise PlayError('Vanilla plays your own disc only.')
-    if entry_disc is not None:
-        card_dir = data / 'User' / 'GC' / 'Mods' / entry['id']
-    else:
-        card_dir = data / 'User' / 'GC' / 'CardA'      # --vanilla-only adds VanillaOnly itself
-    user_dir = Path(slippi_user_dir) if slippi_user_dir else data / 'User' / 'Slippi'
+    if not gates.enabled('unlocked_fighters'):
+        fighters_dir = None
+    elif entry.get('id') == shelf.RETAIL_ID and not vanilla:
+        fighters_dir = play_root / shelf.SHARED_FIGHTERS_DIR
+    elif vanilla or entry.get('builtin') or entry.get('id') in shelf.BUILTIN_IDS:
+        fighters_dir = None             # Vanilla never has installed fighters
+    card_dir = data / 'User' / 'GC' / 'CardA'      # --vanilla-only adds VanillaOnly itself
+    user_dir = _play_user_dir(play_root, user_dir or data / 'User' / 'Slippi')
     replays = Path(replay_dir) if replay_dir else data / shelf.REPLAY_DIR
 
-    if entry_disc is not None and engine == shelf.ENGINE_COMPAT:
-        disc_args = ['--iso', str(entry_disc), '--mod-base-iso', str(retail_iso)]
-    elif entry_disc is not None:
-        disc_args = ['--iso', str(retail_iso), '--mod-iso', str(entry_disc)]
-    else:
-        disc_args = ['--iso', str(retail_iso)]
-    args = [str(exe), *disc_args,
+    args = [str(exe), '--iso', str(retail_iso),
             '--threaded-renderer',
             '--settings-path', str(settings_file or play_root / shelf.GAME_SETTINGS_FILE),
-            '--sys-dir', str(folder / client.SYS_DIR),
+            '--sys-dir', str(client.sys_directory(folder, platform=platform)),
             '--user-dir', str(user_dir),
             '--sysgen-data-dir', str(data),
             '--card-dir', str(card_dir),
@@ -263,25 +253,38 @@ def build_command(*, client_folder, entry, retail_iso, play_root, data_dir, engi
     if vanilla:
         args.append('--vanilla-only')
     args.extend(str(a) for a in extra_args)
-    dirs = [data, card_dir, play_root / shelf.SHADER_CACHE_DIR]
-    if not slippi_user_dir:
-        dirs.append(user_dir)
+    dirs = [data, card_dir, play_root / shelf.SHADER_CACHE_DIR, user_dir]
     if not replay_dir:
         dirs.append(replays)
     return LaunchCommand(args=args, cwd=data, make_dirs=tuple(dirs), console=data / CONSOLE_FILE)
 
 
-def settings_window_command(*, client_folder, play_root, options=client.LAUNCH_OPTIONS, platform=None):
+def _play_user_dir(play_root, path):
+    path = Path(path)
+    if not path.resolve().is_relative_to(play_root.resolve()):
+        raise PlayError('The game user folder must be inside Play data.')
+    return path
+
+
+def settings_window_command(*, client_folder, play_root, user_dir=None, options=client.LAUNCH_OPTIONS, platform=None):
     """The game's own settings window, on its own: no disc, the shared settings file."""
     folder, play_root = Path(client_folder), Path(play_root)
     work = play_root / shelf.DATA_DIR / SETTINGS_WINDOW_DIR
-    args = [str(client.executable(folder, shelf.ENGINE_SOURCE, platform=platform)), '--settings-window',
+    user_dir = _play_user_dir(play_root, user_dir or play_root / shelf.DATA_DIR / shelf.RETAIL_ID / 'User' / 'Slippi')
+    cards, replays, shaders = work / 'User' / 'GC' / 'CardA', work / shelf.REPLAY_DIR, play_root / shelf.SHADER_CACHE_DIR
+    args = [str(client.executable(folder, platform=platform)), '--settings-window',
             '--settings-path', str(play_root / shelf.GAME_SETTINGS_FILE),
-            '--sys-dir', str(folder / client.SYS_DIR),
+            '--sys-dir', str(client.sys_directory(folder, platform=platform)),
+            '--user-dir', str(user_dir),
+            '--sysgen-data-dir', str(work),
+            '--card-dir', str(cards),
+            '--replay-dir', str(replays),
+            '--shader-cache', str(shaders),
             '--log-file', str(work / SETTINGS_LOG_FILE)]
     if client.NO_DIALOGS_OPTION in options:
         args.append(client.NO_DIALOGS_OPTION)
-    return LaunchCommand(args=args, cwd=work, make_dirs=(work,), console=work / CONSOLE_FILE)
+    return LaunchCommand(args=args, cwd=work, make_dirs=(work, user_dir, cards, replays, shaders),
+                         console=work / CONSOLE_FILE)
 
 
 def replay_command(*, client_folder, replay, retail_iso, play_root, options=client.LAUNCH_OPTIONS, extra_args=(),
@@ -291,10 +294,10 @@ def replay_command(*, client_folder, replay, retail_iso, play_root, options=clie
     Every path is given: this only arranges them."""
     folder, play_root = Path(client_folder), Path(play_root)
     work = play_root / shelf.DATA_DIR / REPLAY_WORK_DIR
-    args = [str(client.executable(folder, shelf.ENGINE_SOURCE, platform=platform)),
+    args = [str(client.executable(folder, platform=platform)),
             '--iso', str(retail_iso),
             '--replay', str(replay),
-            '--sys-dir', str(folder / client.SYS_PLAYBACK_DIR),
+            '--sys-dir', str(client.sys_directory(folder, playback=True, platform=platform)),
             '--threaded-renderer',
             '--settings-path', str(play_root / shelf.GAME_SETTINGS_FILE),
             '--user-dir', str(work / 'User' / 'Slippi'),
@@ -303,7 +306,11 @@ def replay_command(*, client_folder, replay, retail_iso, play_root, options=clie
             '--log-file', str(work / LOG_FILE),
             '--shader-cache', str(play_root / shelf.SHADER_CACHE_DIR),
             *_launch_flags(options, None)]
-    args.extend(str(a) for a in extra_args)
+    replay_args = [str(arg) for arg in extra_args]
+    if client.REPLAY_SPEED_OPTION not in options and client.REPLAY_SPEED_OPTION in replay_args:
+        index = replay_args.index(client.REPLAY_SPEED_OPTION)
+        del replay_args[index:index + 2]
+    args.extend(replay_args)
     return LaunchCommand(args=args, cwd=work, console=work / CONSOLE_FILE, replay=True,
                          make_dirs=(work, work / 'Replays', work / 'User' / 'Slippi',
                                     play_root / shelf.SHADER_CACHE_DIR))
@@ -342,7 +349,10 @@ def slippi_user_dir_candidates(platform, *, home, env, launcher=None):
     first. `home` is the home folder, `env` the environment, `launcher` the Slippi Launcher's own
     folder (shared.ingame.boot.launcher_dir()).
 
-    Windows: the Launcher's netplay Dolphin is portable, ``<Launcher>/netplay/User/Slippi``.
+    Windows: the Launcher's netplay Dolphin is portable, ``<Launcher>/netplay/User/Slippi``
+    for the stable build and ``<Launcher>/netplay-beta/User/Slippi`` for mainline beta.
+    macOS: Slippi Dolphin uses ``~/Library/Application Support/com.project-slippi.dolphin``
+    with a portable-style User folder per Dolphin build. Older builds used flat folders.
     Linux: Slippi Dolphin keeps its user folder in its own XDG places, not under the Launcher's
     (slippi-launcher's ishiiruka_installation.ts and mainline_installation.ts; the same list the game
     itself searches, port/runtime/hle/slippi_account.h): the stable build's ``~/.config/SlippiOnline``,
@@ -358,7 +368,20 @@ def slippi_user_dir_candidates(platform, *, home, env, launcher=None):
 
     if launcher:
         add(launcher, 'netplay', 'User', 'Slippi')
-    if not platform.posix or not home:
+        if platform == platforms.WINDOWS:
+            add(launcher, 'netplay-beta', 'User', 'Slippi')
+    if not home:
+        return out
+    if platform == platforms.MAC:
+        support = os.path.join(home, 'Library', 'Application Support')
+        dolphin = os.path.join(support, 'com.project-slippi.dolphin')
+        add(dolphin, 'netplay', 'User', 'Slippi')
+        add(dolphin, 'netplay-beta', 'User', 'Slippi')
+        add(dolphin, 'Slippi')
+        add(support, 'Slippi', 'Slippi')
+        add(support, 'SlippiOnline', 'Slippi')
+        return out
+    if platform != platforms.LINUX:
         return out
     config = (env.get('XDG_CONFIG_HOME') or '').strip() or os.path.join(home, '.config')
     data = (env.get('XDG_DATA_HOME') or '').strip() or os.path.join(home, '.local', 'share')
@@ -387,6 +410,14 @@ def pick_slippi_user_dir(candidates, *, is_dir=os.path.isdir, is_file=os.path.is
     return existing[0] if existing else None
 
 
+def slippi_user_dirs(platform):
+    """Account folder candidates for this machine, in launch preference order."""
+    from shared.ingame.boot import launcher_dir
+
+    return slippi_user_dir_candidates(
+        platform, home=os.path.expanduser('~'), env=os.environ, launcher=launcher_dir())
+
+
 def slippi_folders(platform=None):
     """(user dir, replay dir) of the user's own Slippi setup, each None when not found: Slippi
     Dolphin's Slippi user folder (their account; slippi_user_dir_candidates) and the folder Tracker
@@ -394,9 +425,7 @@ def slippi_folders(platform=None):
     platform = platform or client.platform()
     user_dir = None
     try:
-        from shared.ingame.boot import launcher_dir
-        user_dir = pick_slippi_user_dir(slippi_user_dir_candidates(
-            platform, home=os.path.expanduser('~'), env=os.environ, launcher=launcher_dir()))
+        user_dir = pick_slippi_user_dir(slippi_user_dirs(platform))
     except Exception:  # noqa: BLE001 - no Slippi Launcher: the entry's own folder
         logger.debug('Play: no Slippi user folder', exc_info=True)
     return user_dir, tracker_replay_folder()
@@ -490,7 +519,7 @@ def ready_client(*, check_update=False):
     """The verified Melee Unlocked folder a launch starts from, once its facts say this
     computer can run it. Raises PlayError saying what to do."""
     if not client.supported():
-        raise PlayError(client.UNSUPPORTED)
+        raise PlayError(client.unsupported_reason())
     if client.cpu_refused():
         raise PlayError(CPU_MESSAGE)
     try:
@@ -511,6 +540,15 @@ def _seed_settings(folder):
         logger.warning('Play: the Melee Unlocked settings could not be copied', exc_info=True)
 
 
+def _account_profile(entry, launcher_dir):
+    from play import accounts
+
+    try:
+        return accounts.launch_user_dir(entry, launcher_dir=launcher_dir)
+    except OSError as e:
+        raise PlayError('Play could not prepare its copy of the Slippi account.') from e
+
+
 def plan(entry, *, extra_args=(), check_update=False):
     """The command for an entry, from the shelf, the Nucleus Unlocked installation and the
     user's disc. Raises PlayError for what the user has to fix first."""
@@ -518,27 +556,24 @@ def plan(entry, *, extra_args=(), check_update=False):
     iso = retail_iso()
     if iso is None:
         raise PlayError(no_iso_message())
-    disc = shelf.disc_path(entry)
-    if disc is not None and not disc.is_file():
-        raise PlayError("This game's disc is missing from its folder. Remove it and add it to the shelf again.")
-    user_dir = replays = None
+    launcher_dir = replays = None
     if entry['id'] == shelf.RETAIL_ID:
-        user_dir, replays = slippi_folders()
+        if gates.enabled('unlocked_fighters'):
+            shelf.move_legacy_fighters()
+        launcher_dir, replays = slippi_folders()
+        if launcher_dir and replays and Path(replays).resolve().is_relative_to(Path(launcher_dir).resolve()):
+            replays = None
     elif entry['id'] in shelf.BUILTIN_IDS:
         replays = tracker_replay_folder()     # Vanilla: the replays Tracker sees, never the user's account
-    from play import accounts
-    chosen = accounts.launch_user_dir(entry)  # the account chosen on the page, when the game would find another
-    if chosen is not None:
-        user_dir = chosen
+    user_dir = _account_profile(entry, launcher_dir)
     _seed_settings(folder)
-    from play import routing
-    engine, _reason = routing.effective_engine(entry, folder)
+    fighters = shelf.fighters_dir(entry) if gates.enabled('unlocked_fighters') else None
     try:
-        options = client.launch_options(client.executable(folder, engine))
+        options = client.launch_options(client.executable(folder))
         return build_command(
             client_folder=folder, entry=entry, retail_iso=iso, play_root=shelf.play_root(),
-            data_dir=shelf.data_dir(entry), engine=engine, slippi_user_dir=user_dir, replay_dir=replays,
-            entry_disc=disc, fighters_dir=routing.own_fighters(entry), options=options,
+            data_dir=shelf.data_dir(entry), user_dir=user_dir, replay_dir=replays,
+            fighters_dir=fighters if fighters is not None and fighters.is_dir() else None, options=options,
             extra_args=extra_args, settings_file=(
                 shelf.project_profile(entry) / shelf.GAME_SETTINGS_FILE if entry.get('projectKey') else None))
     except client.ClientError as e:
@@ -593,9 +628,11 @@ def start(command: LaunchCommand, *, supervise=False):
         settings = Path(command.args[command.args.index('--settings-path') + 1])
         _sync_sheik_portraits(settings.parent)
     if supervise:
+        from shared.play_watch import LinuxWatch
+
         if command.console is not None:
             Path(command.console).parent.mkdir(parents=True, exist_ok=True)
-        return play_watch.LinuxWatch(command)
+        return LinuxWatch(command)
     from shared.ingame.boot import start_detached
     own = detached_options()
     if command.console is None:
@@ -944,18 +981,32 @@ def run_session(job, command: LaunchCommand, *, entry_id, check_disc=None):
         check_disc()
     since = time.time()
     _session_settings(entry_id, starting=True)
-    try:
-        proc = start(command, supervise=True) if sys.platform == 'linux' else start(command)
-    except Exception:
-        _session_settings(entry_id)
-        raise
-    return follow_session(job, proc, command, entry_id=entry_id, since=since)
+    from play import portrait_link
+    portrait_entry = None
+    if entry_id and entry_id != shelf.VANILLA_ID and client.mentions(Path(command.args[0]), (portrait_link.NONCE_HEADER,)):
+        entry = shelf.find(entry_id)
+        if entry:
+            portrait_entry = entry_id if entry.get('projectKey') else shelf.RETAIL_ID
+    with portrait_link.open_session(portrait_entry) as credentials:
+        if credentials:
+            command = replace(command, env_set={**command.env_set, **credentials})
+        try:
+            proc = start(command, supervise=True) if sys.platform == 'linux' else start(command)
+        except Exception:
+            _session_settings(entry_id)
+            raise
+        return follow_session(job, proc, command, entry_id=entry_id, since=since)
 
 
 def follow_session(job, proc, command: LaunchCommand, *, entry_id, since, supervisor=None):
     """Watch a started (or re-attached) game until it ends, with running.json naming it all the
     while, and say how it ended."""
-    worker = proc if isinstance(proc, play_watch.LinuxWatch) else None
+    worker = None
+    if sys.platform == 'linux':
+        from shared.play_watch import LinuxWatch
+
+        if isinstance(proc, LinuxWatch):
+            worker = proc
     if worker:
         supervisor = worker.supervisor
 
@@ -1389,21 +1440,13 @@ def dolphin_command(slippi_path, disc):
 
 
 def _launch_dolphin(entry, slippi_path):
-    """Hand the entry's disc to the user's own Slippi Dolphin."""
-    disc = shelf.disc_path(entry)
+    """Hand the retail disc to the user's own Slippi Dolphin."""
+    disc = retail_iso()
     if disc is None:
-        disc = retail_iso()
-        if disc is None:
-            raise PlayError(no_iso_message())
-    elif not disc.is_file():
-        raise PlayError("This game's disc is missing from its folder. Remove it and add it to the shelf again.")
+        raise PlayError(no_iso_message())
     command = dolphin_command(slippi_path, disc)
-    pack = entry.get('texturePack') if isinstance(entry.get('texturePack'), dict) else None
 
     def run(job):
-        if pack:
-            job.progress(None, 'Loading its HD textures...', phase='launching', entryId=entry['id'])
-            load_textures(entry, pack, str(client.local_path(slippi_path)))
         job.progress(None, 'Starting Dolphin...', phase='launching', entryId=entry['id'])
         since = time.time()
         start(command)
@@ -1420,34 +1463,24 @@ def _launch_dolphin(entry, slippi_path):
     return job_id
 
 
-def load_textures(entry, pack, slippi_path):
-    """Make a game's own texture pack (kept when it was added from a bundle) the one Slippi
-    Dolphin loads, as Play in Dolphin does for the bundle (projects/routes/bundles.py)."""
-    from projects.routes.bundles import load_texture_pack
-    from core.path_safety import validate_path_segment
-    folder = shelf.textures_dir(entry)
-    build_name = validate_path_segment(pack.get('buildName'), field='texture pack')
-    files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.png') \
-        if folder is not None and folder.is_dir() else []
-    return load_texture_pack(slippi_path, build_name, ((p.name, lambda p=p: open(p, 'rb')) for p in files))
-
-
 REPLAY_NO_PLAYBACK = ('This Nucleus Unlocked cannot play replays: its folder has no SysPlayback folder. '
                       'Update Nucleus Unlocked.')
+REPLAY_SPEEDS = ('1', '0.5', '0.25', '0.2', '0.1')
 
 
 def replay_status():
-    """{available, reason} for "Watch in Melee Unlocked": whether a replay could start now
-    (the folder, its SysPlayback, the processor, the user's disc), and if not, why."""
+    """Whether a replay can start, and the speed choices the installed viewer accepts."""
     try:
         folder = ready_client()
-    except PlayError as e:
+        exe = client.executable(folder)
+    except (PlayError, client.ClientError) as e:
         return {'available': False, 'reason': str(e)}
-    if not (folder / client.SYS_PLAYBACK_DIR).is_dir():
+    if not client.sys_directory(folder, playback=True).is_dir():
         return {'available': False, 'reason': REPLAY_NO_PLAYBACK}
     if retail_iso() is None:
         return {'available': False, 'reason': no_iso_message()}
-    return {'available': True, 'reason': None}
+    speeds = REPLAY_SPEEDS if client.REPLAY_SPEED_OPTION in client.launch_options(exe) else ()
+    return {'available': True, 'reason': None, 'replay_speeds': speeds}
 
 
 def checked_replay(path) -> Path:
@@ -1494,7 +1527,7 @@ def watch_replay(path, *, extra_args=()):
     """Start a play_launch job that plays a Tracker replay in Melee Unlocked's replay viewer.
     Returns the job id. Raises PlayError, managed.UpdateRequired or jobs.JobBusy."""
     folder = ready_client(check_update=True)
-    if not (folder / client.SYS_PLAYBACK_DIR).is_dir():
+    if not client.sys_directory(folder, playback=True).is_dir():
         raise PlayError(REPLAY_NO_PLAYBACK)
     iso = retail_iso()
     if iso is None:
@@ -1503,7 +1536,7 @@ def watch_replay(path, *, extra_args=()):
     _seed_settings(folder)
     try:
         command = replay_command(client_folder=folder, replay=replay, retail_iso=iso, play_root=shelf.play_root(),
-                                 options=client.launch_options(client.executable(folder, shelf.ENGINE_SOURCE)),
+                                 options=client.launch_options(client.executable(folder)),
                                  extra_args=extra_args)
     except client.ClientError as e:
         raise PlayError(str(e))
@@ -1520,10 +1553,12 @@ def open_settings_window():
     """Start a play_launch job that shows the game's own settings window. Returns the job id."""
     folder = ready_client()
     _seed_settings(folder)
+    launcher_dir, _ = slippi_folders()
     try:
         command = settings_window_command(
             client_folder=folder, play_root=shelf.play_root(),
-            options=client.launch_options(client.executable(folder, shelf.ENGINE_SOURCE)))
+            user_dir=_account_profile({'id': shelf.RETAIL_ID}, launcher_dir),
+            options=client.launch_options(client.executable(folder)))
     except client.ClientError as e:
         raise PlayError(str(e))
     return jobs.start(LAUNCH_KIND, lambda job: run_session(job, command, entry_id=None),

@@ -1,0 +1,85 @@
+.skin-sound {
+  margin: auto;
+  color-scheme: dark;
+  width: min(570px, 92vw);
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: var(--space-6);
+  color: var(--color-text-primary);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.skin-sound::backdrop { background: rgb(0 0 0 / 68%); }
+.skin-sound h2 { font: var(--font-bold) var(--text-xl) var(--font-display); }
+.skin-sound p { color: var(--color-text-secondary); line-height: 1.5; margin: 8px 0; }
+.skin-sound p:last-child { margin: 20px 0 0; }
+.skin-sound p[role="alert"] { color: #ffac94; }
+.skin-sound-card {
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin: 16px 0;
+  padding: 16px;
+}
+.skin-sound-card strong { color: var(--color-cyan); }
+.skin-sound-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.skin-sound-row:first-child { margin: 0; }
+.skin-sound-row > :is(span, h2, strong) { flex: 1; }
+.skin-sound-row :is(select, button) {
+  cursor: pointer;
+  font: inherit;
+  background: var(--color-bg-elevated);
+  color: inherit;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  padding: 8px 12px;
+}
+.skin-sound-row select { max-width: 52%; }
+.skin-sound-row button:hover { border-color: var(--color-cyan); }
+.skin-sound-row button[aria-pressed] { min-width: 96px; }
+.skin-sound-row button:is(.skin-sound-primary, [aria-pressed="true"]) {
+  background: var(--color-cyan);
+  color: var(--color-bg-deep);
+  font-weight: 600;
+}
+
+.skin-sound-row input[type="search"] {
+  font: inherit;
+  padding: 8px 12px;
+  color: inherit;
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  max-width: 55%;
+}
+.skin-sound-clips {
+  margin-top: 10px;
+  height: clamp(160px, 94vh - 424px, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 8px;
+}
+.skin-sound-clips h3 {
+  position: sticky;
+  top: 0;
+  padding: 7px 10px;
+  background: var(--color-bg-deep);
+  color: var(--color-cyan);
+  font: var(--font-semibold) var(--text-xs) var(--font-display);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.skin-sound-clips .skin-sound-row {
+  margin: 0;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+.skin-sound-clips small {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}

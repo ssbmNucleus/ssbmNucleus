@@ -45,12 +45,13 @@ export default function PoseManagerModal({
   displayName,
   baseSkinId,
   // Optional list of models to choose from in the create view:
-  // [{ value, label, skinId? , costumeCode? }]. Falls back to baseSkinId /
+  // [{ value, label, skinId?, costumeCode?, viewerPaths? }]. Falls back to baseSkinId /
   // the default costume code when omitted.
   models,
   // A model's `value` to open straight into the create view on (the costume
   // menu's "New pose with this model"); null opens on the library as usual.
   createWith = null,
+  portalHost,
   onClose,
   onRefresh,
   onCostumesUpdated,
@@ -281,6 +282,7 @@ export default function PoseManagerModal({
                       key={`${selectedModel?.value || baseSkinId || 'default'}|${startFrom?.poseName || 'new'}`}
                       ref={viewerRef}
                       character={character}
+                      preparedPaths={selectedModel?.viewerPaths}
                       skinId={selectedModel ? (selectedModel.skinId || undefined) : (baseSkinId || undefined)}
                       costumeCode={selectedModel
                         ? (selectedModel.skinId ? undefined : selectedModel.costumeCode)
@@ -382,6 +384,6 @@ export default function PoseManagerModal({
     </div>
   )
 
-  const portalTarget = getAppContentPortalTarget()
+  const portalTarget = portalHost ?? getAppContentPortalTarget()
   return portalTarget ? createPortal(modal, portalTarget) : modal
 }

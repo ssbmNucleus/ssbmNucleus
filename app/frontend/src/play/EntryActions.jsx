@@ -1,6 +1,6 @@
 /**
- * EntryActions - what sits beside a card's Play button: where to play it (TargetChooser) and
- * the entry menu (for an added game: rename, describe, change cover, choose its engine, remove).
+ * EntryActions - the menu beside a card's Play button. For a project game it can
+ * rename, describe, change the cover or remove the card.
  * Open data folder and Report are once at the top of the page (PlayApp), not on each card.
  * Every change goes through the Play routes, which need the window's key.
  */
@@ -10,42 +10,9 @@ import { playHoverSound, playSound } from '../shared/audio/sounds'
 import { useClickOutside } from '../shared/hooks/useClickOutside'
 import { appAlert, appConfirm, appPrompt } from '../shared/ui/appDialogs'
 import { COVER_TYPES } from '../shared/jobs/shelfAdd'
-import { isBuiltin, targetChoices } from './playCards'
-
-// Which Melee Unlocked engine plays an added game (play/routing.py decides for 'auto').
-const ENGINE_CHOICES = [
-  { id: 'auto', label: 'Automatic', title: 'The Source Port when every fighter can run there, else the compatibility engine.' },
-  { id: 'source', label: 'Source Port', title: 'Faster. Fighters whose code has not been built may not work.' },
-  { id: 'compat', label: 'Compatibility', title: "Slower. Runs the disc's own code (melee_port.exe)." },
-]
-
-/**
- * Melee Unlocked or Dolphin, for an added game that can be played in both. Remembered when it is
- * played. The built-in Nucleus and Vanilla cards have none: they start the Nucleus client.
- */
-export function TargetChooser({ entry, target, setTarget, disabled }) {
-  if (isBuiltin(entry)) return null
-  const choices = targetChoices(entry)
-  if (choices.filter((choice) => choice.available).length < 2) return null
-  return (
-    <select
-      className="play-target"
-      aria-label={`Where to play ${entry.name}`}
-      value={target}
-      disabled={disabled}
-      onChange={(e) => setTarget(e.target.value)}
-    >
-      {choices.map((choice) => (
-        <option key={choice.id} value={choice.id} disabled={!choice.available} title={choice.reason || undefined}>
-          {choice.label}{choice.available ? '' : ' (not available)'}
-        </option>
-      ))}
-    </select>
-  )
-}
 
 export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, onCheckAndPlay,
-  onCheckForUpdates, checkingForUpdates, clientDetails }) {
+  onCheckForUpdates, checkingForUpdates, clientDetails, onInstalledSkins }) {
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState(false)
   const menuRef = useRef(null)
@@ -108,7 +75,7 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
 
   const remove = () => act(async () => {
     const yes = await appConfirm(
-      `Remove "${entry.name}" from the shelf? Its disc, its saves and its memory card are deleted. This cannot be undone.`,
+      `Remove "${entry.name}" from the shelf? Its installed mods, saves and memory card are deleted. This cannot be undone.`,
       { title: 'Remove game', confirmText: 'Remove' })
     if (!yes) return
     await api.delete(path)
@@ -116,13 +83,8 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
     await onChanged()
   })
 
-  const chooseEngine = (engine) => act(async () => {
-    await api.patch(path, { engine })
-    playSound('boop')
-    await onChanged()
-  })
-
   const items = []
+  if (onInstalledSkins) items.push({ label: 'Installed skins', run: () => { setOpen(false); onInstalledSkins() } })
   // The offer may be stale if the connection went away. This still goes through the launch check.
   if (onCheckAndPlay) items.unshift({ label: 'Check and play', run: () => act(onCheckAndPlay) })
   if (onCheckForUpdates) {
@@ -138,15 +100,6 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
       { label: 'Edit description', run: describe },
       { label: 'Change cover', run: chooseCover },
     )
-    const current = entry.engineChoice || 'auto'
-    for (const choice of entry.origin?.kind === 'project' ? [] : ENGINE_CHOICES) {
-      items.push({
-        label: `${current === choice.id ? '✓ ' : ''}Engine: ${choice.label}`,
-        title: choice.title,
-        run: () => chooseEngine(choice.id),
-        disabled: running || current === choice.id,
-      })
-    }
     items.push({ label: 'Remove from shelf', run: remove, danger: true, disabled: running })
   }
 

@@ -1,6 +1,6 @@
 # Skin Creator
 
-The Skin Creator is the in-app editor for making your own costume: open a skin, paint on it, recolor it, watch the changes on the live 3D model, and save the result as a new vault skin.
+The Skin Creator is the in-app editor for making your own costume: open a skin, paint on it, recolor it, watch the changes on the live 3D model, and save the result in your Vault.
 
 ## Opening A Costume
 
@@ -10,6 +10,17 @@ The Skin Creator opens from the vault. You can start from:
 - a vanilla costume, as a clean base
 
 The costume loads into a live 3D viewport with its full texture list alongside.
+
+## Edit Model Parts
+
+Under **Vault → Characters**, choose a standard fighter and click a saved skin or its pencil. Choose **Edit model** beside **Edit Textures**. Install **Model import tools** from **Settings → Nucleus → AI** for Blender 4.3.2. You can preview edits before installing it.
+
+1. Click a part in the 3D view or the list. Drag to rotate, scroll to zoom and use **Reset view** to recenter. Names describe the texture or the part's location in the front view. The number distinguishes pieces with the same name. The preview shows the model at rest with approximate lighting and materials.
+2. Adjust **Scale** or move along X, Y and Z. **Hide part** removes that piece from the copy. **Reset** undoes the selected part's edits. Linked low-detail pieces follow the main part. Other low-detail pieces and alternate poses appear when selected.
+3. To swap, choose another Vault skin of the same fighter and check **Use matching part**. This brings over the shape, bone weights and compatible texture. Use one donor per save. The editor checks the part slots, skeleton, image size and format. A shared image needs all its parts swapped together. Palette and multi-texture swaps and loose accessories aren't supported.
+4. Enter a name and choose **Save as new skin**. The original and donor stay in the Vault. Open the copy to paint it or make more changes. To recover a part hidden in a saved copy, start from the original.
+
+Choose **Popo** or **Nana** for Ice Climbers. Edit one climber at a time and save both together. Zelda and Sheik have separate skins. Editing Kirby's costume leaves separate copy-ability files alone. Mr. Game & Watch keeps his existing colors in the saved skin.
 
 ## Arrange Your Workspace
 
@@ -155,17 +166,18 @@ Lighting and material settings still determine which colors affect the model.
 Animation curves, vertex colors and scripted stage effects are not editable here.
 
 These controls work in both Skin Creator and Stage Creator. Paired Ice Climbers
-editing currently supports textures only. Save creates a new vault copy as usual.
+editing currently supports textures only.
 
 ## Saving
 
-Saving exports the edited DAT and sends it through the normal import intake as a **new** vault skin:
+After **Edit Textures**, click **Save**.
 
-- CSP and stock previews are generated automatically
-- Slippi validation runs, exactly like a hand-imported skin
-- the original costume you started from is untouched
+- **Save as new skin** is the default. Enter a name and press Enter to keep both versions. Custom characters receive the copy in **Custom Skins**.
+- **Save over this skin** updates the named Vault skin in place. Its slot, order, sound pack and alternate portraits stay with it. The editor checks Slippi compatibility and refreshes the main portrait and stock icon as on import. For a custom fighter, it uses the selected or default pose when available.
 
-Skins made for a custom character save into that character's skin list instead.
+**Undo last save** restores one previous version. Choose it after saving or reopen the skin and go to **Edit Textures → Save**. **Restore previous skin** closes the editor and discards unsaved edits. A later change to the skin file, such as replacing its sound pack, prevents an old backup from overwriting that change.
+
+Vanilla costumes, bundled costumes and read-only packs only offer **Save as new skin**. The editor also explains when a linked or in-use file requires a copy. Saving changes the Vault. Install the skin again to update an existing project.
 
 ## Ice Climbers
 
@@ -181,7 +193,9 @@ Choose **Nana only** or **Both Popo and Nana** before analyzing colors to change
 the batch scope. Changing scope finishes pending adjustments and starts a new
 analysis.
 
-Saving creates a paired vault costume, including the climber you did not edit.
+Saving includes both climbers, even if you edited only one. You can save over a
+linked Vault pair that belongs together. A vanilla partner or a Nana shared
+by several skins requires a new pair.
 **Download** gives you a ZIP containing both costume files. Both files export
 from the same preview state. If either export fails, the editor keeps your edits
 and reports the error without saving a partial pair. Reconnect restores both

@@ -12,6 +12,6 @@ Dev-only scripts. Nothing here ships in the installer and the app never imports 
 - `rank-baselines/` offline miner that turns ranked Slippi replays into the tier baseline packs shipped in `app/backend/tracker/baselines/`. Reach for it only at a baseline refresh; corpus is untracked `data/`.
 - `wiki/` local wiki server (`serve.py`, `npm run wiki` in `app/`) and the effect-offsets reference generator.
 - `part_map_labels/` hand-authored per-character labels read by `dev/part_map_build.py` to produce `app/backend/assets/vanilla_parts.json`.
-- `discord/` community bug tracker: Discord export, triage, `tracker_ui.py` (see its README).
+- `discord/` exports Discord snapshots and lists new reports for triage. See its README.
 - `clean.py` clears scratch, test runs and other regenerable data; dry run by default, `--yes` deletes.
 - `release_to_public.py` stages the release-only source drop of all four public repos and leak-gates it (dry run by default; pushing needs `--confirm-repo` per repo). Logic in `public_drop.py`.

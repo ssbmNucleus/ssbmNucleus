@@ -14,7 +14,7 @@ export function createViewerLaunchers({
   pairLoadRef, restorePaintEdits, paintPairRef, setPaintMembers, sourceRequestRef,
   setSkinCreatorLoading, setSelectedVanillaCostume, hasElectron, selectedCharacter, resolveViewerPose,
   initialCostume, updateEditedTextures, setAdoptedRevision, setPendingCheckpoint, stageWorkspaceRef,
-  setTextureModels,
+  setTextureModels, setSkinEdit,
 }) {
   const launchPaintViewer = async (data, pose = null) => {
     const session = editorSessionRef.current
@@ -73,6 +73,7 @@ export function createViewerLaunchers({
     try {
       setSkinCreatorLoading(true)
       setSkinCreatorError(null)
+      setSkinEdit(null)
       setSelectedVanillaCostume(costume)
 
       if (!hasElectron) {
@@ -119,6 +120,7 @@ export function createViewerLaunchers({
       // Randall's DAT already contains its edits; local paint state would
       // otherwise be re-applied over them by the 5s restore.
       updateEditedTextures({})
+      setSkinEdit({ reason: 'This checkpoint is separate from the saved skin.' })
       setAdoptedRevision(checkpoint.revision || 0)
       setPendingCheckpoint(null)
       await launchPaintViewer(preparePaintPair(source.data), source.pose)
@@ -161,13 +163,16 @@ export function createViewerLaunchers({
       // Get file paths from Flask (no viewer spawning)
       const source = await resolvePaintSource(
         () => api.post('/viewer/paths-vault', {
-          character: character, costumeId: costume.id,
+          character, costumeId: costume.id, paintEdit: true,
           paintPair: ['Ice Climbers', 'Nana'].includes(character)
         }),
         () => resolveViewerPose(character, poseNameOverride),
         isCurrent
       )
       if (!source) return
+      // A pose change or reconnect restores pending strokes. Never grant
+      // those strokes a newer revision than the skin they were painted on.
+      setSkinEdit(current => current ?? source.data.skinEdit)
       await launchPaintViewer(preparePaintPair(source.data), source.pose)
 
     } catch (err) {

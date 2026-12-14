@@ -63,7 +63,8 @@ def test_frozen_build_smoke_imports_tools_before_flask(tmp_path):
     assert "Build smoke test passed: numpy, core.config" in result.stdout
     assert "Native runtime: Python" in result.stdout
     assert "NumPy" in result.stdout
-    assert "7z runtime: py7zr" in result.stdout
+    assert any(line.startswith("7z runtime: py7zr ") and line.endswith(", Zstandard, AES")
+               for line in result.stdout.splitlines())
     assert "py7zr" in result.stdout.split("Build smoke test passed: ", 1)[1]
     for module_name in (
         "generate_csp",
@@ -163,6 +164,10 @@ def test_frozen_config_ignores_build_smoke_root_without_flag(tmp_path):
         "print(json.dumps({'project_root': str(config.PROJECT_ROOT)}))",
     ))
     env = os.environ.copy()
+    # Exercise the default frozen location, even when pytest runs with a selected data folder.
+    env.pop("NUCLEUS_DATA_ROOT", None)
+    env.pop("NUCLEUS_SCRATCH_DIR", None)
+    env["HOME"] = str(tmp_path)
     env["PYTHONPATH"] = _pythonpath(BACKEND)
     env["NUCLEUS_BUILD_SMOKE_ROOT"] = str(smoke_root)
     env["LOCALAPPDATA"] = str(local_app_data)
@@ -183,8 +188,8 @@ def test_frozen_config_ignores_build_smoke_root_without_flag(tmp_path):
     if sys.platform == "win32":
         expected_root = local_app_data / "SSBM Nucleus"
     elif sys.platform == "darwin":
-        expected_root = Path.home() / "Library" / "Application Support" / "SSBM Nucleus"
+        expected_root = tmp_path / "Library" / "Application Support" / "SSBM Nucleus"
     else:
-        expected_root = Path.home() / ".melee-nexus"
+        expected_root = tmp_path / ".melee-nexus"
     assert Path(paths["project_root"]) == expected_root
     assert not smoke_root.exists()

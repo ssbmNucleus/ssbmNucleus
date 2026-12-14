@@ -325,8 +325,8 @@ def install_custom_character():
             )
 
         if result.returncode != 0:
-            error_msg = result.stderr or result.stdout or 'Unknown error'
-            logger.error(f"add-fighter failed: {error_msg}")
+            error_msg = mexcli.commands.error_message(result)
+            logger.error(f"add-fighter failed: {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Failed to add fighter: {error_msg}'}), 500
 
         cli_output = mexcli.commands.parse_json(result.stdout)
@@ -594,8 +594,8 @@ def install_custom_characters_batch():
                 pass
 
         if result.returncode != 0:
-            err = result.stderr or result.stdout or 'Unknown error'
-            logger.error(f"add-fighters batch failed: {err}")
+            err = mexcli.commands.error_message(result)
+            logger.error(f"add-fighters batch failed: {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Batch add failed: {err}'}), 500
 
         cli = mexcli.commands.parse_json(result.stdout)
@@ -723,8 +723,8 @@ def install_custom_character_skin():
                 cwd=str(PROJECT_ROOT), **get_subprocess_args()
             )
         if result.returncode != 0:
-            err = result.stderr or result.stdout or 'unknown error'
-            logger.warning(f"import-costume failed for skin '{skin_id}' of '{slug}': {err}")
+            err = mexcli.commands.error_message(result)
+            logger.warning(f"import-costume failed for skin '{skin_id}' of '{slug}': {result.stderr or result.stdout}")
             return jsonify({'success': False, 'error': f'Failed to import skin: {err}'}), 500
 
         reload_mex_manager()
@@ -787,7 +787,7 @@ def remove_custom_character_from_project():
                     logger.warning(f"L-load groups not updated after removal: {e}")
 
         if result.returncode != 0:
-            error_msg = result.stderr or result.stdout or 'Unknown error'
+            error_msg = mexcli.commands.error_message(result)
             return jsonify({'success': False, 'error': f'Failed to remove fighter: {error_msg}'}), 500
 
         import time

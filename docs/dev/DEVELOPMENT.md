@@ -294,5 +294,5 @@ See [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md) and [RELEASE_CHECKLIST.md](RELEAS
 
 - [DOCUMENTATION.md](DOCUMENTATION.md) - How docs are organized + the ship checklist
 - [ROADMAP.md](ROADMAP.md) - Feature roadmap and current status
-- [MEX_INTEGRATION.md](MEX_INTEGRATION.md) - MEX framework integration details
+- [External tools](ARCHITECTURE.md#34-external-tools--how-flask-reaches-them) - MexCLI and HSDRawViewer integration
 - [RELEASE_PIPELINE.md](RELEASE_PIPELINE.md) - Building and packaging

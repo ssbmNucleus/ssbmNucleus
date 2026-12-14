@@ -20,7 +20,7 @@ ADAPTERS = ("audit", "movement_audit", "movement_repair", "hitbox_rebase",
             "materials", "costume", "visibility", "pack", "preflight",
             "plan_rig", "source_visibility", "costume_budget", "animation_diagnose")
 ENV_KEYS = ("SSBH_DATA_PY", "UNITY_PYDEPS", "RIVALS2_USMAP", "OODLE_DLL",
-            "MEXTK_DIR", "PORT_DONOR_ZIP", "ULTIMATE_DUMP", "BRAWL_DUMP")
+            "MEXTK_DIR", "PORT_DONOR_ZIP", "ULTIMATE_DUMP")
 
 
 def path(value, kind=None):
@@ -261,6 +261,6 @@ RIGSWAP_SCHEMA = schema({
     "said": {"type": "string", "description": "User's exact complaint, if change paraphrases it"},
 })
 TOOLS = [
-    ("native_port", "Build native fighters with Nucleus's port engine and Slap City/Rivals 2 readers. Start op=info. Builds/readers/adapters return a durable job; follow it with op=status and job, which waits for it to end (wait_seconds) so it needs no sleeping between calls. op=inspect reads work receipts. Ports retain implementation limitations; gameplay calibration is optional.", PORT_SCHEMA, native_port),
+    ("native_port", "Build native fighters with Nucleus's port engine and Slap City/Rivals 2 readers. Ultimate and Brawl need no read_source: op=port reads them in place (root: the Ultimate dump or the extracted Brawl disc). Start op=info. Builds/readers/adapters return a durable job; follow it with op=status and job, which waits for it to end (wait_seconds) so it needs no sleeping between calls. op=inspect reads work receipts. Ports retain implementation limitations; gameplay calibration is optional.", PORT_SCHEMA, native_port),
     ("rigswap", "Import a model as a Melee costume through Randall's existing rigswap pipeline, save to vault, or fix a previous import. Start op=info. import/fix return a durable job; follow it with op=status, which waits for it to end (wait_seconds). Uses configured AI credentials. Native movesets use native_port instead.", RIGSWAP_SCHEMA, rigswap),
 ]

@@ -6,11 +6,8 @@ Every Unlocked game starts from the Nucleus client Play installs and keeps up to
 every game from that folder instead: a client built from source, which need not be a release build.
 
 A folder is used only once it is verified: it holds melee_source.exe and
-melee_game.dll (the Source Port) and a Sys folder. The program started is always
-one of two fixed names inside the verified folder (``executable``), never a path a
-request names. melee_port.exe beside them is the compatibility engine (the Static
-Recomp), which plays fighters that have no native code; a folder without it still
-plays everything else.
+melee_game.dll (the Source Port) and a Sys folder. Play starts the platform’s
+fixed executable inside that verified folder.
 
 Verifying a folder also reads the client's facts (``facts``): ``melee_source.exe
 --print-info`` prints one JSON object (version, engine, CPU baseline and whether this
@@ -40,10 +37,9 @@ from core import path_safety
 from core.child_env import child_environment
 from play import platforms, shelf
 
-#: The Windows client's names (platforms.WINDOWS); a Linux client's are platforms.LINUX's.
+#: Windows client names. The full paths for other packages are in play.platforms.
 SOURCE_EXE = 'melee_source.exe'
 GAME_DLL = 'melee_game.dll'
-COMPAT_EXE = 'melee_port.exe'
 SYS_DIR = 'Sys'
 SYS_PLAYBACK_DIR = 'SysPlayback'
 
@@ -54,7 +50,8 @@ SYS_PLAYBACK_DIR = 'SysPlayback'
 FIGHTERS_DIR_OPTION = '--fighters-dir'
 NO_REMEMBER_ISO_OPTION = '--no-remember-iso'
 NO_DIALOGS_OPTION = '--no-dialogs'
-LAUNCH_OPTIONS = (FIGHTERS_DIR_OPTION, NO_REMEMBER_ISO_OPTION, NO_DIALOGS_OPTION)
+REPLAY_SPEED_OPTION = '--replay-speed'
+LAUNCH_OPTIONS = (FIGHTERS_DIR_OPTION, NO_REMEMBER_ISO_OPTION, NO_DIALOGS_OPTION, REPLAY_SPEED_OPTION)
 
 _options_cache = {}
 _SCAN_CHUNK = 4 * 1024 * 1024
@@ -68,7 +65,7 @@ _INFO_RETRY = 300          # seconds a failed --print-info is believed before as
 _INFO_MAX_BYTES = 64 * 1024
 #: What a client must have for Play: one fighters folder per launch, and no message boxes.
 REQUIRED_FEATURES = ('fighters_dir', 'no_dialogs')
-_FEATURES = ('fighters_dir', 'no_remember_iso', 'no_crash_dialog', 'no_dialogs')
+_FEATURES = ('fighters_dir', 'no_remember_iso', 'no_crash_dialog', 'no_dialogs', 'record_video')
 #: A release build says both are true (the client's NUCLEUS_PUBLIC_BUILD, client_release.py packages
 #: nothing else). The installed Nucleus must be a release build.
 PUBLIC_BUILD_FIELDS = ('public_build', 'game_public_build')
@@ -84,8 +81,12 @@ class ClientError(Exception):
 UNSUPPORTED = platforms.UNSUPPORTED_MESSAGE
 
 
+def unsupported_reason() -> str:
+    return (platforms.mac_play_error() if sys.platform == 'darwin' else None) or UNSUPPORTED
+
+
 def supported() -> bool:
-    """Play starts games on Windows and on Linux (play/platforms.py); not on macOS for now."""
+    """Whether this computer has an Unlocked client platform."""
     return platforms.current() is not None
 
 
@@ -101,10 +102,10 @@ def _names(given):
 
 
 def install_platform_error(min_glibc=None, *, architecture_only=False):
-    """Why this host cannot install the offered client. Windows has no additional preflight."""
+    """Why this host cannot install the offered client, including Linux's preflight."""
     if not supported():
-        return UNSUPPORTED
-    if not platform().posix:
+        return unsupported_reason()
+    if platform() != platforms.LINUX:
         return None
     return platforms.linux_arch_error() or (
         None if architecture_only else platforms.linux_glibc_error(min_glibc or platforms.DEFAULT_GLIBC))
@@ -126,7 +127,7 @@ def cpu_refused(platform=None, *, read=None) -> bool:
     --print-info (the Windows one answers ``cpu_supported`` from a slot that runs first); Play looks
     before it starts anything. False when it cannot tell: the program's own answer then decides."""
     platform = _names(platform)
-    if not platform.posix:
+    if platform != platforms.LINUX:
         return False
     try:
         text = read() if read is not None else Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace')
@@ -178,6 +179,11 @@ def is_release_build(info) -> bool:
     return isinstance(info, dict) and all(info.get(name) is True for name in PUBLIC_BUILD_FIELDS)
 
 
+def sys_directory(folder: Path, *, playback=False, platform=None) -> Path:
+    """The game's Sys or SysPlayback directory, inside Resources on macOS."""
+    return Path(folder) / _names(platform).resources / (SYS_PLAYBACK_DIR if playback else SYS_DIR)
+
+
 def check_folder(value, *, release=False, platform=None) -> Path:
     """The verified, resolved Nucleus installation folder `value` names. Raises ClientError.
     With `release`, it must be a release build too.
@@ -189,10 +195,11 @@ def check_folder(value, *, release=False, platform=None) -> Path:
     folder = _resolved_install_folder(value)
     if not folder.is_dir():
         raise ClientError('The installation path must point to a folder.')
+    sys_dir = sys_directory(folder, platform=platform)
     missing = [name for name, ok in (
         (exe, (folder / exe).is_file()),
         (platform.game_library, (folder / platform.game_library).is_file()),
-        (SYS_DIR + ('/' if platform.posix else '\\'), (folder / SYS_DIR).is_dir()),
+        (sys_dir.relative_to(folder).as_posix() + ('/' if platform.posix else '\\'), sys_dir.is_dir()),
     ) if not ok]
     if missing:
         raise ClientError(f'The installation folder is incomplete: it has no {", ".join(missing)}.')
@@ -349,7 +356,7 @@ def complete_info(info: dict, folder: Path, platform) -> dict:
     """`info` with what the program could not say about its own library filled in by reading the
     library's file: on Linux, ``game_public_build`` (null from the program) becomes whether
     melee_game.so exports PUBLIC_BUILD_SYMBOL. A program that answered true or false is believed."""
-    if platform.posix and info.get('game_public_build') is None:
+    if platform == platforms.LINUX and info.get('game_public_build') is None:
         info = dict(info)
         info['game_public_build'] = library_exports(Path(folder) / platform.game_library, PUBLIC_BUILD_SYMBOL)
         if info.get('game_library') is None and info['game_public_build'] is not None:
@@ -437,8 +444,9 @@ def facts(folder: Path, *, platform=None) -> dict:
         cache = shelf.read_json(cache_file, {})
         cached = cache.get(str(exe))
         if isinstance(cached, dict) and cached.get('stamp') == stamp and stamp is not None:
-            # An answer kept before Play read the public-build fields is asked again.
-            if isinstance(cached.get('info'), dict) and all(k in cached['info'] for k in PUBLIC_BUILD_FIELDS):
+            # Probe again when an earlier app did not keep a field we now use.
+            if isinstance(cached.get('info'), dict) and all(
+                    k in cached['info'] for k in (*PUBLIC_BUILD_FIELDS, *_FEATURES)):
                 return cached['info']
             if isinstance(cached.get('error'), str) and _recent(cached.get('readAt'), _INFO_RETRY):
                 raise ClientError(cached['error'])
@@ -468,23 +476,13 @@ def known_facts(folder):
         return None
 
 
-NO_COMPAT_ENGINE = ('This game has fighters with code of their own, which Nucleus Unlocked cannot run on '
-                    'this computer yet. Play it in Dolphin.')
-
-
-def executable(folder: Path, engine: str, *, platform=None) -> Path:
+def executable(folder: Path, *, platform=None) -> Path:
     """The program to start in a folder `check_folder` verified: always one of the platform's fixed
     names (never a launcher script: every path a game uses is given on its command line)."""
     platform = _names(platform)
-    if engine == shelf.ENGINE_COMPAT and platform.compat_exe is None:
-        raise ClientError(NO_COMPAT_ENGINE)
-    name = platform.compat_exe if engine == shelf.ENGINE_COMPAT else platform.source_exe
-    exe = Path(folder) / name
+    exe = Path(folder) / platform.source_exe
     if not exe.is_file():
-        if engine == shelf.ENGINE_COMPAT:
-            raise ClientError(f'This game needs the compatibility engine ({name}), '
-                              'and your Nucleus Unlocked folder does not have it.')
-        raise ClientError(f'{name} is missing from your Nucleus Unlocked folder.')
+        raise ClientError(f'{platform.source_exe} is missing from your Nucleus Unlocked folder.')
     return exe
 
 
@@ -501,9 +499,7 @@ def mentions(path: Path, needles) -> frozenset:
     """Which of `needles` (text) a program file contains, read once per file stamp.
 
     A Melee Unlocked program matches each option by its exact text, so a program whose file does
-    not hold an option's text cannot accept it: such an option is never passed to it (the
-    compatibility engine of a 1.0.6 install predates the launch options and stops on an unknown
-    one). Reading the file runs nothing."""
+    not hold an option's text cannot accept it. Reading the file runs nothing."""
     stamp = file_stamp(path)
     if stamp is None:
         return frozenset()
@@ -537,15 +533,12 @@ def launch_options(exe: Path) -> frozenset:
 
 
 def describe(folder: Path) -> dict:
-    """What a verified folder offers: its version and facts (--print-info), which engines are
-    there, and whether it can play replays (SysPlayback)."""
+    """A verified folder's version and facts (--print-info), including replay support (SysPlayback)."""
     info = known_facts(folder) or {}
     names = platform()
     return {
         'folder': str(folder),
         'version': info.get('version') or file_version(Path(folder) / names.source_exe),
-        'engines': {shelf.ENGINE_SOURCE: True,
-                    shelf.ENGINE_COMPAT: bool(names.compat_exe) and (Path(folder) / names.compat_exe).is_file()},
         'engine': info.get('engine'),
         'cpuBaseline': info.get('cpu_baseline'),
         'cpuSupported': info.get('cpu_supported'),
@@ -553,7 +546,7 @@ def describe(folder: Path) -> dict:
         'pluginAbi': info.get('plugin_abi'),
         'linkedFighters': info.get('linked_fighters') or [],
         'features': {name: bool(info.get(name)) for name in _FEATURES},
-        'playback': (Path(folder) / SYS_PLAYBACK_DIR).is_dir(),
+        'playback': sys_directory(folder, playback=True, platform=names).is_dir(),
     }
 
 

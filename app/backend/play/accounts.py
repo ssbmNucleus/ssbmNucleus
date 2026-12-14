@@ -9,18 +9,15 @@ the user presses Play in it, so Play keeps its own copy of every account it has 
 
 ``<id>`` is a hash of the account's uid, not the uid: a game started from that folder writes the path in
 its log, and a crash report sends the log, so the path names nobody. Play looks in two places
-(``sync``): the Slippi Launcher's ``user.json`` and the built-in game's own user folder. An account not
+(``sync``): the Slippi Launcher's account files and the built-in game's own user folder. An account not
 stored yet is added; one whose file changed (the Launcher refreshed it) replaces the stored copy. Both
 places are only ever read.
 
-Which account plays. ``settings.json`` key ``slippiAccount`` is the id the user chose; with none, games
-start exactly as they did before this module (the Slippi Launcher's account). A chosen account takes
-effect at launch and nowhere else (``launch_user_dir``, read by launch.plan): when it is not the account
-the game would find by itself, the game's ``--user-dir`` is that account's own folder here. Nothing is
-copied into place at a switch, so a switch cannot leave a half-written file, and a running game keeps the
-folder it started with. The game's other user-folder files (direct codes, online menu choices, music
-packs) are then that account's own, beside its ``user.json``. Vanilla and the Dolphin target are not
-affected: Vanilla has no account, and Slippi Dolphin reads the Slippi Launcher's file.
+Which account plays. ``settings.json`` key ``slippiAccount`` is the id the user chose. The built-in game
+and Game Settings use ``accounts/launcher`` with a fresh copy of the Slippi Launcher's account by default.
+A different chosen account uses its own folder in ``accounts``. Launch refreshes account files atomically
+and a running game keeps the folder it started with. Vanilla has no account, and the Dolphin target
+continues to use the Slippi Launcher's file.
 
 Switching is refused while a game runs (``choose``): the running game is signed in as the old account
 and the page would name another.
@@ -51,6 +48,7 @@ from play import shelf
 logger = logging.getLogger(__name__)
 
 ACCOUNTS_DIR = 'accounts'
+LAUNCHER_PROFILE = 'launcher'
 USER_FILE = 'user.json'
 #: settings.json keys: the chosen account's id, and the files of forgotten accounts not to take again.
 CHOSEN = 'slippiAccount'
@@ -117,10 +115,15 @@ def _load(path):
 
 
 def _store(account_id_, raw):
+    _write_user_file(account_dir(account_id_), raw)
+
+
+def _write_user_file(folder, raw):
     """Write an account's file atomically; on POSIX readable by the user only (on Windows it has the
     data folder's own access, which is the user's)."""
-    folder = account_dir(account_id_)
-    folder.mkdir(parents=True, exist_ok=True)
+    if not folder.resolve().is_relative_to(shelf.play_root().resolve()):
+        raise OSError('The account folder must be inside Play data.')
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=str(folder), prefix=USER_FILE + '.', suffix='.tmp')
     try:
         with os.fdopen(handle, 'wb') as stream:
@@ -152,9 +155,21 @@ def _stat_mark(path):
 def launcher_user_file():
     """The Slippi Launcher's user.json (its netplay Dolphin's User/Slippi folder: the folder the
     built-in game starts with), or None. Only ever read."""
-    from play import launch
-    user_dir, _replays = launch.slippi_folders()
-    return Path(user_dir) / USER_FILE if user_dir else None
+    return next((path for path in launcher_user_files() if path.is_file()), None)
+
+
+def launcher_user_files():
+    """The account files to import, in launch preference order."""
+    from play import client, launch, platforms
+
+    platform = client.platform()
+    try:
+        folders = launch.slippi_user_dirs(platform)
+        if platform != platforms.WINDOWS:
+            folders = [launch.pick_slippi_user_dir(folders)]
+    except OSError:
+        return []
+    return [Path(folder) / USER_FILE for folder in folders if folder]
 
 
 def game_user_file(entry_id=shelf.RETAIL_ID):
@@ -163,7 +178,8 @@ def game_user_file(entry_id=shelf.RETAIL_ID):
 
 
 def _sources():
-    return [path for path in (launcher_user_file(), game_user_file()) if path is not None]
+    # When a UID has several copies, the game's own file keeps priority.
+    return [game_user_file(), *launcher_user_files()]
 
 
 # --------------------------------------------------------------------------- the store
@@ -198,6 +214,7 @@ def sync(*, asked=False) -> list:
     with _lock:
         forgotten = dict(shelf.read_settings().get(FORGOTTEN) or {})
         forgotten_before = dict(forgotten)
+        seen = set()
         for source in _sources():
             loaded = _load(source)
             if loaded is None:
@@ -205,9 +222,14 @@ def sync(*, asked=False) -> list:
             raw, account = loaded
             key = account['id']
             if key in forgotten:
-                if not asked and forgotten[key] == _stat_mark(source):
+                mark = _stat_mark(source)
+                # Older settings saved a single mark; the same account can now have multiple files.
+                if not asked and (mark == forgotten[key] or mark in (forgotten[key] or ())):
                     continue
                 forgotten.pop(key)
+            if key in seen:
+                continue
+            seen.add(key)
             current = _stored(key)
             if current is not None and current[0] == raw:
                 continue
@@ -305,30 +327,45 @@ def forget(account_id_) -> dict:
         except ValueError:
             raise AccountError('That account folder cannot be removed.', 400)
         marks = dict(shelf.read_settings().get(FORGOTTEN) or {})
+        source_marks = []
         for source in _sources():
             loaded = _load(source)
             if loaded is not None and loaded[1]['id'] == account_id_:
-                marks[account_id_] = _stat_mark(source)
+                source_marks.append(_stat_mark(source))
+        if source_marks:
+            marks[account_id_] = source_marks[0] if len(source_marks) == 1 else source_marks
+        launcher_copy = accounts_root() / LAUNCHER_PROFILE / USER_FILE
+        if launcher_copy.parent.resolve().is_relative_to(accounts_root().resolve()):
+            loaded = _load(launcher_copy)
+            if loaded is not None and loaded[1]['id'] == account_id_:
+                launcher_copy.unlink()
         shelf._remove_tree(folder)
         shelf.write_settings(**{FORGOTTEN: marks or None})
         logger.info('Play: a remembered Slippi account was forgotten')
         return listing(check=False)
 
 
-def launch_user_dir(entry):
-    """The ``--user-dir`` that signs `entry` in as the chosen account, or None to start it as before
-    (no account chosen, Vanilla, or the chosen account is the one the game finds by itself). The
-    stored copy is brought up to date first."""
+def launch_user_dir(entry, *, launcher_dir=None):
+    """Select a Play-owned account profile and refresh its account file before launch."""
     if (entry.get('options') or {}).get('vanilla') or entry.get('id') == shelf.VANILLA_ID:
         return None
     with _lock:
-        if not shelf.read_settings().get(CHOSEN):
-            return None                       # never chose: nothing is read, games start as before
-        sync()
-        chosen = chosen_id()
-        if chosen is None:
+        if shelf.read_settings().get(CHOSEN):
+            sync()
+            chosen = chosen_id()
+            default = _default_account(entry.get('id') or shelf.RETAIL_ID)
+            if chosen is not None and (default is None or default['id'] != chosen):
+                return account_dir(chosen)
+        if launcher_dir is None:
             return None
-        default = _default_account(entry.get('id') or shelf.RETAIL_ID)
-        if default is not None and default['id'] == chosen:
+        launcher = Path(launcher_dir).resolve()
+        loaded = _load(launcher / USER_FILE)
+        if loaded is None:
             return None
-        return account_dir(chosen)
+        folder = accounts_root() / LAUNCHER_PROFILE
+        if folder.resolve().is_relative_to(launcher):
+            raise OSError('The Play account folder overlaps the Slippi Launcher folder.')
+        raw, _ = loaded
+        if _load(folder / USER_FILE) != loaded:
+            _write_user_file(folder, raw)
+        return folder

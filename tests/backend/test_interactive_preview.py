@@ -26,6 +26,20 @@ def test_interactive_profile_preserves_port1_and_maps_pipe_to_port4(tmp_path, de
     assert pads['GCPad4']['Buttons/A'] == 'Button A'
 
 
+@pytest.mark.parametrize('interactive', [False, True])
+def test_harness_profile_never_saves_replays_into_the_users_folder(tmp_path, interactive):
+    """The copied config names the user's own replay folder with saving on."""
+    config = tmp_path / 'Config'
+    config.mkdir()
+    (config / 'Dolphin.ini').write_text(
+        f'[Core]\nSIDevice0 = 6\nSlippiSaveReplays = True\nSlippiReplayDir = {tmp_path / "Replays"}\n', encoding='utf-8')
+    (config / 'GCPadNew.ini').write_text('[GCPad1]\nDevice = XInput/2/Gamepad\n', encoding='utf-8')
+    boot._patch_dolphin_ini(str(tmp_path), 'slippibot7', interactive=interactive)
+    dolphin = configparser.ConfigParser()
+    dolphin.read(config / 'Dolphin.ini', encoding='utf-8')
+    assert dolphin['Core']['SlippiSaveReplays'] == 'False'
+
+
 def test_disabled_port1_is_actionable_and_does_not_get_overwritten(tmp_path):
     config = tmp_path / 'Config'
     config.mkdir()

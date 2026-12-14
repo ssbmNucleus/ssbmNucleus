@@ -25,11 +25,13 @@ def test_split_roundtrip_is_byte_identical():
     bake.write_stage_data(stages, output)
     files = ['stageCollision.json', 'meleeMovers.json', 'stageSim/10.json',
              'stages/10.json', 'stages/11.json', 'stages/22.json', 'stages/23.json']
+    # The generator writes canonical LF even on a CRLF checkout.
+    expected = {name: (source / name).read_bytes().replace(b'\r\n', b'\n') for name in files}
     for name in files:
-        assert (tmp_path / name).read_bytes() == (source / name).read_bytes(), name
+        assert (tmp_path / name).read_bytes() == expected[name], name
     bake.write_stage_data(json.loads(output.read_text())['stages'], output)
     for name in files:
-        assert (tmp_path / name).read_bytes() == (source / name).read_bytes(), name
+        assert (tmp_path / name).read_bytes() == expected[name], name
 
 
 def test_only_large_tables_are_deferred():

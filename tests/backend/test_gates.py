@@ -24,10 +24,10 @@ def code_present(monkeypatch):
     monkeypatch.setattr(gates, "present", lambda name: True)
 
 
-def test_every_gate_defaults_on(monkeypatch, code_present):
+def test_only_unlocked_fighters_defaults_off(monkeypatch, code_present):
     for name, gate in gates.GATES.items():
         monkeypatch.delenv(gate.env, raising=False)
-        assert gates.enabled(name) is True, name
+        assert gates.enabled(name) is (name != "unlocked_fighters"), name
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -40,7 +40,7 @@ def test_every_gate_defaults_on(monkeypatch, code_present):
 def test_gate_semantics(monkeypatch, code_present, value, expected):
     for name, gate in gates.GATES.items():
         monkeypatch.setenv(gate.env, value)
-        assert gates.enabled(name) is expected, f"{name}={value!r}"
+        assert gates.enabled(name) is ((value == "1") if name == "unlocked_fighters" else expected), f"{name}={value!r}"
 
 
 BACKEND_DIR = NUCLEUS / "backend"
@@ -56,9 +56,8 @@ def _fake_backend(root, modules):
 
 
 def test_a_gate_without_its_code_is_closed(monkeypatch, tmp_path):
-    """The public source drop leaves the coach and Combo Video out, and a clone of it is a
-    dev checkout: there those gates read closed, whatever the environment says, while the
-    gates whose code is there still follow the environment."""
+    """A public checkout omits the coach, so its gate reads closed even with the
+    environment flag on. Gates whose code is present still follow the environment."""
     from core.build_smoke import _GATED_PACKAGES
     everything_but_the_coach = [p for name, packages in _GATED_PACKAGES.items() if name != "randall"
                                 for p in packages]
@@ -84,15 +83,19 @@ def test_a_gate_without_its_code_is_closed(monkeypatch, tmp_path):
     # The environment still closes a gate whose code is there.
     monkeypatch.setenv(gates.GATES["assistant"].env, "0")
     assert gates.enabled("assistant") is False
+    assert gates.enabled("randall") is False
 
 
 def test_a_frozen_build_is_not_judged_by_the_disk(monkeypatch, tmp_path):
     """A frozen build's code is in its archive, not in folders: the spec decided what went in
-    and electron/main.js closes what it left out."""
+    and the coach checks the archive for its package."""
     import sys
     monkeypatch.setattr(gates, "_BACKEND", tmp_path)       # nothing on disk at all
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(gates, "find_spec", lambda _: object())
     assert all(gates.present(name) for name in gates.GATES)
+    monkeypatch.setattr(gates, "find_spec", lambda name: object() if name == "randall" else None)
+    assert not gates.present("randall")
 
 
 def test_this_checkout_reads_each_gate_from_its_own_folders():
@@ -127,6 +130,8 @@ def test_electron_sets_no_other_nucleus_gate():
     """A gate assigned outside the loop would bypass the table."""
     src = MAIN_JS.read_text(encoding="utf-8")
     assigned = set(re.findall(r"backendEnv\.(NUCLEUS_[A-Z_]+)\s*=", src))
+    assert "if (macPlayBlock) backendEnv.NUCLEUS_PLAY = '0';" in src
+    assigned.discard("NUCLEUS_PLAY")  # a live Mac prerequisite may close the packaged gate
     # Not release gates: NUCLEUS_VAULT_DB is the storage-backend switch,
     # NUCLEUS_APP_VERSION identifies the spawning app, NUCLEUS_BACKEND_TOKEN
     # authenticates the app's private backend process, and

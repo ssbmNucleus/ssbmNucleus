@@ -2,9 +2,9 @@
 
 Since 0.9.0 a stable build carries the assistant (Randall's chat, its tools and the
 app MCP: `randall`, `nucleus_api`, `shared.aiengine`, `shared.modellab`, the
-build-change approval route) and its model-import runtime, and still leaves out
-Combo Video and the Tracker coach (`randall.coach`, gate "randall"). Windows
-stable builds also carry Play since 0.10.0. Every gate can
+build-change approval route) and its model-import runtime. Combo Video ships in
+0.11.0 alongside the private Tracker coach. Stable builds carry Play on Windows,
+Linux, and Apple silicon Macs on macOS 15 or later. Every gate can
 still be closed for a build (core/gates.py packaged_off), so the import rule below
 holds for each of them.
 
@@ -19,6 +19,7 @@ import ast
 import importlib.util
 import json
 import os
+import platform
 import subprocess
 import sys
 
@@ -38,7 +39,16 @@ NOT_APP_CODE = ('devtools/', 'scripts/', 'probes/')
 
 #: What a stable build carries, spelled out on purpose: a test that derived it from
 #: gates.py would pass whatever gates.py said.
-STABLE_SHIPS = {'assistant': True, 'combo_video': False, 'randall': False, 'play': sys.platform == 'win32'}
+MAC_VERSION = platform.mac_ver()[0].split('.', 1)[0]
+STABLE_SHIPS = {
+    'assistant': True,
+    'combo_video': True,
+    'play': sys.platform in ('win32', 'linux') or (
+        sys.platform == 'darwin' and platform.machine() == 'arm64'
+        and MAC_VERSION.isdecimal() and int(MAC_VERSION) >= 15
+    ),
+    'randall': (BACKEND / 'randall' / 'coach' / '__init__.py').is_file(),
+}
 
 
 def _under(name, packages):
@@ -136,10 +146,10 @@ def test_the_frozen_smoke_expects_the_same_contents(monkeypatch):
     monkeypatch.delenv('NUCLEUS_PREVIEW_FEATURES', raising=False)
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     assert {name: build_smoke._feature_ships(name) for name in _GATED_PACKAGES} == STABLE_SHIPS
-    # A preview can still ask for a gate a stable build leaves out.
+    # Preview metadata cannot bring back coach source omitted from the checkout.
     monkeypatch.setenv('NUCLEUS_PREVIEW_FEATURES', 'assistant,randall')
-    assert build_smoke._feature_ships('randall') is True
-    assert build_smoke._feature_ships('combo_video') is False
+    assert build_smoke._feature_ships('randall') is STABLE_SHIPS['randall']
+    assert build_smoke._feature_ships('combo_video') is True
 
 
 @pytest.mark.parametrize('packaged_off', [False, True], ids=['shipped', 'held-back'])
@@ -149,6 +159,7 @@ def test_the_gate_still_leaves_the_assistant_out_when_it_is_held_back(monkeypatc
     monkeypatch.setitem(GATES, 'assistant', GATES['assistant']._replace(packaged_off=packaged_off))
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     assert build_smoke._feature_ships('assistant') is (not packaged_off)
+    assert build_smoke._feature_ships('randall') is (not packaged_off and STABLE_SHIPS['randall'])
     # A preview package opens it again, as for the 0.9.0 previews.
     monkeypatch.setenv('NUCLEUS_PREVIEW_FEATURES', 'assistant')
     assert build_smoke._feature_ships('assistant') is True
@@ -158,12 +169,11 @@ def test_the_gate_command_the_build_scripts_ask():
     """build.bat, build-linux.sh and build-macos.sh set the frontend flag from its exit code."""
     env = {k: v for k, v in os.environ.items() if k != 'NUCLEUS_PREVIEW_FEATURES'}
     script = REPO / 'tools' / 'build' / 'ship_guard.py'
-    shipped = subprocess.run([sys.executable, str(script), 'gate', 'assistant'],
-                             capture_output=True, text=True, env=env, timeout=60)
-    assert shipped.returncode == 0 and 'assistant: ships' in shipped.stdout, shipped.stdout + shipped.stderr
-    held = subprocess.run([sys.executable, str(script), 'gate', 'combo_video'],
-                          capture_output=True, text=True, env=env, timeout=60)
-    assert held.returncode == 1 and 'left out' in held.stdout, held.stdout + held.stderr
+    for name in ('assistant', 'combo_video', 'randall'):
+        result = subprocess.run([sys.executable, str(script), 'gate', name],
+                                capture_output=True, text=True, env=env, timeout=60)
+        code, state = (0, 'ships') if STABLE_SHIPS[name] else (1, 'left out')
+        assert result.returncode == code and f'{name}: {state}' in result.stdout, result.stdout + result.stderr
     for name in ('build.bat', 'build-linux.sh', 'build-macos.sh'):
         text = (REPO / 'tools' / 'build' / name).read_text(encoding='utf-8')
         assert 'ship_guard.py" gate assistant' in text, name
@@ -174,8 +184,10 @@ def test_the_gate_command_the_build_scripts_ask():
 
 def test_the_frontend_flag_is_the_one_the_build_scripts_set():
     features = (APP / 'frontend' / 'src' / 'shared' / 'config' / 'features.js').read_text(encoding='utf-8')
-    line = next(line for line in features.splitlines() if line.startswith('export const ASSISTANT_ENABLED'))
-    assert "import.meta.env.VITE_ASSISTANT_PREVIEW === '1'" in line, line
+    ai_build = next(line for line in features.splitlines() if line.startswith('const AI_BUILD'))
+    assert "import.meta.env.VITE_ASSISTANT_PREVIEW === '1'" in ai_build, ai_build
+    assert 'export const ASSISTANT_ENABLED = AI_BUILD && !SHIP_GATES' in features
+    assert 'export const RANDALL_ENABLED = AI_BUILD\n' in features
 
 
 def _dist(tmp_path, *chunks):
@@ -190,17 +202,21 @@ def test_the_stage_verifies_gated_chunks_for_the_platform(tmp_path, monkeypatch)
     monkeypatch.delenv('NUCLEUS_PREVIEW_FEATURES', raising=False)
     guard = _ship_guard()
     play_chunks = ('PlayApp',) if STABLE_SHIPS['play'] else ()
-    good = _dist(tmp_path / 'good', 'index', 'AssistantPanel', *play_chunks)
+    coach_chunks = ('CoachPage',) if STABLE_SHIPS['randall'] else ()
+    good = _dist(tmp_path / 'good', 'index', 'AssistantPanel', 'ComboVideoPage', *play_chunks, *coach_chunks)
     assert guard.gated_frontend_leaks(good) == []
     assert guard.gated_frontend_missing(good) == []
 
     missing = guard.gated_frontend_missing(_dist(tmp_path / 'missing', 'index'))
     assert any('AssistantPanel' in m for m in missing)
+    assert any('ComboVideoPage' in m for m in missing)
     assert any('PlayApp' in m for m in missing) is STABLE_SHIPS['play']
+    assert any('CoachPage' in m for m in missing) is STABLE_SHIPS['randall']
 
     leaky = _dist(tmp_path / 'leaky', 'index', 'AssistantPanel', 'PlayApp', 'CoachPage', 'ComboVideoPage')
     leaks = guard.gated_frontend_leaks(leaky)
-    assert any('CoachPage' in leak for leak in leaks) and any('ComboVideoPage' in leak for leak in leaks)
+    assert not any('ComboVideoPage' in leak for leak in leaks)
+    assert any('CoachPage' in leak for leak in leaks) is not STABLE_SHIPS['randall']
     assert not any('AssistantPanel' in leak for leak in leaks)
     assert any('PlayApp' in leak for leak in leaks) is not STABLE_SHIPS['play']
 

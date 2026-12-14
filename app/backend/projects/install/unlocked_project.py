@@ -12,8 +12,8 @@ import zipfile
 
 from PIL import Image, ImageOps
 
-from core import config
-from core.constants import CHAR_PREFIXES
+from core import config, gates
+from core.constants import CHAR_PREFIXES, vanilla_costume_specs
 from core.extra_types import EXTRA_TYPES
 from core.gecko import parse_ini
 from core.metadata import load_metadata
@@ -42,6 +42,7 @@ SOUND_REASON = "Whole-fighter sound edits can't be added to an Unlocked game yet
 # m-ex rebuilds these archives on Save. Their bytes can't establish whether a
 # player changed the menus. Use the project's installed-menu records for them.
 GENERATED_MENUS = {'gmrst', 'ifall', 'mexselectchr', 'mnslchr', 'mnslmap'}
+UNKNOWN_COSTUME_SLOT = 'The original retail color cannot be identified for a shared costume file.'
 
 
 @dataclass
@@ -58,6 +59,7 @@ class Mod:
     preferred: bool = False
     forms: dict = field(default_factory=dict)
     preview: bytes | None = None
+    replacement: str = ''
 
 
 def omission(name, reason):
@@ -113,6 +115,9 @@ class Inventory:
         self.accounted = set()
         self.reported_fields = defaultdict(set)
         self.carried_costumes = defaultdict(set)
+        self.retail_costumes = {}
+        self.removed_costumes = {}
+        self.skipped_effects = set()
         self.metadata = self._metadata(project)
         for folder in ('files', 'sys', 'assets'):
             for path in sorted((self.root / folder).rglob('*')):
@@ -213,9 +218,36 @@ class Inventory:
             return {**current, 'costumes': costumes}
         return {key: value for key, value in current.items() if key != 'costumes'}
 
+    def _record_removed_costumes(self, clean_fighters, left_out):
+        for path, name in self.retail_costumes.items():
+            clean = clean_fighters.get(CHAR_PREFIXES[name], {})
+            original = clean.get('costumes', [])
+            current = self.metadata[path].get('costumes', [])
+            remaining = {_retail_costume(name, row) for row in current}
+            if original != current and (any(key is None for key in remaining)
+                                        or any(_retail_costume(name, row) is None for row in original)):
+                left_out.append(omission(f'{name} — costume order and removals', UNKNOWN_COSTUME_SLOT))
+                self.claim_metadata_field(path, 'costumes')
+                continue
+            missing = {i: int(key.rsplit(':', 1)[1]) for i, row in enumerate(original)
+                       if (key := _retail_costume(name, row)) and key not in remaining}
+            if not missing:
+                continue
+            # A removed color is represented by its original slot, even after a reorder.
+            prefix = CHAR_PREFIXES['Ice Climbers' if name in CLIMBERS else name]
+            neutral = f'Pl{prefix}Nr.dat'
+            for color in missing.values():
+                self.removed_costumes[neutral] = self.removed_costumes.get(neutral, 0) | (1 << color)
+            represented = [row for i, row in enumerate(original) if i not in missing]
+            clean['costumes'] = represented
+
     def report_metadata_changes(self, vanilla, left_out):
         baseline = self._metadata(vanilla)
         self._report_teams(vanilla, baseline, left_out)
+        clean_fighters = {CHAR_PREFIXES[row['name']]: row for path in fighter_files(vanilla)
+                          if isinstance(row := baseline.get(path.relative_to(vanilla.parent).as_posix()), dict)
+                          and row.get('name') in CHAR_PREFIXES and _retail_fighter(row)}
+        self._record_removed_costumes(clean_fighters, left_out)
         for path in sorted(self.metadata.keys() | baseline.keys()):
             if path in self.accounted:
                 continue
@@ -303,11 +335,21 @@ def _retail_fighter(row):
     return _is_vanilla_fighter(row)
 
 
-def _costume_files(files, filename):
-    # A trailing dot is m-ex's language-dependent extension marker. Unlocked
-    # imports one model for both languages, so prefer the English file if edited.
-    names = (filename + 'usd', filename + 'dat') if isinstance(filename, str) and filename.endswith('.') else (filename,)
-    return [path for name in names if (path := mod_sources.project_file(files, name)) is not None and path.is_file()]
+def _retail_costume(name, row):
+    # Empty means a new costume; None means a shared retail DAT with an unknown slot.
+    target = vanilla_replacement_target(name, {**row, 'fileName': mod_sources.costume_path(row)})
+    if not target:
+        return ''
+    slots = [slot for color, slot in vanilla_costume_specs(name) if color == target['color']]
+    if len(slots) > 1:
+        # Multiple retail colors may share the same model file.
+        visible = (row.get('file') or {}).get('visibilityIndex')
+        if type(visible) is not int or visible not in slots:
+            return None
+        slot = visible
+    else:
+        slot = target['visibilityIndex']
+    return f"{Path(target['file'].rstrip('.')).stem}.dat:{slot}" if 0 <= slot < 8 else ''
 
 
 def _costume_mods(project, files, disc, inventory, left_out, recorded):
@@ -315,14 +357,17 @@ def _costume_mods(project, files, disc, inventory, left_out, recorded):
     for fighter_json in fighter_files(project):
         fighter = read_json(fighter_json, {})
         name = fighter.get('name')
+        if name == 'G&W':
+            name = 'Mr. Game & Watch'
         data_path = (fighter.get('files') or {}).get('fighterDataPath') or ''
         if (name not in CHAR_PREFIXES or not _retail_fighter(fighter)
                 or data_path.casefold() in recorded.get('fighters', {})):
             continue
+        inventory.retail_costumes[inventory.key(fighter_json)] = name
         for slot_index, costume in enumerate(fighter.get('costumes', [])):
             filename = mod_sources.costume_path(costume)
             label = costume.get('name') or filename or f'Costume {slot_index + 1}'
-            candidates = _costume_files(files, filename)
+            candidates = mod_sources.costume_files(files, filename)
             if not candidates:
                 left_out.append(omission(f'{name} — {label}', 'Its costume file is missing from the project.'))
                 continue
@@ -371,7 +416,16 @@ def _costume_mods(project, files, disc, inventory, left_out, recorded):
             else:
                 voice = next((p for p in (path.with_suffix('.ssm'), files / 'audio' / (path.stem + '.ssm'))
                               if p.is_file()), None)
+            if (project.parent / 'nucleus_skin_sounds').is_dir():
+                attached = mod_sources.skin_voice(project, costume, path)
+                if attached.is_file():
+                    voice = attached
             if unchanged and not pictures and voice is None:
+                continue
+            replacement = _retail_costume(name, costume)
+            if replacement is None:
+                left_out.append(omission(f'{name} — {label}', UNKNOWN_COSTUME_SLOT))
+                inventory.claim(path, voice, *pictures.values())
                 continue
             inventory.carried_costumes[inventory.key(fighter_json)].add(slot_index)
             if unchanged and voice is None and slot:
@@ -381,13 +435,22 @@ def _costume_mods(project, files, disc, inventory, left_out, recorded):
                               companions={member: picture})
                 continue
             code = _costume_code(path, name)
-            mod = Mod(label, path, 'costume', code, name, slot, pictures, voice, preferred=bool(slot))
+            if not edited and not costume.get('replacesVanillaFile'):
+                replacement = ''
+            mod = Mod(label, path, 'costume', code, name, slot, pictures, voice, preferred=bool(slot),
+                      replacement=replacement)
             if name in CLIMBERS:
-                climbers[slot_index][name] = mod
+                pair = ('retail', replacement.rsplit(':', 1)[1]) if replacement else ('added', slot_index)
+                climbers[pair][name] = mod
             else:
                 yield mod
     for parts in climbers.values():
         popo, nana = parts.get('Ice Climbers'), parts.get('Nana')
+        if len(parts) == 1:
+            single = next(iter(parts.values()))
+            if single.replacement and single.code:
+                yield single   # The unedited partner keeps its own retail file.
+                continue
         if not popo or not nana or not popo.code or not nana.code:
             left_out.extend(omission(mod.name, 'Unlocked needs both Popo and Nana costumes to add the pair.')
                             for mod in parts.values())
@@ -662,24 +725,37 @@ def _legacy_fighter_slug(root, project, dat):
 def _fighters(project, records, inventory, left_out):
     from projects.install import fighter_source
 
+    enabled = gates.enabled('unlocked_fighters')
+    skipped = []
+    retail_effects = set()
     root = config.CUSTOM_CHARACTERS_PATH
     for index, path in enumerate(fighter_files(project)):
         row = read_json(path, {})
         name = row.get('name') or f'Fighter {index}'
-        dat = (row.get('files') or {}).get('fighterDataPath') or ''
+        files = row.get('files') or {}
+        # Effects use the same trailing-dot language variants as costumes.
+        effects = (mod_sources.costume_files(project.parent / 'files', files['effectFile'])
+                   if not enabled and files.get('effectFile') else ())
+        dat = files.get('fighterDataPath') or ''
         saved = records.get(dat.casefold())
-        if saved is None:
-            if not row or _retail_fighter(row):
-                continue
-            slug = _legacy_fighter_slug(root, project, dat)
-            saved = {'slug': slug} if slug else None
-        references = list((row.get('files') or {}).values()) + [
+        if saved is None and (not row or _retail_fighter(row)):
+            retail_effects.update(effects)
+            continue
+        references = list(files.values()) + [
             mod_sources.costume_path(costume) for costume in row.get('costumes', [])]
         inventory.claim(*(mod_sources.project_file(project.parent / 'files', ref)
                           for ref in references if isinstance(ref, str)))
         inventory.claim(*(_project_asset(project.parent / 'assets', costume.get(key))
                           for costume in row.get('costumes', []) for key in ('csp', 'icon')))
         inventory.claim(path)
+        if not enabled:
+            skipped.append(path)
+            inventory.skipped_effects.update(effects)
+            inventory.claim(*effects)
+            continue
+        if saved is None:
+            slug = _legacy_fighter_slug(root, project, dat)
+            saved = {'slug': slug} if slug else None
         if saved is None:
             left_out.append(omission(name, 'The installed fighter could not be matched to one Vault fighter.'))
             continue
@@ -702,6 +778,19 @@ def _fighters(project, records, inventory, left_out):
         else:
             left_out.append(omission(name, melee_unlocked.unconfirmed_row(fighter)['reason']))
 
+    if skipped:
+        # The loose effects scan must not reinstall a skipped fighter's archive.
+        inventory.skipped_effects.difference_update(retail_effects)
+        count = len(skipped)
+        label = '1 custom fighter' if count == 1 else f'{count} custom fighters'
+        left_out.append(omission(label, 'This version of Nucleus Unlocked skips custom fighters and their sounds.'))
+        # Compare the remaining roster normally, without reporting the skipped
+        # additions a second time as a change to Project settings.
+        roster = inventory.metadata['project.mexproj'].get('fighterSaveMap') or {}
+        if isinstance(roster.get('filePaths'), list):
+            folder = project.parent / 'data' / 'fighters'
+            roster['filePaths'] = [ref for ref in roster['filePaths'] if folder / ref not in skipped]
+
 
 def collect(project, iso):
     metadata = load_metadata(default={}) or {}
@@ -713,7 +802,7 @@ def collect(project, iso):
         fighters = list(_fighters(project, recorded.get('fighters', {}), inventory, left_out))
         mods = list(_costume_mods(project, files, disc, inventory, left_out, recorded))
         mods.extend(_stage_mods(files, metadata, disc, inventory, left_out))
-        mods.extend(_effect_mods(files, disc))
+        mods.extend(mod for mod in _effect_mods(files, disc) if mod.archive not in inventory.skipped_effects)
         mods.extend(_menu_changes(project, files, disc, left_out))
         for mod in mods:
             for skin in (mod, mod.partner) if mod.partner else (mod,):

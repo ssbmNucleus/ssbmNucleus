@@ -16,20 +16,16 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getAppContentPortalTarget } from '../shared/ui/appContentPortal'
 import { InGameTestRunning } from '../shared/viewer/InGameTestPanel'
-import HexagonLoader from '../shared/ui/HexagonLoader'
 import { playSound } from '../shared/audio/sounds'
 import { API_URL, backendMediaUrl } from '../shared/config/config.js'
 import { heldPortraitSrc, resolveDisplayCspUrl, toAbsoluteMediaUrl } from './editModalUrls.js'
 import { editModalEscape, titleEscapeReverts } from './editModalKeys.js'
 import { VaultActiveContext } from './vaultActive.js'
 import { downloadImage, imageFilename } from './lib/imageDownload.js'
-import PosePicker from './PosePicker'
-import { DEFAULT_POSE_LABEL } from './posePickerModel.js'
+import PortraitRetake from './PortraitRetake'
+import SkinSoundPack from './SkinSoundPack'
 import '../shared/ui/EditModal.css'
 import './EditModal.css'
-
-// Every CSP shares the vanilla texture frame; the hero never adapts to an off-ratio image.
-const CSP_ASPECT = 136 / 188
 
 const Icon = {
   close: (
@@ -48,18 +44,6 @@ const Icon = {
       <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
       <circle cx="8.5" cy="8.5" r="1.5"></circle>
       <polyline points="21 15 16 10 5 21"></polyline>
-    </svg>
-  ),
-  retake: (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline>
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-    </svg>
-  ),
-  pose: (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="4.5" r="2.5"></circle>
-      <path d="M12 7v7M12 14l-4 7M12 14l4 7M5 6l7 4 7-5"></path>
     </svg>
   ),
   // the two stock-icon styles: a palette (recolor the vanilla pixel art) and
@@ -219,6 +203,7 @@ export default function EditModal({
   safetyBusy,
   onOpenCspManager,
   onStartSkinCreator,
+  onEditModel,
   onView3D,
 
   // In-game test
@@ -254,6 +239,8 @@ export default function EditModal({
   useEffect(() => {
     if (!open) return undefined
     const onKey = (e) => {
+      // A native dialog still owns Escape if a busy control lost focus.
+      if (e.key === 'Escape' && document.querySelector('dialog:modal')) return
       const action = editModalEscape({ key: e.key, defaultPrevented: e.defaultPrevented, covered, hidden, posesOpen, safetyOpen })
       if (action === 'poses') setPosesOpen(false)
       else if (action === 'safety') setSafetyOpen(false)
@@ -352,90 +339,13 @@ export default function EditModal({
               <div className="edit-modal-csp-section">
                 <div className="edit-modal-media">
                 <div className="edit-modal-csp-stage">
-                <div className="edit-modal-csp-container" style={{ '--panel-aspect': CSP_ASPECT }}>
-                  {pendingGeneratedCsp ? (
-                    /* Fresh render wipes in over the current portrait (key
-                       restarts the sweep for each new retake) */
-                    <div className="edit-modal-reveal" key={pendingGeneratedCsp.dataUri}>
-                      {(heldCspSrc || d.has_csp || d.active_csp_id) && (
-                        <img src={heldCspSrc || `${displayCspUrl}?t=${lastImageUpdate}`} alt="Current portrait"
-                          className="edit-modal-csp-image edit-modal-csp-image--cover edit-modal-reveal-old"
-                          onError={(e) => e.target.style.display = 'none'} />
-                      )}
-                      <img src={pendingGeneratedCsp.dataUri} alt="Retaken portrait preview"
-                        className="edit-modal-csp-image edit-modal-csp-image--cover edit-modal-reveal-new" />
-                      <div className="edit-modal-reveal-edge" aria-hidden="true"></div>
-                    </div>
-                  ) : (heldCspSrc || d.has_csp || d.active_csp_id) ? (
-                    <img src={heldCspSrc || `${displayCspUrl}?t=${lastImageUpdate}`} alt="CSP"
-                      className="edit-modal-csp-image edit-modal-csp-image--cover"
-                      onError={(e) => e.target.style.display = 'none'} />
-                  ) : (
-                    <div className="edit-modal-csp-placeholder"><span>{(d.color || '?')[0]}</span></div>
-                  )}
-                  {/* Retaken portrait: confirm ON the hero so nothing reflows */}
-                  {pendingGeneratedCsp && !generatingCsp && (
-                    <div className="edit-modal-csp-confirm-overlay">
-                      {'pose' in pendingGeneratedCsp && (
-                        <span className="edit-modal-csp-confirm-pose">
-                          {pendingGeneratedCsp.pose || DEFAULT_POSE_LABEL}
-                        </span>
-                      )}
-                      <div className="edit-modal-stock-confirm-actions">
-                        <button className="edit-modal-stock-confirm-btn edit-modal-stock-confirm-btn--yes"
-                          onClick={onConfirmGeneratedCsp}
-                          title="Replace the portrait with this fresh render">✓ Use it</button>
-                        <button className="edit-modal-stock-confirm-btn"
-                          onClick={onDiscardGeneratedCsp}
-                          title="Keep the current portrait">✗ Discard</button>
-                      </div>
-                    </div>
-                  )}
-                  {!pendingGeneratedCsp && !generatingCsp && (heldCspSrc || d.has_csp || d.active_csp_id) && (
-                    <div className="edit-modal-hover-actions edit-modal-hover-actions--top">
-                      <button className="edit-modal-image-edit-btn"
-                        onClick={() => exportImage(cspSrc, [d.character, d.color, 'csp'])}
-                        title="Save this portrait out as an image file">
-                        {Icon.download(18)}<span>Export CSP</span>
-                      </button>
-                    </div>
-                  )}
-                  {!pendingGeneratedCsp && !generatingCsp && !posesOpen && (
-                    <div className="edit-modal-hover-actions">
-                      {onOpenCspManager && (
-                        <button className="edit-modal-image-edit-btn" onClick={() => onOpenCspManager(d)} disabled={locked}
-                          title="Pick the active portrait, add or remove alternates, replace the original">
-                          {Icon.portraits}<span>Portraits</span>
-                        </button>
-                      )}
-                      {onRetakeCsp && (
-                        <button className="edit-modal-image-edit-btn" onClick={() => { playSound('boop'); setPosesOpen(true) }} disabled={anyBusy}
-                          title="Take the portrait with another pose (you confirm before it replaces anything)">
-                          {Icon.pose}<span>Pose</span>
-                        </button>
-                      )}
-                      {onRetakeCsp && (
-                        <button className="edit-modal-image-edit-btn" onClick={() => onRetakeCsp()} disabled={anyBusy}
-                          title="Re-render the portrait from this costume with its active pose (you confirm before it replaces anything)">
-                          {Icon.retake}<span>Retake CSP</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {/* Pose list, in the buttons' place: a pick renders the preview above */}
-                  {posesOpen && !pendingGeneratedCsp && !generatingCsp && onRetakeCsp && (
-                    <PosePicker character={d.character} costume={d}
-                      onPick={(pose) => { setPosesOpen(false); onRetakeCsp(pose) }}
-                      onNew={onNewPose ? () => { setPosesOpen(false); onNewPose(d) } : null}
-                      onClose={() => setPosesOpen(false)} />
-                  )}
-                  {generatingCsp && (
-                    <div className="edit-modal-csp-rendering-overlay">
-                      <HexagonLoader size={72} label="Rendering" />
-                      <span>Rendering portrait…</span>
-                    </div>
-                  )}
-                </div>
+                  <PortraitRetake costume={d} cspSrc={(heldCspSrc || d.has_csp || d.active_csp_id) ? cspSrc : null}
+                    onRetakeCsp={onRetakeCsp} onNewPose={onNewPose}
+                    onConfirmGeneratedCsp={onConfirmGeneratedCsp} onDiscardGeneratedCsp={onDiscardGeneratedCsp}
+                    pendingGeneratedCsp={pendingGeneratedCsp} generatingCsp={generatingCsp}
+                    posesOpen={posesOpen} setPosesOpen={setPosesOpen} anyBusy={anyBusy} locked={locked}
+                    onOpenCspManager={onOpenCspManager} managerIcon={Icon.portraits}
+                    onExport={() => exportImage(cspSrc, [d.character, d.color, 'csp'])} exportIcon={Icon.download(18)} />
                 </div>
                 {/* Stock icon beside the portrait: hover for replace / generate */}
                 <div className="edit-modal-stock-side">
@@ -512,9 +422,14 @@ export default function EditModal({
                 <div className="edit-modal-stock-strip">
                   <div className="edit-modal-stock-row">
                     <ActionButton icon={Icon.cube} label="View 3D Model" onClick={onView3D} disabled={locked} />
+                    <SkinSoundPack key={d.id} skin={d} ActionButton={ActionButton} disabled={anyBusy} />
                     {onStartSkinCreator && (
                       <ActionButton icon={Icon.pencil(20)} label="Edit Textures" className="edit-modal-tile edit-modal-tile--accent"
                         onClick={() => onStartSkinCreator(d)} disabled={locked} />
+                    )}
+                    {onEditModel && d.id && (
+                      <ActionButton icon={Icon.cube} label="Edit model" className="edit-modal-tile edit-modal-tile--accent"
+                        onClick={() => onEditModel(d)} disabled={locked} />
                     )}
                     {onTestInGame && (
                       <ActionButton icon={Icon.gamepad} label="Test in Game"

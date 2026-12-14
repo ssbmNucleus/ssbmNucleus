@@ -35,6 +35,7 @@ export default function SkinCard({
   onDragEnd,
   onContextMenu,
   onEditClick,
+  showEditIcon,
   justDraggedRef,
 }) {
   const activation = useMemo(() => createCardActivation(justDraggedRef), [justDraggedRef])
@@ -136,6 +137,7 @@ export default function SkinCard({
       onContextMenu={onContextMenu ? (e) => onContextMenu(e, skin, arrayIdx) : undefined}
     >
       <div className="skin-image-container">
+        {showEditIcon && <span className="btn-edit" title="Edit skin" aria-hidden="true">✎</span>}
         {skin.has_csp ? (
           <img
             src={`${cspUrl}?t=${lastImageUpdate}`}

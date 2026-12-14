@@ -5,7 +5,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { StorageLocationManager, createMigrationRunner, MARKER } = require('../../app/electron/storage/storage-location');
+const { StorageLocationManager, createMigrationRunner, createLeaseRunner, MARKER,
+  INCOMPLETE_MARKER } = require('../../app/electron/storage/storage-location');
 
 // The two "real" tests run the backend's own maintenance entry point, so they need a
 // Python with the backend's requirements: NUCLEUS_TEST_PYTHON, else the checkout's
@@ -34,7 +35,13 @@ async function fixture(t, options = {}) {
     await fs.cp(source, stage, { recursive: true, errorOnExist: true });
     return { phase: 'verified', files: 1, bytes: 35 };
   };
-  const config = { bootstrapDir, defaultRoot: source, migrate, ...options };
+  const leases = new Set();
+  const acquireLease = async root => {
+    if (leases.has(root)) throw new Error('Close other Nucleus windows and tools, then try again.');
+    leases.add(root);
+    return { assertAlive: () => assert.ok(leases.has(root)), release: async () => leases.delete(root) };
+  };
+  const config = { bootstrapDir, defaultRoot: source, migrate, acquireLease, ...options };
   return { root, source, target, bootstrapDir, config, manager: new StorageLocationManager(config) };
 }
 
@@ -106,6 +113,117 @@ test('a previously selected default root is not recreated when missing', async t
   await fs.rename(f.source, path.join(f.root, 'missing-source'));
   await assert.rejects(new StorageLocationManager(f.config).prepareLaunch());
   assert.equal(await fs.stat(f.source).catch(() => null), null);
+});
+
+test('a fresh profile reuses the existing marker at the shared default root', async t => {
+  const f = await fixture(t);
+  await f.manager.prepareLaunch();
+  const marker = path.join(f.source, MARKER);
+  const before = await fs.readFile(marker, 'utf8');
+  const otherConfig = { ...f.config, bootstrapDir: path.join(f.root, 'another-profile') };
+  const other = new StorageLocationManager(otherConfig);
+  await other.prepareLaunch();
+  assert.equal(await fs.readFile(marker, 'utf8'), before);
+  assert.equal((await other.load()).active.identity, JSON.parse(before).identity);
+  assert.equal((await new StorageLocationManager(f.config).prepareLaunch()).NUCLEUS_DATA_ROOT, f.source);
+});
+
+test('a reset profile preserves the default marker and a relocated profile can still roll back', async t => {
+  const f = await fixture(t);
+  await f.manager.prepareLaunch();
+  const originalIdentity = (await f.manager.load()).active.identity;
+  await f.manager.schedule(f.target);
+  await f.manager.prepareLaunch();
+  await fs.rename(f.manager.file, f.manager.file + '.backup');
+
+  const reset = new StorageLocationManager(f.config);
+  await reset.prepareLaunch();
+  assert.equal((await reset.load()).active.identity, originalIdentity);
+  await fs.rename(f.manager.file + '.backup', f.manager.file);
+  const restored = new StorageLocationManager(f.config);
+  await restored.rollback();
+  assert.equal((await restored.prepareLaunch()).NUCLEUS_DATA_ROOT, f.source);
+});
+
+test('concurrent first launches of separate profiles converge on one new marker', async t => {
+  const f = await fixture(t);
+  await fs.rename(f.source, path.join(f.root, 'unused-source'));
+  const acquire = f.config.acquireLease;
+  let releaseFirst;
+  const secondAttempt = new Promise(resolve => { releaseFirst = resolve; });
+  f.config.acquireLease = f.manager.acquireLease = async root => {
+    try {
+      const lease = await acquire(root);
+      await secondAttempt;
+      return lease;
+    } catch (error) {
+      releaseFirst();
+      throw error;
+    }
+  };
+  const otherConfig = { ...f.config, bootstrapDir: path.join(f.root, 'another-profile') };
+  const other = new StorageLocationManager(otherConfig);
+  const results = await Promise.allSettled([f.manager.prepareLaunch(), other.prepareLaunch()]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /Close other Nucleus/);
+  for (const config of [f.config, otherConfig]) {
+    assert.equal((await new StorageLocationManager(config).prepareLaunch()).NUCLEUS_DATA_ROOT, f.source);
+  }
+});
+
+test('first use on a filesystem without hard links publishes only complete marker JSON', async t => {
+  const f = await fixture(t);
+  const marker = path.join(f.source, MARKER);
+  const link = t.mock.method(fs, 'link', async () => { throw Object.assign(new Error('exFAT'), { code: 'EISDIR' }); });
+  const rename = fs.rename;
+  const fault = t.mock.method(fs, 'rename', async (source, destination) => {
+    if (destination === marker) {
+      assert.equal(typeof JSON.parse(await fs.readFile(source, 'utf8')).identity, 'string');
+      await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
+      throw new Error('simulated interruption before publishing');
+    }
+    return rename(source, destination);
+  });
+  await assert.rejects(f.manager.prepareLaunch(), /simulated interruption/);
+  await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(f.manager.file), { code: 'ENOENT' });
+  assert.equal((await fs.readdir(f.source)).some(name => name.startsWith(`${MARKER}.`)), false);
+  fault.mock.restore();
+  await f.manager.prepareLaunch();
+  assert.equal(link.mock.callCount(), 0, 'works even when hard links would fail with EISDIR');
+  assert.equal(JSON.parse(await fs.readFile(marker, 'utf8')).identity, (await f.manager.load()).active.identity);
+});
+
+test('a fresh profile cannot initialize a partial move at its default folder', async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.source, INCOMPLETE_MARKER), '');
+  await assert.rejects(f.manager.prepareLaunch(), /unfinished Nucleus data move/);
+  await assert.rejects(fs.stat(f.manager.file), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(path.join(f.source, MARKER)), { code: 'ENOENT' });
+});
+
+test('a first launch does not overwrite a malformed existing marker', async t => {
+  const f = await fixture(t);
+  const marker = path.join(f.source, MARKER);
+  await fs.writeFile(marker, '{"identity":null}');
+  await assert.rejects(f.manager.prepareLaunch(), /marker has no valid identity/);
+  assert.equal(await fs.readFile(marker, 'utf8'), '{"identity":null}');
+  await assert.rejects(fs.stat(f.manager.file), { code: 'ENOENT' });
+});
+
+test('first-use bootstrap write failure leaves a marker the next launch reuses', async t => {
+  const f = await fixture(t);
+  const rename = fs.rename;
+  const fault = t.mock.method(fs, 'rename', async (source, destination) => {
+    if (destination === f.manager.file) throw new Error('bootstrap write failure');
+    return rename(source, destination);
+  });
+  await assert.rejects(f.manager.prepareLaunch(), /bootstrap write failure/);
+  const marker = path.join(f.source, MARKER);
+  const before = await fs.readFile(marker, 'utf8');
+  fault.mock.restore();
+  await new StorageLocationManager(f.config).prepareLaunch();
+  assert.equal(await fs.readFile(marker, 'utf8'), before);
 });
 
 test('explicit rollback selects retained original and retains newer data too', async t => {
@@ -195,6 +313,24 @@ test('real maintenance entry point verifies and acknowledges activation without 
     const env = await f.manager.prepareLaunch();
     assert.equal(env.NUCLEUS_DATA_ROOT, f.target);
     assert.equal(await fs.readFile(path.join(f.target, 'account.json'), 'utf8'), '{"identity":"private-test-account"}');
+    await assert.rejects(fs.stat(path.join(f.target, INCOMPLETE_MARKER)), { code: 'ENOENT' });
+  });
+
+test('first use takes the real exclusive lease and saves nothing if a tool holds it',
+  { skip: !TEST_PYTHON && 'no Python: set NUCLEUS_TEST_PYTHON or create app/venv' }, async t => {
+    const acquireLease = createLeaseRunner({ command: TEST_PYTHON, args: [path.resolve(__dirname, '../../app/backend/app.py')] });
+    const f = await fixture(t, { acquireLease });
+    const inUse = await acquireLease(f.source);
+    try {
+      await assert.rejects(f.manager.prepareLaunch(), /Close other Nucleus windows and tools, then try again/);
+      await assert.rejects(fs.stat(f.manager.file), { code: 'ENOENT' });
+      await assert.rejects(fs.stat(path.join(f.source, MARKER)), { code: 'ENOENT' });
+    } finally {
+      await inUse.release(true);
+    }
+    assert.equal((await f.manager.prepareLaunch()).NUCLEUS_DATA_ROOT, f.source);
+    const releasedAfterSave = await acquireLease(f.source);
+    await releasedAfterSave.release(true);
   });
 
 test('real worker failure is actionable and leaves current location selected',

@@ -6,10 +6,8 @@ shared/rendering/ptcl_texbank.py (the effect texture-bank reader) both need: the
 texel order, RGB5A3/RGB565 decode and encode, TLUT (palette) decode and encode,
 the saturation-weighted dominant hue, and the per-texel hue rotation.
 
-The two pixel decoders are shared.rendering.datprobe's: that reader is vendored as-is
-into the standalone processor build (utility/tools/processor/datprobe.py, kept
-byte-equal by a test), so it cannot import from here, and this module reuses
-its decoders instead of keeping a second copy.
+The two pixel decoders come from the standalone processor's DAT reader
+through shared.rendering.datprobe.
 """
 
 import colorsys

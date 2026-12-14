@@ -854,7 +854,7 @@ def composite_ice_climbers_csp(nana_csp_path, popo_csp_path, output_path):
 # for ANY character (vanilla, recolor, custom) because each ships its own
 # Pl<XX>.dat. It beats the hand-authored per-scene `hiddenNodes`, which are
 # calibrated for one model and don't transfer to a borrowed scene (Giga Bowser
-# posed with Bowser's scene). See docs/dev/CSP_LOWPOLY_HIDING.md.
+# posed with Bowser's scene). See docs/dev/CSP_RENDERING_DEBUG.md.
 def _test_base_files_dirs():
     """Candidate `test-base/files` dirs holding the vanilla Pl<XX>.dat fighter
     data + costume DATs, most-correct first.
@@ -1030,10 +1030,7 @@ def _low_poly_set(dat_filepath, character, costume_slot=0):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile
-        except ImportError:
-            from datprobe import DatFile  # vendored sibling (standalone build)
+        from datprobe import DatFile
 
         d = DatFile(str(ft_dat))
         ft = next(o for n, o in d.roots if n.startswith('ftData'))
@@ -1118,10 +1115,7 @@ def _visibility_config_length(dat_filepath, character):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile
-        except ImportError:
-            from datprobe import DatFile  # vendored sibling (standalone build)
+        from datprobe import DatFile
 
         d = DatFile(str(ft_dat))
         ft = next(o for n, o in d.roots if n.startswith('ftData'))
@@ -1289,10 +1283,7 @@ def _model_dobj_count(dat_path):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile
-        except ImportError:
-            from datprobe import DatFile  # vendored sibling (standalone build)
+        from datprobe import DatFile
 
         d = DatFile(str(dat_path))
         root = _body_root_offset(d)
@@ -1512,10 +1503,7 @@ def _root_jobj_flags(dat_path):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile
-        except ImportError:
-            from datprobe import DatFile   # vendored sibling (standalone build)
+        from datprobe import DatFile
 
         d = DatFile(str(dat_path))
         root = _body_root_offset(d)
@@ -1568,10 +1556,7 @@ def _ext_uv_tobjs(dat_filepath):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile
-        except ImportError:
-            from datprobe import DatFile
+        from datprobe import DatFile
         d = DatFile(str(dat_filepath))
         root = _body_root_offset(d)
         if root is None:
@@ -1620,10 +1605,7 @@ def normalized_render_dat(dat_filepath, character):
         import shutil as _shutil
         import struct as _struct
         import tempfile as _tempfile
-        try:
-            from shared.rendering.datprobe import HEADER_SIZE
-        except ImportError:
-            from datprobe import HEADER_SIZE
+        from datprobe import HEADER_SIZE
 
         fd, tmp = _tempfile.mkstemp(suffix=".dat", prefix="cspflags_")
         os.close(fd)
@@ -1706,10 +1688,7 @@ def _bind_srt_list(dat_path):
         backend = str(SCRIPT_DIR.parents[2] / "backend")
         if backend not in sys.path:
             sys.path.insert(0, backend)
-        try:
-            from shared.rendering.datprobe import DatFile, HEADER_SIZE
-        except ImportError:
-            from datprobe import DatFile, HEADER_SIZE  # vendored sibling (standalone build)
+        from datprobe import DatFile, HEADER_SIZE
 
         d = DatFile(str(dat_path))
         roots = [(n, o) for n, o in d.roots if n.endswith('_joint')
@@ -1956,7 +1935,10 @@ def _gw_finish(png_path, character, dat_filepath, color_index=None, fill_rgb=Non
     body = _gw_body_color(character, dat_filepath, color_index, override_rgb=fill_rgb)
     if body is None:
         return
-    from shared.rendering.datprobe import samples_textures
+    try:
+        from shared.rendering.datprobe import samples_textures
+    except ImportError:
+        from datprobe import samples_textures
     if samples_textures(dat_filepath):
         logger.info("G&W: the costume draws its own textures (a model import); its render stands")
         return

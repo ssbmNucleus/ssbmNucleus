@@ -71,12 +71,18 @@ test('pending preparation cancelled by revoke cannot install permissions', async
 test('permissions use the same production installer as the Electron smoke', async () => {
   const f = fixture(); let check, request;
   installCapturePermissions({ setPermissionCheckHandler: cb => { check = cb; }, setPermissionRequestHandler: cb => { request = cb; } }, f.host);
-  assert.equal(check(f.sender, 'media', '', { isMainFrame: true }), false);
+  for (const permission of ['media', 'display-capture']) {
+    assert.equal(check(f.sender, permission, '', { isMainFrame: true }), false);
+  }
   await f.host.prepare(f.event);
-  assert.equal(check(f.sender, 'media', '', { isMainFrame: true, mediaType: 'video' }), true);
-  request(f.sender, 'media', result => assert.equal(result, false), { isMainFrame: false });
+  for (const permission of ['media', 'display-capture']) {
+    assert.equal(check(f.sender, permission, '', { isMainFrame: true, mediaType: 'video' }), true);
+    request(f.sender, permission, result => assert.equal(result, true), { isMainFrame: true });
+    request(f.sender, permission, result => assert.equal(result, false), { isMainFrame: false });
+  }
   assert.equal(check(f.sender, 'notifications', '', {}), true);
-  f.host.revoke(); assert.equal(check(f.sender, 'media', '', { isMainFrame: true }), false);
+  f.host.revoke();
+  assert.equal(check(f.sender, 'display-capture', '', { isMainFrame: true }), false);
 });
 test('backend failure immediately expires permission, retaining only cleanup identity', async () => {
   let fail = false;

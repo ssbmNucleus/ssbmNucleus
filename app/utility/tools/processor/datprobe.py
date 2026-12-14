@@ -15,7 +15,7 @@ Only reading is supported. Pointer values in a DAT are offsets into the
 data section (file offset = value + 0x20); 0 is treated as null, which
 matches how HSDRaw materializes references for these node types.
 
-CLI: python -m skinlab.datprobe <file.dat> [--dump-dir DIR]
+CLI: python datprobe.py <file.dat> [--dump-dir DIR]
 """
 
 import struct
@@ -397,11 +397,17 @@ def probe(path, dump_dir=None):
     return total_hidden
 
 
-if __name__ == '__main__':
-    if len(sys.argv) < 2:
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if not args:
         print(__doc__)
-        sys.exit(1)
+        return 1
     dump = None
-    if '--dump-dir' in sys.argv:
-        dump = sys.argv[sys.argv.index('--dump-dir') + 1]
-    probe(sys.argv[1], dump)
+    if '--dump-dir' in args:
+        dump = args[args.index('--dump-dir') + 1]
+    probe(args[0], dump)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -16,6 +16,7 @@ import tracemalloc
 
 import pytest
 
+from tests.gated import needs
 from tracker.store import game_trace, scan_pool, slp_guard, slp_meta
 from tracker.store.slp_meta import SlpParseError
 
@@ -252,10 +253,8 @@ def test_a_file_the_preflight_refuses_never_reaches_peppi(guarded, slp, monkeypa
 
 def test_peppi_is_only_reached_through_the_guard_or_the_worker():
     """A static check over the shipped backend: peppi_py is imported by the
-    guard and by the stats analyzer, a straight copy of the rank pipeline's
-    (tests/backend/test_vendored_sync.py), which is only ever run in the
-    scan worker. Devtools (command-line tools on the developer's own files)
-    are left out."""
+    guard and by the shared stats analyzer, which runs in the scan worker
+    for in-app mining. The check covers shipped code."""
     import re
     import subprocess
     from tests.paths import BACKEND, REPO
@@ -278,6 +277,24 @@ def test_peppi_is_only_reached_through_the_guard_or_the_worker():
     deep_stats = (BACKEND / "tracker" / "stats" / "deep_stats.py").read_text(encoding="utf-8")
     assert "read_slippi" not in deep_stats
     assert analyzer_calls == [], analyzer_calls        # only scan_pool.run(analyze_game, ...)
+
+
+@needs('combo_video')
+def test_combo_video_refuses_a_truncated_replay_before_parsing(guarded, slp, monkeypatch):
+    import peppi_py
+    from tracker.video.combo_video import replay_positions
+
+    good = replay_positions.load(slp(build(), 'good.slp'))
+    assert (good.stage, good.first, good.last) == (31, -123, -120)
+    assert {port: fighter.character for port, fighter in good.fighters.items()} == {1: 2, 2: 9}
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail('The truncated replay reached the parser')
+
+    monkeypatch.setattr(peppi_py, 'read_slippi', unexpected_parse)
+    monkeypatch.setattr(scan_pool, 'run', unexpected_parse)
+    with pytest.raises(slp_guard.UnsafeReplay, match='too small to be a replay'):
+        replay_positions.load(slp(build()[:12]))
 
 
 def test_this_process_parses_only_what_a_worker_parsed_first(guarded, slp, monkeypatch):

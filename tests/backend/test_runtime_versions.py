@@ -36,12 +36,12 @@ def test_unix_floor_does_not_change_windows_policy():
     check_unix_python((3, 12, 4), "win32")
 
 
-@pytest.mark.parametrize("version", ["44.0.0", "44.9.3", "44.10.2", "44.11.4", "43.9.9", "45.0.0", "44.11.5-beta.1"])
+@pytest.mark.parametrize("version", ["44.11.5", "45.0.0", "45.6.99", "45.7.0-beta.1", "46.0.0"])
 def test_old_or_unvalidated_electron_rejected(version):
     with pytest.raises(RuntimeError):
         check_electron(version)
 
 
-@pytest.mark.parametrize("version", ["44.11.5", "44.12.0"])
+@pytest.mark.parametrize("version", ["45.7.0", "45.7.1"])
 def test_patched_electron_accepted(version):
     check_electron(version)

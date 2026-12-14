@@ -47,11 +47,9 @@ import struct
 import sys
 from pathlib import Path
 
-try:  # allow both `python -m shared.rendering.hitbox_elements` and direct import
-    from .datprobe import DatFile, HEADER_SIZE
-except ImportError:  # pragma: no cover - direct-script fallback
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from datprobe import DatFile, HEADER_SIZE  # type: ignore
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shared.rendering.datprobe import DatFile, HEADER_SIZE  # noqa: E402
 
 
 # ---------------------------------------------------------------------------

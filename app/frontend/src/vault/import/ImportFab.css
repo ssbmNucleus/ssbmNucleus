@@ -17,6 +17,14 @@
   pointer-events: none;
 }
 
+.import-fab-container .creator-shortcut {
+  pointer-events: auto;
+  padding: var(--space-2) var(--space-4);
+  color: var(--color-cyan);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
 .import-fab {
   pointer-events: auto;
   display: flex;

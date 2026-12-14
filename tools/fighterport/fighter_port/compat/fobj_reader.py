@@ -1,4 +1,4 @@
-"""Minimal FigaTree/FOBJ reader used by movement_ownership.
+"""Minimal FigaTree/FOBJ reader for fighter ports and the Watch Lite audit.
 
 Copied from the K. Rool wait-optimizer pilot (now in ssbmNucleus-fighterport) so the
 app does not depend on that pilot. Read-only: decode, native_value, read_figatree.

@@ -19,9 +19,8 @@ from play import shelf
 
 logger = logging.getLogger(__name__)
 
-# The client's mod_scan.cpp choice_lines() writes its Mods-folder choices as
-# mod_* keys. settings_file.cpp also writes mod_profile and mods_in_direct.
-# The cosmetic catalog resolves beside --settings-path in cosmetic_profile.cpp.
+# Keep old disc choices in their original INI while merging shared preferences.
+# The installed cosmetic catalog resolves beside --settings-path.
 SHARED_FILES = ('GeckoCodes.ini', 'LagTestGeckoCodes.ini')
 SHARED_FOLDERS = {'ControllerProfiles': '*.profile', 'PhobGCC': '*.ini'}
 GECKO_KEYS = {'geckochosen', 'geckocode'}

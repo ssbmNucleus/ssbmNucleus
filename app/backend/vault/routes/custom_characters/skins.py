@@ -143,6 +143,8 @@ def remove_custom_character_skin(slug, skin_id):
             for p in skins_dir.glob(f'{skin_id}*'):
                 p.unlink()
 
+        from vault import creator_backup, skin_editor
+        creator_backup.remove_backup(skin_editor.backup_path(f'custom_characters/{slug}/skins', skin_id))
         entry['added_skins'] = [s for s in skins if s['id'] != skin_id]
         _write_metadata(metadata)
 

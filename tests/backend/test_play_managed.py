@@ -3,11 +3,13 @@ switch, and every failure leaving the version that worked in place. The feed is 
 stand-in session, signed with a throwaway key; the client is the stand-in client of the shelf tests,
 whose --print-info is stubbed. Everything runs in a temporary data folder."""
 from tests.paths import BACKEND
+import errno
 import hashlib
 import inspect
 import io
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -17,6 +19,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socket import socket
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -25,23 +28,25 @@ from flask import Flask
 sys.path.insert(0, str(BACKEND))
 
 from core import jobs  # noqa: E402
-from play import client, client_feed, launch, managed, platforms, routing, shelf  # noqa: E402
+from play import client, client_feed, launch, managed, platforms, shelf  # noqa: E402
 from play.routes.play import play_bp  # noqa: E402
 from tests.backend.test_play_client_feed import HOST, Key, Reply, Session, make_feed  # noqa: E402
 from tests.backend.test_play_linux import linux_feed, linux_release  # noqa: E402
+from tests.backend.test_play_mac import mac_feed, mac_release  # noqa: E402
 from tests.backend.test_play_shelf import RELEASE_BUILD, fake_client, stub_info, stub_release  # noqa: E402
 
 UI_KEY = 'window-only-key'
 WINDOW = {'X-Nucleus-UI-Key': UI_KEY}
 
 
-def client_release(version, *, exe=None):
+def client_release(version, *, exe=None, assets=None):
     """(zip, sidecar bytes, sidecar) of a stand-in client folder (fake_client) as client_release.py packs it."""
     files = {
         client.SOURCE_EXE: exe or (b'MZ ' + ' '.join(client.LAUNCH_OPTIONS).encode() + f' {version}'.encode()),
         client.GAME_DLL: b'MZ game ' + version.encode(),
         'Sys/codes.ini': b'[codes]\n',
     }
+    files.update(assets or {})
     name = client_feed.PACKAGE_NAME.format(version=version)
     sidecar = {'format': 1, 'kind': client_feed.MANIFEST_KIND, 'name': name, 'version': version,
                'git_commit': '81447d35c0ffee81447d35c0ffee81447d35c0f', 'git_dirty': False,
@@ -65,8 +70,8 @@ class Server:
         self.key, self.routes = key, {}
         self.session = Session(self.routes)
 
-    def publish(self, version, *, min_app='0.9.3', zip_bytes=None, feed_changes=None, sign=True):
-        data, sidecar_bytes, sidecar = client_release(version)
+    def publish(self, version, *, min_app='0.9.3', zip_bytes=None, feed_changes=None, sign=True, assets=None):
+        data, sidecar_bytes, sidecar = client_release(version, assets=assets)
         feed = make_feed(data, sidecar_bytes, sidecar, min_app=min_app)
         for field, value in (feed_changes or {}).items():
             feed['platforms'][client_feed.PLATFORM_KEY][field] = value
@@ -89,6 +94,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.delenv(client_feed.TEST_FEED_ENV, raising=False)
     monkeypatch.delenv(client_feed.TEST_KEY_ENV, raising=False)
     monkeypatch.setattr(managed, '_checked', {'at': None, 'offer': None, 'error': None})
+    monkeypatch.setattr(managed, '_in_use', lambda folder: False)
     stub_release(monkeypatch, version='1.0.7')
     key = Key()
     site = Server(key)
@@ -248,6 +254,213 @@ def test_an_update_switches_only_once_the_new_one_passed(server, monkeypatch):
     assert len(server.session.asked) == asked + 1
 
 
+def _asset(folder, relative, data=b'player file'):
+    path = folder / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _install_011(server, monkeypatch):
+    server.publish('0.1.1')
+    stub_release(monkeypatch, version='0.1.1')
+    assert _install()['status'] == 'done'
+    return client.require()
+
+
+def _publish_012(server, monkeypatch, *, assets=None):
+    server.publish('0.1.2', assets=assets)
+    stub_release(monkeypatch, version='0.1.2')
+
+
+def test_update_011_to_012_moves_only_whole_texture_packs(server, monkeypatch):
+    old = _install_011(server, monkeypatch)
+    first = _asset(old, 'TexturePacks/My Pack/first.png', b'first')
+    second = _asset(old, 'TexturePacks/My Pack/subfolder/second.png', b'second')
+    disabled = _asset(old, 'TexturePacks/Disabled.zip', b'third')
+    other = ('Load/Textures/GAL/fourth.png', 'Dump/Textures/fifth.png', 'MusicPacks/track.wav',
+             'Borders/border.png', 'VideoBackgrounds/menu.png', 'Shaders/edited.slangp')
+    for name in other:
+        _asset(old, name)
+    settings = shelf.game_settings_file()
+    original_settings = b'customtextures 1\nprefetchtextures 1\ntexpackoff Disabled.zip\n'
+    settings.write_bytes(original_settings)
+
+    rename = os.rename
+    calls = []
+
+    def track_rename(source, destination):
+        calls.append((source, destination))
+        return rename(source, destination)
+
+    monkeypatch.setattr(managed.os, 'rename', track_rename)
+    _publish_012(server, monkeypatch, assets={'Shaders/bundled.pak': b'0.1.2 bundle'})
+    assert _install('update')['result'] == {'outcome': 'installed', 'version': '0.1.2'}
+    new = client.require(check_update=True)
+    assert sorted(calls) == sorted((pack, new / 'TexturePacks' / pack.name) for pack in (first.parent, disabled))
+    assert not list((old / 'TexturePacks').iterdir())
+    command = launch.settings_window_command(client_folder=new, play_root=shelf.play_root())
+    program = Path(command.args[0]).parent
+    for file, data in ((first, b'first'), (second, b'second'), (disabled, b'third')):
+        assert (program / file.relative_to(old)).read_bytes() == data
+    assert Path(command.args[command.args.index('--settings-path') + 1]).read_bytes() == original_settings
+    assert all((old / name).is_file() and not (new / name).exists() for name in other)
+    assert (new / 'Shaders/bundled.pak').read_bytes() == b'0.1.2 bundle'
+    managed.purge()
+    assert not old.exists()
+
+
+def test_case_collision_leaves_the_whole_old_pack_in_place(server, monkeypatch):
+    old = _install_011(server, monkeypatch)
+    source = _asset(old, 'TexturePacks/My Pack/old.png')
+    existing = 'TexturePacks/my pack/new.png'
+    _publish_012(server, monkeypatch, assets={existing: b'newer pack'})
+    monkeypatch.setattr(managed, 'sys', SimpleNamespace(platform='win32'))
+    assert _install('update')['status'] == 'done'
+    new = client.require()
+    managed.purge()
+    assert source.read_bytes() == b'player file'
+    assert (new / existing).read_bytes() == b'newer pack'
+    assert [item.name for item in (new / 'TexturePacks').iterdir()] == ['my pack']
+    assert not (new / 'TexturePacks/my pack/old.png').exists()
+
+
+@pytest.mark.parametrize('kind', ['symlink', 'reparse', 'bind mount'])
+def test_linked_or_mounted_pack_stays_with_the_retired_version(server, monkeypatch, tmp_path, kind):
+    old = _install_011(server, monkeypatch)
+    external = _asset(tmp_path, 'external/untouched.png')
+    pack = old / 'TexturePacks' / 'Linked Pack'
+    pack.parent.mkdir()
+    if kind == 'symlink':
+        try:
+            pack.symlink_to(external.parent, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f'Directory symlinks unavailable: {exc}')
+    else:
+        _asset(pack, 'keep.png')
+        if kind == 'reparse':
+            lstat = Path.lstat
+
+            def reparse(path, *args, **kwargs):
+                if path == pack:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return lstat(path, *args, **kwargs)
+
+            monkeypatch.setattr(Path, 'lstat', reparse)
+        else:
+            # A same-device Linux bind mount is absent from Path.is_mount().
+            encoded = os.fsencode(pack.resolve()).replace(b'\\', b'\\134').replace(b' ', b'\\040')
+            monkeypatch.setattr(managed, 'sys', SimpleNamespace(platform='linux'))
+            monkeypatch.setattr(managed, 'open', lambda *args: io.BytesIO(b'1 0 0:1 / ' + encoded + b' rw\n'),
+                                raising=False)
+
+    _publish_012(server, monkeypatch)
+    assert _install('update')['status'] == 'done'
+    new = client.require()
+    managed.purge()
+    assert not (new / 'TexturePacks' / pack.name).exists()
+    assert external.read_bytes() == b'player file'
+    if kind == 'symlink':
+        assert pack.is_symlink()
+    else:
+        assert (pack / 'keep.png').read_bytes() == b'player file'
+
+
+@pytest.mark.parametrize('failure', [PermissionError('locked pack'), OSError(errno.EXDEV, 'different volume')])
+@pytest.mark.parametrize('during_game', [False, True])
+def test_pack_rename_failure_does_not_block_update_or_launch(server, monkeypatch, caplog, failure, during_game):
+    old = _install_011(server, monkeypatch)
+    pack = _asset(old, 'TexturePacks/Locked/keep.png')
+    movable = _asset(old, 'TexturePacks/Movable/move.png')
+    _publish_012(server, monkeypatch)
+    rename = os.rename
+
+    def fail_rename(source, destination):
+        if source == pack.parent:
+            raise failure
+        return rename(source, destination)
+
+    monkeypatch.setattr(managed.os, 'rename', fail_rename)
+    monkeypatch.setattr(managed, '_session_running', lambda: during_game)
+    assert _install('update')['result']['outcome'] == ('pending' if during_game else 'installed')
+    if during_game:
+        assert client.require() == old and movable.is_file()
+        monkeypatch.setattr(managed, '_session_running', lambda: False)
+    new = client.require(check_update=True)
+    assert new != old and managed.status()['error'] is None
+    assert not (new / 'TexturePacks/Locked').exists()
+    assert (new / movable.relative_to(old)).read_bytes() == b'player file'
+    managed.purge()
+    assert pack.read_bytes() == b'player file'
+    assert 'could not move texture pack' in caplog.text
+
+
+@pytest.mark.parametrize('empty_folder', [False, True])
+def test_no_packs_means_no_move_or_destination_access(server, monkeypatch, empty_folder):
+    old = _install_011(server, monkeypatch)
+    if empty_folder:
+        (old / 'TexturePacks').mkdir()
+    _publish_012(server, monkeypatch)
+    calls = []
+
+    def track(method, name):
+        def tracked(path, *args, **kwargs):
+            if isinstance(path, Path) and 'TexturePacks' in path.parts:
+                calls.append((name, path))
+            return method(path, *args, **kwargs)
+        return tracked
+
+    with monkeypatch.context() as patch:
+        for name in ('lstat', 'iterdir', 'mkdir'):
+            patch.setattr(Path, name, track(getattr(Path, name), name))
+        patch.setattr(managed.os, 'rename', track(os.rename, 'rename'))
+        assert _install('update')['result'] == {'outcome': 'installed', 'version': '0.1.2'}
+        new = client.require(check_update=True)
+        managed.purge()
+
+    expected = [('lstat', old / 'TexturePacks')]
+    if empty_folder:
+        expected.append(('iterdir', old / 'TexturePacks'))
+    # Activation and cleanup add only read-only probes of the source folder.
+    assert calls == expected * 2
+    assert not old.exists() and not (new / 'TexturePacks').exists()
+    state = managed._read()
+    assert set(state) == {'active'} and set(state['active']) == {'version', 'dir', 'installedAt', 'commit', 'sha256'}
+
+
+def test_startup_recovers_missing_packs_only_from_older_versions_when_idle(server, monkeypatch):
+    _publish_012(server, monkeypatch)
+    assert _install()['status'] == 'done'
+    active = client.require()
+    old, later = (active.parent / name for name in ('0.1.1-0123abcd', '0.1.3-0123abcd'))
+    missing = 'TexturePacks/Older.zip'
+    _asset(old, missing)
+    conflict = _asset(old, 'TexturePacks/Current/old.png')
+    keep = _asset(active, 'TexturePacks/Current/keep.png', b'current pack')
+    future = _asset(later, 'TexturePacks/Later.zip')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(managed, '_session_running', lambda: True)
+        managed.startup()
+        assert (old / missing).is_file() and not (active / missing).exists()
+    managed.purge()
+    assert (old / missing).is_file() and not (active / missing).exists()
+    managed.startup()
+
+    assert (active / missing).read_bytes() == b'player file' and not (old / missing).exists()
+    assert keep.read_bytes() == b'current pack' and not (keep.parent / conflict.name).exists()
+    assert conflict.is_file() and future.is_file()
+
+
+def test_cleanup_checks_for_texture_packs_added_after_activation(server, monkeypatch):
+    old = _install_011(server, monkeypatch)
+    _publish_012(server, monkeypatch)
+    assert _install('update')['status'] == 'done'
+    added = _asset(old, 'TexturePacks/Late.zip')
+    managed.purge()
+    assert added.read_bytes() == b'player file'
+
+
 def test_a_failed_update_leaves_the_old_version_active(server, monkeypatch):
     server.publish('1.0.7')
     assert _install()['status'] == 'done'
@@ -351,19 +564,6 @@ def test_cancel_returns_at_once_while_the_server_sends_nothing(server):
         assert not reader.is_alive()                          # the abandoned reader ended on its own
 
 
-# --------------------------------------------------------------------------- what runs
-
-def test_the_built_in_games_never_run_on_the_compatibility_engine(server, tmp_path):
-    game = fake_client(tmp_path / 'MU').resolve()
-    for entry_id in ('retail', 'vanilla'):
-        entry = {**shelf.get(entry_id), 'engine': shelf.ENGINE_COMPAT, 'engineChoice': shelf.ENGINE_COMPAT}
-        assert routing.effective_engine(entry, game)[0] == shelf.ENGINE_SOURCE
-        command = launch.build_command(client_folder=game, entry=entry, retail_iso=tmp_path / 'm.iso',
-                                       play_root=shelf.play_root(), data_dir=shelf.play_root() / 'data' / entry_id,
-                                       engine=shelf.ENGINE_COMPAT)
-        assert command.args[0] == str(game / client.SOURCE_EXE)
-
-
 def test_a_feed_that_cannot_be_read_is_a_plain_check_error(server):
     status = managed.check(force=True)
     assert status['checkError'] == 'The download server answered HTTP 404. Try again later.'
@@ -405,9 +605,13 @@ def test_the_routes(web, server):
     assert refused.status_code == 403
 
 
+def _package_root(exe):
+    return Path(exe).parents[len(Path(platforms.host().source_exe).parts) - 1]
+
+
 @pytest.fixture(params=platforms.ALL, ids=lambda platform: platform.feed_dir)
 def launch_site(request, web, server, monkeypatch, tmp_path):
-    """Launch through the window route against the documented loopback feed on either platform."""
+    """Launch through the window route against the documented loopback feed on each platform."""
     platform = request.param
     bodies, requested, started = {}, [], []
     stalls = {}
@@ -484,7 +688,7 @@ def launch_site(request, web, server, monkeypatch, tmp_path):
                             lambda job, command, **kwargs: started.append(command) or {'outcome': 'quit'})
 
         def read_info(exe, *, cwd):
-            version = Path(exe).parent.name.split('-')[0]
+            version = _package_root(exe).name.split('-')[0]
             return client.clean_info({'version': version, 'engine': 'source', 'cpu_supported': True,
                                       'fighters_dir': True, 'no_dialogs': True, **RELEASE_BUILD})
         monkeypatch.setattr(client, 'read_info', read_info)
@@ -493,6 +697,9 @@ def launch_site(request, web, server, monkeypatch, tmp_path):
             if platform is platforms.LINUX:
                 archive, manifest, info = linux_release(version)
                 feed = linux_feed(archive, manifest, info, base=origin + directory, min_app=min_app)
+            elif platform is platforms.MAC:
+                archive, manifest, info = mac_release(version)
+                feed = mac_feed((archive, manifest, info), base=origin + directory, min_app=min_app)
             else:
                 archive, manifest, info = client_release(version)
                 feed = make_feed(archive, manifest, info, base=origin + directory, min_app=min_app)
@@ -531,6 +738,33 @@ def _make_feed_unreachable(monkeypatch, feed_path):
         yield
 
 
+@pytest.mark.parametrize('launch_site', (platforms.LINUX, platforms.MAC), indirect=True)
+def test_posix_install_directories_are_private_under_a_permissive_umask(launch_site, monkeypatch):
+    _, publish, _, _, _, _ = launch_site
+    root = managed.managed_root()
+    managed_dirs = [root, *(root / name for name in (managed.VERSIONS_DIR, managed.STAGING_DIR, managed.DOWNLOADS_DIR))]
+    modes = {}
+    if os.name != 'posix':
+        # Exercise the POSIX branch on a Windows test runner. Native runs inspect the resulting modes.
+        monkeypatch.setattr(client_feed, 'os', SimpleNamespace(**(vars(os) | {'name': 'posix'})))
+        monkeypatch.setattr(Path, 'chmod', lambda path, mode: modes.update({path: mode}))
+    for path in managed_dirs:
+        path.chmod(0o777)
+    old_umask = os.umask(0)
+    try:
+        publish('1.0.8')
+        assert _install('update')['status'] == 'done'
+    finally:
+        os.umask(old_umask)
+    final = client.require()
+    sys_dir = client.sys_directory(final)
+    if os.name == 'posix':
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o700 for path in [*managed_dirs, final, sys_dir])
+    else:
+        staged = next(path for path in modes if path.parent == root / managed.STAGING_DIR)
+        assert all(modes[path] == 0o700 for path in [*managed_dirs, staged, staged / sys_dir.relative_to(final)])
+
+
 def test_play_checks_again_after_the_page_said_up_to_date_and_requires_the_update(launch_site, web):
     start, publish, feed_path, requested, started, _ = launch_site
     page = web.post('/api/play/client/managed/check', json={'force': True}, headers=WINDOW).get_json()
@@ -551,7 +785,7 @@ def test_play_checks_again_after_the_page_said_up_to_date_and_requires_the_updat
     reply = start()
     assert reply.status_code == 200
     assert _wait(reply.get_json()['job_id'])['status'] == 'done'
-    assert Path(started[0].args[0]).parent.name.startswith('1.0.8-')
+    assert _package_root(started[0].args[0]).name.startswith('1.0.8-')
     assert web.get('/api/play/shelf').get_json()['managed']['updateAvailable'] is False
 
 
@@ -587,7 +821,7 @@ def test_play_starts_without_a_verified_newer_offer(launch_site, web, outcome, m
             assert 'The client feed is not signed by Nucleus' in caplog.text
     assert reply.status_code == 200
     assert _wait(reply.get_json()['job_id'])['status'] == 'done'
-    assert Path(started[0].args[0]).parent.name.startswith('1.0.7-')
+    assert _package_root(started[0].args[0]).name.startswith('1.0.7-')
     status = web.get('/api/play/shelf').get_json()['managed']
     assert status['updateAvailable'] is (outcome != 'same')
     if outcome in ('unreachable', 'bad_signature'):
@@ -739,7 +973,7 @@ def test_every_feed_entry_point_closes_a_dripping_connection_at_its_deadline(
     }
     local_only = {'parse_version', 'app_version_tuple', 'production_source', 'source', 'checked_url', 'canonical_bytes',
                   'strict_json', 'verify_signed', 'parse_feed', 'read_feed', 'safe_member_path', 'read_manifest',
-                  'check_bytes', 'default_set_mode', 'extract'}
+                  'check_bytes', 'default_set_mode', 'ensure_install_directory', 'extract'}
     public_functions = {name for name, fn in inspect.getmembers(client_feed, inspect.isfunction)
                         if fn.__module__ == client_feed.__name__ and not name.startswith('_')}
     public_fetcher_methods = {f'Fetcher.{name}' for name, _ in inspect.getmembers(type(fetcher), inspect.isfunction)
@@ -770,7 +1004,7 @@ def test_every_feed_entry_point_closes_a_dripping_connection_at_its_deadline(
         assert time.monotonic() - began < budget + slack
         assert response.status_code == 200
         assert _wait(response.get_json()['job_id'])['status'] == 'done'
-        assert Path(started[0].args[0]).parent.name.startswith('1.0.7-')
+        assert _package_root(started[0].args[0]).name.startswith('1.0.7-')
         assert 'the launch update check' in caplog.text
         assert disconnected.wait(slack)
     finally:
@@ -831,7 +1065,7 @@ def test_stalled_update_times_out_then_the_installed_client_can_start_offline(la
             reply = start()
             assert reply.status_code == 200
             assert _wait(reply.get_json()['job_id'])['status'] == 'done'
-        assert Path(started[0].args[0]).parent.name.startswith('1.0.7-')
+        assert _package_root(started[0].args[0]).name.startswith('1.0.7-')
     finally:
         release.set()
 

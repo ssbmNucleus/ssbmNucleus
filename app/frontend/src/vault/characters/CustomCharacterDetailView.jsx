@@ -158,9 +158,7 @@ export default function CustomCharacterDetailView({
     openSkinEditorFor(pseudoCostumes, { ...costume, id: costume.edit_id })
   }
 
-  // Edit Textures: open the shared SkinCreator on this skin. Saving creates a
-  // NEW entry in this character's Custom Skins (SkinCreator routes the save by
-  // the pseudo-character key).
+  // The pseudo-character key keeps edits in this fighter’s library.
   const handleStartSkinCreator = (itemData) => {
     editModal.handleCancel()
     setSkinCreatorCostume({
@@ -759,7 +757,7 @@ export default function CustomCharacterDetailView({
         onClose={() => setSkinCreatorCostume(null)}
         selectedCharacter={character.name}
         onSkinCreatorChange={onSkinCreatorChange}
-        onRefresh={fetchDetail}
+        onRefresh={() => { cspManager.setLastImageUpdate(Date.now()); fetchDetail() }}
         initialCostume={skinCreatorCostume}
       />
       {editModal.show3DViewer && editModal.editingItem?.type === 'costume' && (

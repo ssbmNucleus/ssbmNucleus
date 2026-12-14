@@ -26,6 +26,7 @@ from core.safe_archive import safe_extract_zip
 from core.path_safety import resolve_under_root
 from core.active_portrait import put_pose_portrait, show_pose_portrait
 from generate_csp import apply_character_specific_layers
+from shared.routes.assets import storage_image_type
 
 logger = logging.getLogger(__name__)
 
@@ -354,14 +355,10 @@ def get_pose_scene_file(character, pose_name):
 def serve_pose_thumbnail(character, filename):
     """Serve pose thumbnail images."""
     try:
-        # Not under /api/, so no backend token guards this route: the URL must
-        # resolve inside the pose library or it is not a pose thumbnail
+        if storage_image_type(filename) != 'image/png':
+            return jsonify({'error': 'File not found'}), 404
         full_path = _pose_library_file(character, filename)
-        logger.info(f"Serving pose thumbnail: {full_path}")
-        logger.info(f"Directory exists: {full_path.parent.exists()}, File exists: {full_path.exists()}")
-
-        if not full_path.exists():
-            logger.error(f"Thumbnail not found: {full_path}")
+        if storage_image_type(full_path) != 'image/png' or not full_path.is_file():
             return jsonify({'error': 'File not found'}), 404
 
         return send_file(str(full_path), mimetype='image/png')

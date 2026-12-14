@@ -4,14 +4,24 @@ Use the switch under the name in the top left to go between **Nucleus**, **Track
 
 ## Unlocked
 
-Unlocked is available on Windows and Linux. Click **Install** on its **Nucleus Unlocked** card to install
-the game client from the app. You need your own Melee 1.02 disc image and a processor with AVX2. Linux
-also needs 64-bit x86 and OpenGL 4.5. The offered release determines the minimum glibc version
+Unlocked is available on Windows, Linux, and Apple silicon Macs running macOS 15 or later. On Mac,
+open the Apple silicon version of SSBM Nucleus natively. Click
+**Install** on its **Nucleus Unlocked** card to install the game client. You need your own Melee 1.02
+disc image. Windows and Linux also require AVX2. Linux needs 64-bit x86 and OpenGL 4.5, and the
+offered Linux release determines the minimum glibc version
 (currently 2.38, which Ubuntu 24.04 meets). **Games** shows the requirement above the cards if your
 PC cannot run the client. Games with a Dolphin target can still run there. On a PC that cannot run
 the client, Games looks for your disc only if a game on the shelf can play in Dolphin. If the app
 cannot find your Melee ISO, click **Choose ISO** on the card and pick the file.
 The **Vanilla** card starts Melee with nothing changed.
+
+This release leaves custom fighters out of **Nucleus Unlocked**. You can still edit them in
+**Character Creator**, share them as ZIPs, and use them in projects and ISO builds.
+
+Unlocked refreshes its own copy of your Slippi account when it starts. Game Settings uses the
+same Unlocked profile, and your Slippi account folder stays untouched.
+On Windows, open the **Slippi** account menu under **Your games** to choose a sign-in from either
+the stable Slippi build or Mainline Beta.
 
 Use **Volume** and **Music** beside **Games** and **Settings** at the top of the window. You can
 adjust the overall volume or mute music while you play. Turning **Music** back on restores its
@@ -22,6 +32,21 @@ over when you close the game.
 A project you export with **Add Unlocked Game** has its own card under **Unlocked → Games**.
 Click **Play** to start it and use the game's **Mods** menu to switch its installed skins. Open
 **Left out** shows omissions and **Changed** shows costume color differences on the card.
+Old cards made from a modded ISO, Vault patch or bundle no longer appear in Games. Their files
+stay on disk. For patches and bundles, **Play** in the Vault still opens Slippi Dolphin.
+
+When you start Nucleus Unlocked from the app, open **Mods → Manage → Characters** in the game.
+Open an installed skin, press **Z** for **Retake portrait**, and choose one of that fighter's
+saved poses with the D-pad and **A**. Paired Ice Climbers use the default pose. Press **B** to
+leave and cancel a pending retake. The new portrait appears in Manage and on character select
+during the same session and stays after a restart. Keep SSBM Nucleus open while you retake it.
+
+To retake a portrait from the desktop, close the game and open **⋯ → Installed skins** on
+the **Nucleus Unlocked** or project game card. Skins that were loaded directly from a disc
+are no longer listed. Choose **Retake portrait** next to a skin. Use
+**Retake CSP** to render its current pose, or **Pose** to choose a saved pose or make one
+with that model. Choose **Use it** when you like the preview. The skin shows the new portrait
+on character select the next time you start that game.
 
 When you start a game, the card briefly shows **Checking for updates…**. If a newer game client is
 available, click **Update**, then click **Play** when it finishes. If the update fails or you cancel
@@ -29,6 +54,11 @@ it, the card shows what happened and offers **Play** to check again. If the serv
 you can start the version you already have. When a card already shows **Update**, use **⋯ → Check and play**
 to check again. In **Tracker → Replays**, the replay's **▶ MU** button also shows **Checking for updates…**
 and stays disabled while its start is being checked.
+
+Updates move packs from the old version's `TexturePacks` folder and keep their switches. To see them,
+select **Game settings** on the **Games** page, then open **Video → HUD and texture packs**. If a pack
+cannot be moved, it stays in the old version. This update behavior is limited to `TexturePacks`.
+Custom music, borders, menu backgrounds, and shaders are outside its scope.
 
 ### Send a crash report
 
@@ -60,6 +90,9 @@ In Nucleus mode, the tabs across the top are **Upload**, **Vault**, **Install**,
 You can also add a zip or a DAT from your computer. Upload reads it the way the website's own upload page does: each costume inside gets its own card on the post, with its portrait and stock icon when the zip has them, and a stage gets a card with your cover screenshot. Zips inside your zip are opened too. Those cards are what the game's **Mods > Characters** list and search find. The post's download holds your zip exactly as you added it. A zip with no costume or stage in it is still posted, as a plain download with no cards.
 
 ![The Upload tab](../img/02-upload.png)
+
+Open **AI → Retexture a costume** to recolor a stock or Vault costume with Randall. For example, pick
+Jigglypuff's blue costume from the stock roster and ask Randall to make the bow purple.
 
 ## Vault versus build
 

@@ -1,0 +1,210 @@
+{
+  "players": [
+    {
+      "id": "101",
+      "gamerTag": "Northstar",
+      "url": "https://luckystats.gg/player/101",
+      "aliases": ["NStar"],
+      "externalIds": {"startggUserId": "2616", "startggPlayerId": "1000", "parryggUserId": null},
+      "country": "US",
+      "primaryRegion": "New England Melee",
+      "regionRank": 3,
+      "regions": [{"id": "13", "name": "New England Melee", "slug": "nem", "isPrimary": true, "imageUrl": "/region-fixture.svg"}],
+      "elo": 1918.4,
+      "eloRd": 54.2,
+      "eloRank": 72,
+      "onlineRating": 1836.2,
+      "luckyRank": {"rank": 54, "points": 2180},
+      "playerClass": {"key": "world-class", "name": "World Class", "minPoints": 2000, "rank": 19, "svgUrl": "/class-world-fixture.svg"},
+      "mainCharacterId": 6,
+      "mainCharacter": "Fox",
+      "mainCharacterPercentage": 84.2,
+      "secondaryCharacterId": 20,
+      "secondaryCharacter": "Falco",
+      "secondaryCharacterPercentage": 15.8,
+      "characterRatings": [
+        {"characterId": 6, "character": "Fox", "elo": 1918.4, "rd": 54.2, "ratedSets": 420, "wins": 309},
+        {"characterId": 20, "character": "Falco", "elo": 1762.1, "rd": 61.8, "ratedSets": 79, "wins": 44}
+      ],
+      "advancedStats": {"opkPlus": 124.8, "defPlus": 118.2, "neutralPlus": 121.5, "overallPlus": 138.4, "games": 310,
+        "overallTopPercent": 12.4, "opkTopPercent": 17, "defTopPercent": 27, "neutralTopPercent": 21},
+      "tournamentCount": 145,
+      "totalSets": 1420,
+      "wins": 1003,
+      "losses": 417,
+      "socials": {"twitter": "northstarmelee", "twitch": "northstarmelee", "discord": "northstar", "youtube": "@northstarmelee"},
+      "bio": "New England Fox and Falco. Catch me at the Harborline weeklies.",
+      "profileImageUrl": "https://images.start.gg/images/user/101/avatar-fixture.png"
+    },
+    {
+      "id": "204",
+      "gamerTag": "Switchback",
+      "url": "https://luckystats.gg/player/204",
+      "aliases": [],
+      "externalIds": {"startggUserId": null, "startggPlayerId": null, "parryggUserId": "7018"},
+      "country": "US",
+      "primaryRegion": "New England Melee",
+      "regionRank": 5,
+      "regions": [{"id": "13", "name": "New England Melee", "slug": "nem"}],
+      "elo": 1851.2,
+      "eloRd": 57.6,
+      "eloRank": 109,
+      "luckyRank": {"rank": 87, "points": 935},
+      "playerClass": {"key": "major-threat", "name": "Major Threat", "minPoints": 750},
+      "mainCharacterId": 1,
+      "mainCharacter": "Marth",
+      "characterRatings": [
+        {"characterId": 1, "character": "Marth", "elo": 1851.2, "rd": 57.6, "ratedSets": 301, "wins": 202}
+      ],
+      "advancedStats": {"opkPlus": 113.2, "defPlus": 108.4, "neutralPlus": 116.3, "overallPlus": 125.6, "games": 172},
+      "tournamentCount": 94,
+      "totalSets": 813
+    },
+    {
+      "id": "309",
+      "gamerTag": "Northstar Jr.",
+      "url": "https://luckystats.gg/player/309",
+      "aliases": [],
+      "externalIds": {"startggUserId": "17123", "startggPlayerId": null, "parryggUserId": null},
+      "primaryRegion": "Midwest",
+      "mainCharacter": "Sheik",
+      "playerClass": {"key": "ranked", "name": "Ranked", "svgUrl": "https://luckystats.gg/class-redirect.svg"},
+      "regions": []
+    }
+  ],
+  "stream": {
+    "players": [
+      {"id": "101", "gamerTag": "Northstar", "startggUserId": "2616", "parryggUserId": null, "elo": 1918},
+      {"id": "204", "gamerTag": "Switchback", "startggUserId": null, "parryggUserId": "7018", "elo": 1851,
+        "profileImageUrl": "https://d2lrv3m6ddtz3p.cloudfront.net/uploads/profiles/204/avatar-fixture.png",
+        "playerClass": {"key": "major-threat", "name": "Major Threat", "svgUrl": "/class-major-fixture.svg"},
+        "regions": [{"id": "13", "name": "New England Melee", "slug": "nem", "bannerUrl": "/region-fixture.svg"}]}
+    ],
+    "matchup": {"ok": true, "player1Wins": 14, "player2Wins": 11}
+  },
+  "streamOnline": {
+    "players": [{"id": "101", "gamerTag": "Northstar"},
+      {"id": "204", "gamerTag": "Switchback",
+        "profileImageUrl": "https://d2lrv3m6ddtz3p.cloudfront.net/uploads/profiles/204/avatar-fixture.png",
+        "playerClass": {"key": "major-threat", "name": "Major Threat", "svgUrl": "/class-major-fixture.svg"},
+        "regions": [{"id": "13", "name": "New England Melee", "slug": "nem", "bannerUrl": "/region-fixture.svg"}]}],
+    "matchup": {"ok": true, "player1Wins": 22, "player2Wins": 17, "player1WinProbability": 0.596,
+      "projectedRatingDeltas": {"player1": {"win": 6.1, "loss": -9.1}, "player2": {"win": 10.1, "loss": -6.6}}}
+  },
+  "region": {
+    "id": "13",
+    "crewId": "24",
+    "name": "New England Melee",
+    "slug": "nem",
+    "url": "https://luckystats.gg/crews/nem",
+    "imageUrl": "https://unexpected.example/region.png",
+    "bannerUrl": "https://d2lrv3m6ddtz3p.cloudfront.net/uploads/regions/13/banner-fixture.svg",
+    "memberCount": 412,
+    "tournamentCount": 184,
+    "seasons": [
+      {"id": "18", "name": "Fall 2026", "kind": "CURRENT", "startsAt": "2026-09-01", "endsAt": "2026-12-31", "isFeatured": true, "hasPublishedPr": false},
+      {"id": "17", "name": "Summer 2026", "kind": "PAST", "startsAt": "2026-06-01", "endsAt": "2026-08-31", "isFeatured": false, "hasPublishedPr": true}
+    ],
+    "rankings": {
+      "season": {"id": "18", "name": "Fall 2026", "startsAt": "2026-09-01", "endsAt": "2026-12-31"},
+      "source": "provisional",
+      "total": 128,
+      "returned": 8,
+      "rows": [
+        {"rank": 1, "kind": "RANKED", "rating": 1940.2, "wins": 24, "losses": 3, "attendance": 8, "playerId": "502", "gamerTag": "Driftwood", "playerUrl": "https://luckystats.gg/player/502", "mainCharacter": "Fox",
+          "profileImageUrl": "https://d2lrv3m6ddtz3p.cloudfront.net.unexpected.example/avatar-fixture.png"},
+        {"rank": 2, "kind": "RANKED", "rating": 1906.1, "wins": 21, "losses": 5, "attendance": 8, "playerId": "503", "gamerTag": "Hightide", "playerUrl": "https://luckystats.gg/player/503", "mainCharacter": "Sheik"},
+        {"rank": 3, "kind": "RANKED", "rating": 1882.7, "wins": 19, "losses": 6, "attendance": 7, "playerId": "101", "gamerTag": "Northstar", "playerUrl": "https://luckystats.gg/player/101", "mainCharacter": "Fox",
+          "profileImageUrl": "https://images.start.gg/images/user/101/avatar-fixture.png",
+          "playerClass": {"key": "world-class", "name": "World Class", "svgUrl": "/class-world-fixture.svg"}},
+        {"rank": 4, "kind": "RANKED", "rating": 1836.5, "wins": 19, "losses": 8, "attendance": 9, "playerId": "504", "gamerTag": "Cinderline", "playerUrl": "https://luckystats.gg/player/504", "mainCharacter": "Peach"},
+        {"rank": 5, "kind": "RANKED", "rating": 1812.5, "wins": 16, "losses": 8, "attendance": 7, "playerId": "204", "gamerTag": "Switchback", "playerUrl": "https://luckystats.gg/player/204", "mainCharacter": "Marth",
+          "profileImageUrl": "https://d2lrv3m6ddtz3p.cloudfront.net/uploads/profiles/204/avatar-fixture.png"},
+        {"rank": 6, "kind": "RANKED", "rating": 1799.4, "wins": 16, "losses": 9, "attendance": 9, "playerId": "505", "gamerTag": "Cairn", "playerUrl": "https://luckystats.gg/player/505", "mainCharacter": "Falco"},
+        {"rank": 7, "kind": "RANKED", "rating": 1769.1, "wins": 14, "losses": 10, "attendance": 7, "playerId": "506", "gamerTag": "Papertrail", "playerUrl": "https://luckystats.gg/player/506", "mainCharacter": "Pikachu"},
+        {"rank": 8, "kind": "RANKED", "rating": 1741.8, "wins": 12, "losses": 10, "attendance": 8, "playerId": "507", "gamerTag": "Halfmoon", "playerUrl": "https://luckystats.gg/player/507", "mainCharacter": "Captain Falcon"}
+      ]
+    }
+  },
+  "otherRegion": {
+    "id": "14",
+    "name": "Mid-Atlantic Melee",
+    "slug": "mdva",
+    "url": "https://luckystats.gg/crews/mdva",
+    "memberCount": 32,
+    "tournamentCount": 9,
+    "seasons": [],
+    "rankings": {"source": "published", "total": 1, "rows": [
+      {"rank": 1, "playerId": "601", "gamerTag": "Ridgeline", "mainCharacter": "Falco"}
+    ]}
+  },
+  "pastRankings": {
+    "season": {"id": "17", "name": "Summer 2026", "startsAt": "2026-06-01", "endsAt": "2026-08-31"},
+    "source": "published",
+    "total": 3,
+    "returned": 3,
+    "rows": [
+      {"rank": 1, "kind": "RANKED", "rating": 1938.9, "wins": 36, "losses": 8, "attendance": 8, "playerId": "503", "gamerTag": "Hightide", "playerUrl": "https://luckystats.gg/player/503", "mainCharacter": "Sheik"},
+      {"rank": 2, "kind": "RANKED", "rating": 1917.4, "wins": 33, "losses": 10, "attendance": 8, "playerId": "101", "gamerTag": "Northstar", "playerUrl": "https://luckystats.gg/player/101", "mainCharacter": "Fox"},
+      {"rank": 3, "kind": "RANKED", "rating": 1903.6, "wins": 31, "losses": 10, "attendance": 7, "playerId": "502", "gamerTag": "Driftwood", "playerUrl": "https://luckystats.gg/player/502", "mainCharacter": "Fox"}
+    ]
+  },
+  "events": [
+    {
+      "id": "48210", "name": "Melee Singles", "slug": "melee-singles", "url": "https://luckystats.gg/event/48210",
+      "numEntrants": 192, "isOnline": false, "bracketKind": "MAIN", "includeInRankings": true, "includeInRatings": true,
+      "externalIds": {"startggEventId": "1049210", "parryggEventId": null, "liquipediaEventId": null},
+      "tournament": {
+        "id": "39102", "name": "Harborline Open 8", "slug": "harborline-open-8", "source": "STARTGG",
+        "city": "Providence", "state": "RI", "country": "US", "startAt": "2026-11-14T18:00:00.000Z",
+        "endAt": "2026-11-16T02:00:00.000Z", "timezone": "America/New_York", "logoUrl": null
+      },
+      "rankingTier": {"tier": "NATIONAL", "basePoints": 250, "firstPlacePoints": 250, "entrantCount": 192,
+        "eliteSkillCount": 5, "avgGlickoScore": 1689.1, "highSkillDensity": 9.3, "year": 0},
+      "stats": {"setCount": 363, "upsetCount": 21},
+      "standings": {"total": 192, "returned": 5, "hasMore": true, "rows": [
+        {"placement": 1, "wins": 8, "losses": 0, "entrantName": "Hightide", "playerId": "503", "playerUrl": "https://luckystats.gg/player/503", "gamerTag": "Hightide", "mainCharacter": "Sheik", "elo": 1906.1, "eloDelta": 22.3, "performance": {"tpr": 2125.8, "performanceScore": 97.5}},
+        {"placement": 2, "wins": 7, "losses": 2, "entrantName": "Northstar", "playerId": "101", "playerUrl": "https://luckystats.gg/player/101", "gamerTag": "Northstar", "mainCharacter": "Fox", "elo": 1918.4, "eloDelta": 8.1, "performance": {"tpr": 2046.7, "performanceScore": 91.3},
+          "profileImageUrl": "https://images.start.gg/images/user/101/avatar-fixture.png",
+          "playerClass": {"key": "world-class", "name": "World Class", "svgUrl": "/class-world-fixture.svg"}},
+        {"placement": 3, "wins": 7, "losses": 2, "entrantName": "Switchback", "playerId": "204", "playerUrl": "https://luckystats.gg/player/204", "gamerTag": "Switchback", "mainCharacter": "Marth", "elo": 1851.2, "eloDelta": 14.9, "performance": {"tpr": 2015.1, "performanceScore": 85.5}},
+        {"placement": 4, "wins": 6, "losses": 2, "entrantName": "Driftwood", "playerId": "502", "playerUrl": "https://luckystats.gg/player/502", "gamerTag": "Driftwood", "mainCharacter": "Fox", "elo": 1940.2, "eloDelta": -4.3, "performance": {"tpr": 1884.5, "performanceScore": 80.6}},
+        {"placement": 5, "wins": 5, "losses": 2, "entrantName": "Papertrail", "playerId": "506", "playerUrl": "https://luckystats.gg/player/506", "gamerTag": "Papertrail", "mainCharacter": "Pikachu", "elo": 1769.1, "eloDelta": 6.5, "performance": {"tpr": 1859.9, "performanceScore": 77.4}}
+      ]},
+      "otherEvents": [{"id": "48211", "name": "Melee Doubles", "url": "https://luckystats.gg/event/48211"}]
+    },
+    {
+      "id": "48211", "name": "Melee Doubles", "url": "https://luckystats.gg/event/48211", "numEntrants": 32,
+      "tournament": {"id": "39102", "name": "Harborline Open 8", "city": "Providence", "state": "RI", "country": "US",
+        "startAt": "2026-11-14T18:00:00.000Z", "timezone": "America/New_York"},
+      "stats": {"setCount": 59, "upsetCount": 3}, "standings": {"total": 0, "returned": 0, "rows": []}
+    }
+  ],
+  "contests": [
+    {
+      "id": "2200", "name": "Harborline Finals", "tier": "MAJOR", "status": "open", "locksAt": "2026-12-06T18:00:00.000Z",
+      "endAt": "2026-12-07T04:00:00.000Z", "prepared": true, "source": "startgg", "sourceEventId": "1049255",
+      "championId": null, "url": "https://luckystats.gg/fantasymelee?contest=2200", "poolCount": 6,
+      "pool": [
+        {"id": "502", "gamerTag": "Driftwood", "cost": 44, "seed": 1, "rating": 1940.2, "rd": 54.3, "luckyRankPosition": 39},
+        {"id": "101", "gamerTag": "Northstar", "cost": 39, "seed": 2, "rating": 1918.4, "rd": 54.2, "luckyRankPosition": 54},
+        {"id": "503", "gamerTag": "Hightide", "cost": 33, "seed": 3, "rating": 1906.1, "rd": 54.3, "luckyRankPosition": 69},
+        {"id": "204", "gamerTag": "Switchback", "cost": 28, "seed": 4, "rating": 1851.2, "rd": 57.6, "luckyRankPosition": 87},
+        {"id": "504", "gamerTag": "Cinderline", "cost": 23, "seed": 5, "rating": 1836.5, "rd": 57.7, "luckyRankPosition": 102},
+        {"id": "505", "gamerTag": "Cairn", "cost": 18, "seed": 6, "rating": 1799.4, "rd": 66.2, "luckyRankPosition": 124}
+      ]
+    },
+    {"id": "2199", "name": "Midwest Melee Open", "tier": "NATIONAL", "status": "locked", "locksAt": "2026-11-30T18:00:00.000Z", "url": "https://luckystats.gg/fantasymelee?contest=2199", "poolCount": 0, "pool": []},
+    {"id": "2198", "name": "Harborline Open 8", "tier": "NATIONAL", "status": "settled", "locksAt": "2026-11-14T18:00:00.000Z", "url": "https://luckystats.gg/fantasymelee?contest=2198", "poolCount": 0, "pool": []},
+    {"id": "2201", "name": "Harborline Doubles Cup", "tier": "NATIONAL", "status": "open", "locksAt": "2026-12-07T18:00:00.000Z", "poolCount": 0, "pool": []}
+  ],
+  "myDraft": {"teamName": "Harborline Foxes", "winnerId": "101", "playerIds": ["101", "204", "505"],
+    "globalOptIn": true, "updatedAt": "2026-11-30T16:12:00.000Z", "revision": 2},
+  "globalStandings": [
+    {"rank": 1, "teamName": "The Bracket Breakers", "points": 2184},
+    {"rank": 2, "teamName": "Wavedash Club", "points": 2107},
+    {"rank": 3, "teamName": "Harborline Foxes", "points": 2042}
+  ],
+  "leagueStandings": [{"rank": 1, "teamName": "Harborline Foxes", "points": 2042}, {"rank": 2, "teamName": "Ocean State", "points": 2006}],
+  "eventStandings": []
+}

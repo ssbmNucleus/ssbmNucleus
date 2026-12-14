@@ -5,17 +5,35 @@ Handles serving static files from storage, vanilla assets, utility assets,
 and project assets.
 """
 
-import os
 import logging
+from pathlib import PurePosixPath
 from flask import Blueprint, jsonify, send_file
 
 from core.config import STORAGE_PATH, VANILLA_ASSETS_DIR, BASE_PATH, PROJECT_ROOT
 from core.state import get_current_project_path
-from core.path_safety import resolve_under_root
+from core.path_safety import portable_path_parts, resolve_under_root
 
 logger = logging.getLogger(__name__)
 
 assets_bp = Blueprint('assets', __name__)
+
+# Vault portraits, screenshots, icons and pose thumbnails. Downloads and
+# structured data have their own /api routes.
+_STORAGE_IMAGE_TYPES = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+}
+
+
+def storage_image_type(path):
+    name = PurePosixPath(str(path).replace('\\', '/')).name.lower()
+    if '.sqlite' in name or name.endswith(('.db', '-wal', '-shm', '-journal')):
+        return None
+    return _STORAGE_IMAGE_TYPES.get(PurePosixPath(name).suffix)
 
 
 @assets_bp.route('/api/mex/assets/<path:asset_path>', methods=['GET'])
@@ -47,43 +65,15 @@ def serve_mex_asset(asset_path):
 
 @assets_bp.route('/storage/<path:file_path>', methods=['GET'])
 def serve_storage(file_path):
-    """Serve files from storage folder (costumes, stages, screenshots, etc.)"""
+    """Serve Vault images, including thumbnails referenced by saved Vault data."""
     try:
-        logger.info(f"========== STORAGE REQUEST ==========")
-        logger.info(f"Requested file_path: {file_path}")
-        logger.info(f"STORAGE_PATH: {STORAGE_PATH}")
-
+        name = portable_path_parts(file_path, field='storage path')[-1]
+        mimetype = storage_image_type(name)
+        if not mimetype:
+            return jsonify({'success': False, 'error': 'File not found'}), 404
         full_path = resolve_under_root(STORAGE_PATH, file_path, field='storage path')
-
-        logger.info(f"Full path: {full_path}")
-        logger.info(f"File exists: {full_path.exists()}")
-
-        if not full_path.exists():
-            # Log what's in the parent directory
-            parent_dir = full_path.parent
-            logger.warning(f"Storage file NOT FOUND: {full_path}")
-            logger.warning(f"Parent directory: {parent_dir}")
-            if parent_dir.exists():
-                files = list(parent_dir.glob('*'))[:10]
-                logger.warning(f"Files in parent dir: {[f.name for f in files]}")
-            else:
-                logger.warning(f"Parent directory does not exist!")
-            return jsonify({'success': False, 'error': f'File not found: {file_path}'}), 404
-
-        # Determine mimetype based on extension
-        ext = os.path.splitext(file_path.lower())[1]
-        mimetype_map = {
-            '.png': 'image/png',
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg',
-            '.webp': 'image/webp',
-            '.gif': 'image/gif',
-            '.bmp': 'image/bmp',
-            '.zip': 'application/zip'
-        }
-        mimetype = mimetype_map.get(ext, 'application/octet-stream')
-
-        logger.info(f"[OK] Serving storage file: {full_path}")
+        if not storage_image_type(full_path) or not full_path.is_file():
+            return jsonify({'success': False, 'error': 'File not found'}), 404
         return send_file(full_path, mimetype=mimetype)
     except ValueError as e:
         return jsonify({'success': False, 'error': str(e)}), 404
@@ -177,7 +167,7 @@ def serve_utility_assets(file_path):
 def serve_mex_assets(file_path):
     """Serve MEX project assets (CSPs, stock icons from currently opened project)"""
     try:
-        logger.info(f"========== ASSET REQUEST ==========")
+        logger.info("========== ASSET REQUEST ==========")
         logger.info(f"Requested file_path: {file_path}")
 
         # Check if a project is loaded
@@ -208,7 +198,7 @@ def serve_mex_assets(file_path):
                 files = list(parent_dir.glob('*'))[:10]  # First 10 files
                 logger.warning(f"Files in parent dir: {[f.name for f in files]}")
             else:
-                logger.warning(f"Parent directory does not exist!")
+                logger.warning("Parent directory does not exist!")
             return jsonify({'success': False, 'error': f'File not found: {file_path}'}), 404
 
         # Determine mimetype based on extension

@@ -13,7 +13,7 @@ _locks_guard = threading.Lock()
 _archive_locks = {}
 
 
-def _lock_for(path: Path):
+def archive_lock(path: Path):
     key = str(path.resolve())
     with _locks_guard:
         return _archive_locks.setdefault(key, threading.RLock())
@@ -28,7 +28,7 @@ def rewrite_zip_atomic(archive_path, rewrite):
     so independent edits do not start from the same stale ZIP generation.
     """
     archive_path = Path(archive_path)
-    with _lock_for(archive_path):
+    with archive_lock(archive_path):
         fd, staged_name = tempfile.mkstemp(
             prefix=archive_path.name + '.', suffix='.tmp', dir=archive_path.parent)
         os.close(fd)

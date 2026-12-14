@@ -192,7 +192,7 @@ def test_the_shared_file_each_project_profile_and_a_start_outside_nucleus_are_re
     shared.parent.mkdir(parents=True)
     shared.write_text('volume 70\nreplay_folder E:\\Shared\n', encoding='utf-8')
     entry_id, _folder = shelf.reserve()
-    entry = shelf.add({'id': entry_id, 'name': 'Project game', 'projectKey': 'project-1', 'disc': {'kind': 'owned'}})
+    entry = shelf.add({'id': entry_id, 'name': 'Project game', 'projectKey': 'project-1', 'disc': {'kind': 'retail'}})
     other_id, _folder = shelf.reserve()
     shelf.add({'id': other_id, 'name': 'Added disc', 'disc': {'kind': 'owned'}})
     profile = shelf.project_profile(entry)

@@ -661,7 +661,8 @@ def _result_for(game, user_port):
     return None if res is None else ("win" if res else "loss")
 
 
-def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=None):
+def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=None,
+                  start=None, end=None):
     """Shared FROM + WHERE + params for the browser list and its month
     buckets, so both honour identical filters. Returns (from_sql, where_sql,
     params). `teams` (0/1) filters singles vs doubles; the win/loss `result`
@@ -716,6 +717,13 @@ def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=N
     if month:
         where.append("substr(g.start_at, 1, 7) = ?")
         params.append(month)
+    # inclusive YYYY-MM-DD day bounds (aggregate._fetch_rows' idiom)
+    if start:
+        where.append("substr(g.start_at, 1, 10) >= ?")
+        params.append(start)
+    if end:
+        where.append("substr(g.start_at, 1, 10) <= ?")
+        params.append(end)
     return from_sql, " AND ".join(where), params
 
 
@@ -776,13 +784,14 @@ def _game_dict(g, players, user_port, res):
 
 def query_games(conn, user_codes, my_char=None, opp_char=None, stage=None,
                 opponent=None, month=None, result=None, teams=None,
-                limit=50, offset=0):
+                limit=50, offset=0, start=None, end=None):
     """Filterable game list, newest first. `user_codes` identifies "me".
-    `month` ('YYYY-MM') restricts to one month's games; `result` (win/loss)
-    and `teams` (0/1) narrow further."""
+    `month` ('YYYY-MM') restricts to one month's games, `start`/`end`
+    (inclusive YYYY-MM-DD) to a period; `result` (win/loss) and `teams` (0/1)
+    narrow further."""
     codes = [c.upper() for c in user_codes if c]
     from_sql, where_sql, params = _build_filter(
-        codes, my_char, opp_char, stage, opponent, month, teams)
+        codes, my_char, opp_char, stage, opponent, month, teams, start, end)
 
     if result:
         # win/loss can't be a SQL predicate (final-state inference) — filter

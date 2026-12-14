@@ -6,10 +6,11 @@ The Play shelf: the games Play lists, and the folders each one owns.
       settings.json       Play's own settings (the Melee Unlocked folder, client.py)
       client-info.json    what that Melee Unlocked said about itself (--print-info), cached
       port-settings.ini   the game's settings: one file every game on the shelf shares
+      Fighters/           Nucleus Unlocked's installs, beside NewStages/ and MenuMods/
       shadercache/        one graphics cache for every game
       running.json        the game Play is watching now, so a restarted Nucleus finds it again (launch.py)
       disc-banner-<stamp>.png   your disc's banner, the built-in Vanilla's picture (adding.disc_banner)
-      games/<id>/        an added game's files: disc.iso, fighters/, cover.png
+      games/<id>/        an added game's files: profile/, fighters/, cover.png
       data/<id>/          a game's saves, log and crash files (its working folder)
 
 A shelf entry is a finished, standalone game. Nothing in it points back at the
@@ -22,9 +23,6 @@ its own beside the old one (``reserve``); the entry then records that folder as 
 (games/<files>/ instead of games/<id>/) in one atomic write of shelf.json, which is the
 swap. Until that write the old entry is untouched; after it the old folder is no longer
 referenced and is removed (``discard``).
-
-Which entry a new game replaces is the user's answer to "replace it?", asked when an added
-entry already has the new game's name (``same_game``: the name as stored, ignoring case).
 
 Two entries are built in and always there: "Nucleus Unlocked" (id ``retail``: your own disc in the
 Melee Unlocked folder's client with everything it has, its Mods menu, online lobbies and
@@ -52,6 +50,7 @@ import os
 import re
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -72,12 +71,11 @@ SHADER_CACHE_DIR = 'shadercache'
 GAMES_DIR = 'games'
 DATA_DIR = 'data'
 REPLAY_DIR = 'Replays'
-DISC_FILE = 'disc.iso'
 COVER_FILE = 'cover.png'
 FIGHTERS_DIR = 'fighters'
+SHARED_FIGHTERS_DIR = 'Fighters'
 PROJECT_KIND = 'project'
 PROJECT_PROFILE_DIR = 'profile'
-TEXTURES_DIR = 'textures'                # a bundle's HD textures, for the Dolphin target
 
 RETAIL_ID = 'retail'
 VANILLA_ID = 'vanilla'
@@ -85,10 +83,6 @@ VANILLA_ID = 'vanilla'
 TARGET_MU = 'mu'            # Melee Unlocked (the decomp client)
 TARGET_DOLPHIN = 'dolphin'  # the user's Slippi Dolphin
 TARGETS = (TARGET_MU, TARGET_DOLPHIN)
-
-ENGINE_SOURCE = 'source'    # melee_source.exe with melee_game.dll
-ENGINE_COMPAT = 'compat'    # melee_port.exe, the compatibility engine (Static Recomp)
-ENGINES = (ENGINE_SOURCE, ENGINE_COMPAT)
 
 MAX_NAME = 80
 MAX_DESCRIPTION = 1000
@@ -108,7 +102,6 @@ BUILTINS = (
         'disc': {'kind': 'retail'},
         'targets': {TARGET_MU: {'available': True}, TARGET_DOLPHIN: {'available': True}},
         'defaultTarget': TARGET_MU,
-        'engine': ENGINE_SOURCE,
         'options': {},
     },
     {
@@ -119,7 +112,6 @@ BUILTINS = (
         'targets': {TARGET_MU: {'available': True},
                     TARGET_DOLPHIN: {'available': False, 'reason': 'Vanilla runs on Melee Unlocked only.'}},
         'defaultTarget': TARGET_MU,
-        'engine': ENGINE_SOURCE,
         'options': {'vanilla': True},
     },
 )
@@ -127,21 +119,11 @@ BUILTIN_IDS = tuple(b['id'] for b in BUILTINS)
 
 
 class ShelfError(Exception):
-    """Something the user can fix, in a sentence that says how. `status` is the HTTP answer;
-    `code` and `extra` ride along in the answer for the window to act on (``details``)."""
+    """Something the user can fix. `status` is the HTTP answer."""
 
-    def __init__(self, message, status=400, *, code=None, **extra):
+    def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
-        self.code = code
-        self.extra = extra
-
-    def details(self):
-        return {**({'code': self.code} if self.code else {}), **self.extra}
-
-
-#: ShelfError code: an added entry already has the new game's name (``existing`` names it).
-SAME_GAME = 'already_on_shelf'
 
 
 # --------------------------------------------------------------------------- folders
@@ -205,10 +187,6 @@ def seed_game_settings(client_folder, *, write_lock=nullcontext) -> bool:
 
 
 
-def shader_cache_dir() -> Path:
-    return play_root() / SHADER_CACHE_DIR
-
-
 def _checked_id(entry):
     """The id of an entry this module stored: a built-in one, or one it generated."""
     entry_id = entry.get('id') if isinstance(entry, dict) else None
@@ -228,7 +206,7 @@ def _files_of(entry):
 
 
 def game_dir(entry) -> Path:
-    """An added entry's own files (disc, fighters, cover). Built-in entries have none."""
+    """An added entry's own files (profile, fighters, cover). Built-in entries have none."""
     entry_id = _checked_id(entry)
     if entry_id in BUILTIN_IDS:
         raise ShelfError('That game has no files of its own.', 400)
@@ -259,19 +237,12 @@ def data_dir(entry) -> Path:
 def project_entry(project_key):
     """The one shelf card belonging to this project, independent of its display name."""
     with _lock:
-        return next((entry for entry in _load()['entries'] if entry.get('projectKey') == project_key), None)
+        return next((entry for entry in _load()['entries']
+                     if _project_card(entry) and entry.get('projectKey') == project_key), None)
 
 
 def project_profile(entry):
     return confined(game_dir(entry) / PROJECT_PROFILE_DIR)
-
-
-def disc_path(entry):
-    """The disc an added entry owns, or None for one that plays the user's own disc."""
-    disc = entry.get('disc') or {}
-    if disc.get('kind') != 'owned':
-        return None
-    return game_dir(entry) / DISC_FILE
 
 
 def fighters_dir(entry):
@@ -281,12 +252,52 @@ def fighters_dir(entry):
     return game_dir(entry) / FIGHTERS_DIR
 
 
-def textures_dir(entry):
-    """An added entry's texture pack folder (a game added from a bundle), or None for a
-    built-in entry."""
-    if entry.get('id') in BUILTIN_IDS:
-        return None
-    return game_dir(entry) / TEXTURES_DIR
+def _rename_exclusive(source, target):
+    """Move one file or directory without replacing even a newly arrived target."""
+    if os.name == 'nt':
+        os.rename(source, target)  # Windows already refuses existing names.
+        return
+
+    # POSIX rename can silently replace a file or an empty directory.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(target)
+    if sys.platform == 'darwin':
+        result = libc.renamex_np(src, dst, 0x4)  # RENAME_EXCL
+    else:
+        result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target)
+
+
+def move_legacy_fighters():
+    """Move whole installs on built-in game launch. Leftovers can retry next time."""
+    root = play_root().resolve()
+    old = root / DATA_DIR / RETAIL_ID / FIGHTERS_DIR
+    new = root / SHARED_FIGHTERS_DIR
+    try:
+        if old.resolve() != old or new.resolve() != new:
+            raise OSError('Redirected fighter folder')
+        entries = list(old.iterdir())
+        if not entries:
+            return
+        new.mkdir(exist_ok=True)
+    except FileNotFoundError:
+        return
+    except (OSError, RuntimeError):
+        logger.warning('Play: could not move fighters from %s to %s', old, new, exc_info=True)
+        return
+    for item in entries:
+        target = new / item.name
+        try:
+            _rename_exclusive(item, target)
+        except FileExistsError:
+            logger.warning('Play: kept %s in place because %s already exists', item, target)
+        except (OSError, AttributeError):  # Also keep the original if libc lacks exclusive rename.
+            logger.warning('Play: could not move %s to %s', item, target, exc_info=True)
+        else:
+            logger.info('Play: moved %s to %s', item, target)
 
 
 def cover_path(entry):
@@ -399,12 +410,22 @@ def _builtin(entry_id, remembered):
     return base
 
 
+def _project_card(entry):
+    """Keep retired disc cards in storage while leaving them out of Play."""
+    origin = entry.get('origin')
+    disc = entry.get('disc')
+    project = bool(entry.get('projectKey')) or (isinstance(origin, dict) and origin.get('kind') == PROJECT_KIND)
+    return project and (disc is None or isinstance(disc, dict) and disc.get('kind') == 'retail')
+
+
 def entries():
-    """Every entry on the shelf, the built-in ones first, as copies."""
+    """The built-in games followed by the exported projects, as copies."""
     with _lock:
         data = _load()
         out = [_builtin(entry_id, data['builtins'].get(entry_id)) for entry_id in BUILTIN_IDS]
         for entry in data['entries']:
+            if not _project_card(entry):
+                continue
             entry = copy.deepcopy(entry)
             entry['builtin'] = False
             out.append(entry)
@@ -507,26 +528,6 @@ def locked():
     return _lock
 
 
-def _identity(name):
-    """What makes two added games the same game: the name as stored, ignoring case."""
-    return (clean_text(name, MAX_NAME, field='name') or 'Untitled game').casefold()
-
-
-def same_game(name):
-    """The added mod disc a new mod disc called `name` would duplicate, or None."""
-    if name is not None and not isinstance(name, str):
-        return None
-    key = _identity(name)
-    with _lock:
-        for entry in _load()['entries']:
-            if entry.get('projectKey'):
-                continue
-            stored = entry.get('name') if isinstance(entry.get('name'), str) else ''
-            if _identity(stored) == key:
-                return {'id': entry['id'], 'name': stored}
-    return None
-
-
 def folder_of(entry_id):
     """The games/ folder name an added entry's files are in now, or None (a built-in or unknown id)."""
     entry = find(entry_id)
@@ -548,17 +549,16 @@ _KEPT_ON_REPLACE = ('id', 'name', 'description', 'createdAt')
 def replace(entry_id, built, *, files, description=None, name=None, keep_cover=True, busy=None, before_replace=None):
     """Make the added entry `entry_id` the new build `built` (what the add job found out about
     it), whose files are in the reserved folder games/<files>. Kept: the entry's id (so its saves
-    in data/<id>), name, description (unless a new one is given), engine choice, last target
-    (while the build still offers it), its place on the shelf, and, with `keep_cover`, its cover
-    (copied into the new folder; without one there, the build's own stays). Its fighters folder
-    (plugins the user put there) is copied across. The shelf.json write is the swap; nothing of
-    the old entry changes before it. `busy()` is asked under the shelf lock just before: true
+    in data/<id>), name, description (unless a new one is given), last target (while the
+    project still offers it), its place on the shelf, and, with `keep_cover`, its cover
+    (copied into the new folder; without one there, the build's own stays). The shelf.json
+    write is the swap; nothing of the old entry changes before it. `busy()` is asked under the shelf lock just before: true
     (the game is running) refuses. Returns (the stored entry, the folder it no longer uses)."""
     if not (isinstance(files, str) and _ADDED_ID.match(files)):
         raise ShelfError('The new build was not reserved on the shelf.', 500)
     with _lock:
         data = _load()
-        index = next((i for i, e in enumerate(data['entries']) if e['id'] == entry_id), None) \
+        index = next((i for i, e in enumerate(data['entries']) if e['id'] == entry_id and _project_card(e)), None) \
             if isinstance(entry_id, str) else None
         if index is None:
             raise ShelfError('That game is not on the shelf any more.', 404)
@@ -576,9 +576,6 @@ def replace(entry_id, built, *, files, description=None, name=None, keep_cover=T
 
         if keep_cover and old.get('cover') and (old_dir / COVER_FILE).is_file():
             write_cover({'id': files}, (old_dir / COVER_FILE).read_bytes())
-        if not built.get('projectKey') and (old_dir / FIGHTERS_DIR).is_dir() and not (new_dir / FIGHTERS_DIR).exists():
-            shutil.copytree(old_dir / FIGHTERS_DIR, new_dir / FIGHTERS_DIR, symlinks=True)
-
         stored = {k: v for k, v in copy.deepcopy(built).items()
                   if k not in ('builtin', 'files', 'lastTarget', 'cover', *_KEPT_ON_REPLACE)}
         stored.update({k: copy.deepcopy(old[k]) for k in _KEPT_ON_REPLACE if k in old})
@@ -587,9 +584,6 @@ def replace(entry_id, built, *, files, description=None, name=None, keep_cover=T
             stored['description'] = new_description
         if name is not None:
             stored['name'] = clean_text(name, MAX_NAME, field='name') or old['name']
-        choice = (old.get('options') or {}).get('engine')
-        if choice in ENGINE_CHOICES:
-            stored['options'] = {**(stored.get('options') or {}), 'engine': choice}
         last, targets = old.get('lastTarget'), stored.get('targets') or {}
         if last in targets and (targets.get(last) or {}).get('available'):
             stored['lastTarget'] = last
@@ -603,19 +597,12 @@ def replace(entry_id, built, *, files, description=None, name=None, keep_cover=T
     return out, old_files
 
 
-ENGINE_CHOICES = ('auto', ENGINE_SOURCE, ENGINE_COMPAT)
-
-
-def update(entry_id, *, name=None, description=None, last_target=None, cover=None, engine_choice=None):
-    """Change what may change: an added entry's name, description, cover flag and engine
-    choice ('auto', 'source', 'compat'), and any entry's last-used target. Returns the entry as
-    stored."""
-    if engine_choice is not None and engine_choice not in ENGINE_CHOICES:
-        raise ShelfError('That is not an engine Melee Unlocked has.')
+def update(entry_id, *, name=None, description=None, last_target=None, cover=None):
+    """Change a project's name, description or cover, or remember a game's last target."""
     with _lock:
         data = _load()
         if entry_id in BUILTIN_IDS:
-            if name is not None or description is not None or cover is not None or engine_choice is not None:
+            if name is not None or description is not None or cover is not None:
                 raise ShelfError('The built-in games cannot be renamed or changed.')
             if last_target is not None:
                 entry = _builtin(entry_id, None)
@@ -624,7 +611,7 @@ def update(entry_id, *, name=None, description=None, last_target=None, cover=Non
                 data['builtins'].setdefault(entry_id, {})['lastTarget'] = last_target
                 _save(data)
             return _builtin(entry_id, data['builtins'].get(entry_id))
-        entry = next((e for e in data['entries'] if e['id'] == entry_id), None) \
+        entry = next((e for e in data['entries'] if e['id'] == entry_id and _project_card(e)), None) \
             if isinstance(entry_id, str) else None
         if entry is None:
             raise ShelfError('That game is not on the shelf.', 404)
@@ -642,8 +629,6 @@ def update(entry_id, *, name=None, description=None, last_target=None, cover=Non
             entry['lastTarget'] = last_target
         if cover is not None:
             entry['cover'] = bool(cover)
-        if engine_choice is not None:
-            entry['options'] = {**(entry.get('options') or {}), 'engine': engine_choice}
         _save(data)
         out = copy.deepcopy(entry)
         out['builtin'] = False
@@ -656,7 +641,7 @@ def remove(entry_id):
         raise ShelfError('The built-in games cannot be removed.')
     with _lock:
         data = _load()
-        entry = next((e for e in data['entries'] if e['id'] == entry_id), None) \
+        entry = next((e for e in data['entries'] if e['id'] == entry_id and _project_card(e)), None) \
             if isinstance(entry_id, str) else None
         if entry is None:
             raise ShelfError('That game is not on the shelf.', 404)
@@ -742,18 +727,9 @@ def set_cover(entry_id, raw: bytes):
 def public(entry):
     """An entry as the Play page reads it: what it shows and what it can do, no paths."""
     out = {key: copy.deepcopy(entry.get(key)) for key in (
-        'id', 'name', 'description', 'createdAt', 'origin', 'disc', 'plugins', 'engine',
-        'engineReason', 'leftOut', 'changed', 'targets', 'defaultTarget', 'lastTarget', 'options', 'builtin')
+        'id', 'name', 'description', 'createdAt', 'origin', 'leftOut', 'changed', 'targets',
+        'defaultTarget', 'lastTarget', 'builtin')
         if entry.get(key) is not None}
-    disc = out.get('disc')
-    if isinstance(disc, dict):
-        out['disc'] = {k: v for k, v in disc.items() if k in ('kind', 'size', 'sha256', 'how')}
-    if isinstance(entry.get('fighters'), list):
-        out['fighters'] = [{k: f.get(k) for k in ('name', 'file', 'code', 'why')}
-                           for f in entry['fighters'] if isinstance(f, dict)]
-    pack = entry.get('texturePack')
-    if isinstance(pack, dict) and isinstance(pack.get('count'), int):
-        out['textures'] = pack['count']
     out['hasCover'] = cover_path(entry) is not None
     out['removable'] = not entry.get('builtin')
     return out

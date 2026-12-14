@@ -12,7 +12,7 @@ error -- so we never actually match a real player or start a game. Assumes Dolph
 is at the Online Play menu (scene 0x1, the modded ISO's boot screen) or already on
 the online CSS.
 
-    python harvest_sheik_online.py <mapping.json> [--budget 6.0] [--dwell 0.6] [--place]
+    python harvest_sheik_online.py <mapping.json>
 
 Exit 0 = swept (check the watcher's match count for Sheik 36-40), 2 = couldn't
 enter the online CSS.
@@ -58,16 +58,14 @@ def main():
         print(__doc__)
         return 2
     mapping = sys.argv[1]
-    budget = float(sys.argv[sys.argv.index("--budget") + 1]) if "--budget" in sys.argv else 6.0
-    dwell = float(sys.argv[sys.argv.index("--dwell") + 1]) if "--dwell" in sys.argv else 0.6
-    place = "--place" in sys.argv
+    budget = 6.0
+    dwell = 0.6
 
     costumes = sheik_costumes(mapping)
     if not costumes:
         print("no Sheik costumes in mapping; nothing to do")
         return 0
-    print(f"Sheik online harvest: {len(costumes)} costumes (budget {budget}s, "
-          f"{'place' if place else 'hover'}, dwell {dwell}s)")
+    print(f"Sheik online harvest: {len(costumes)} costumes (budget {budget}s, hover, dwell {dwell}s)")
 
     d = Dolphin()
     p = Pipe()
@@ -104,9 +102,6 @@ def main():
                 break
             cur.move_to(zx, zy, tol=0.6, timeout=1.2)
             time.sleep(0.1)
-        if place:
-            p.tap("A", 0.08)
-            time.sleep(0.3)
         # Cycle Sheik's costumes with X (bounded: exactly len-1 presses, and a
         # hard wall-clock budget so we leave well before matchmaking pairs us).
         # NOTE: the costume byte (0x80480823) reads stale/0 on the ONLINE CSS, so

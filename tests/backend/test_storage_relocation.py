@@ -82,6 +82,7 @@ class StorageRelocationTests(unittest.TestCase):
         self.write('aiengine/python/runtime')
         metadata = json.dumps({'name': str(content), 'filename': 'fox/blue.zip'})
         self.write('storage/metadata.json', metadata)
+        marker = self.write(worker.LOCATION_MARKER, '{"identity":"original"}')
         self.write('scratch/stale-upload.zip', b'not copied')
         result = self.run_move()
         self.assertEqual(result['phase'], 'verified')
@@ -89,6 +90,9 @@ class StorageRelocationTests(unittest.TestCase):
         self.assertEqual((self.stage / 'storage/metadata.json').read_text(), metadata)
         self.assertEqual(content.read_bytes(), b'z' * 1000)
         self.assertEqual(list((self.stage / 'scratch').iterdir()), [])
+        self.assertEqual(json.loads(marker.read_text()), {'identity': 'original'})
+        self.assertFalse((self.stage / worker.LOCATION_MARKER).exists())
+        self.assertTrue((self.stage / worker.INCOMPLETE_MARKER).is_file())
         self.assertFalse(self.target.exists())
 
     def test_model_import_tools_are_left_behind(self):
@@ -466,7 +470,9 @@ class StorageRelocationTests(unittest.TestCase):
 
     def test_mid_copy_disk_full_retains_stage_and_original(self):
         path = self.write('storage/file', b'original')
+        self.write(worker.LOCATION_MARKER, '{"identity":"original"}')
         def failure(source, destination, progress):
+            self.assertTrue((self.stage / worker.INCOMPLETE_MARKER).is_file())
             destination.write_bytes(b'partial')
             raise OSError(errno.ENOSPC, 'No space left')
         with patch.object(worker, '_copy_file', side_effect=failure):
@@ -474,7 +480,11 @@ class StorageRelocationTests(unittest.TestCase):
                 self.run_move()
         self.assertEqual(path.read_bytes(), b'original')
         self.assertEqual((self.stage / 'storage/file').read_bytes(), b'partial')
+        self.assertFalse((self.stage / worker.LOCATION_MARKER).exists())
         self.assertFalse(self.target.exists())
+        self.stage.rename(self.target)
+        with self.assertRaisesRegex(worker.RelocationError, 'unfinished Nucleus data move'):
+            worker.relocate(self.target, self.stage, self.source)
 
     def test_unwritable_destination_retains_original(self):
         path = self.write('storage/file')
@@ -488,7 +498,7 @@ class StorageRelocationTests(unittest.TestCase):
         self.write('storage/file')
         for target in (self.source, self.source / 'nested', self.fixture,
                        self.fixture / 'missing-drive' / 'data'):
-            with self.subTest(target=target):
+            with self.subTest(target=str(target)):  # xdist must serialize the subtest label
                 with self.assertRaises(worker.RelocationError):
                     worker.relocate(self.source, self.stage, target, emit=self.events.append)
         self.target.mkdir()

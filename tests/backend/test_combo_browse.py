@@ -11,6 +11,7 @@ def conn():
     db = sqlite3.connect(':memory:')
     db.row_factory = sqlite3.Row
     indexer._init_schema(db)
+    indexer.kv_set(db, 'combos_frame_basis', combo_index._FRAME_BASIS)
     for i in range(1, 13):
         db.execute('INSERT INTO games(id,path,mtime,size,stage,is_teams,players) VALUES(?,?,1,1,31,0,?)',
                    (i, f'fixture-{i}.slp', '[]'))
@@ -74,3 +75,23 @@ def test_new_indexes_migrate_idempotently_without_changing_rows(conn):
     names = {r['name'] for r in conn.execute("PRAGMA index_list('combos')")}
     assert {'idx_combos_code_recent', 'idx_combos_opp_recent'} <= names
     assert conn.execute('SELECT COUNT(*) FROM combos').fetchone()[0] == before
+
+
+def test_old_combo_index_is_pending_before_the_scan_and_requeues_once(conn):
+    conn.execute('UPDATE games SET combos_at=mtime')
+    indexer.kv_set(conn, 'combos_frame_basis', 'row-v1')
+    indexer.kv_set(conn, 'combos_wire_refresh_pos', 'old-checkpoint')
+    assert combo_index.counts(conn)['games_pending'] == 12
+    assert indexer.kv_get(conn, 'combos_frame_basis') == 'row-v1'
+
+    combo_index._ensure_frame_basis(conn)
+    assert len(combo_index._candidates(conn)) == 12
+    assert indexer.kv_get(conn, 'combos_wire_refresh_pos') is None
+    assert conn.execute('SELECT COUNT(*) FROM combos').fetchone()[0] == 100
+
+    game = combo_index._candidates(conn)[0]
+    combo_index._store_game_combos(conn, game, [])
+    conn.commit()
+    combo_index._ensure_frame_basis(conn)
+    assert combo_index.counts(conn)['games_pending'] == 11
+    assert conn.execute('SELECT COUNT(*) FROM combos WHERE game_id=?', (game['id'],)).fetchone()[0] == 0

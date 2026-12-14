@@ -16,14 +16,11 @@ index -> dumped-filename relation this reveals is build-independent: harvest onc
 reuse forever (see run-texture-harvest.js).
 
     python tex_scroll.py <mapping.json> [--limit N] [--no-place] [--dwell 0.8]
-                         [--only <Char>] [--exclude <Char>]
+                         [--exclude <Char>]
 
 --limit N        sweep only the first N characters (a quick probe)
 --no-place       hover only, don't place the coin (test whether hover alone dumps)
 --dwell S        seconds to dwell on each costume (default 0.8)
---only <Char>    sweep ONLY this character (comma-separated ok). Used for the
-                 online Sheik pass: on the unranked CSS the Zelda cell renders
-                 Sheik, so `--only Sheik` cycles Sheik's costumes there.
 --exclude <Char> skip this character (comma-separated). The offline pass uses
                  `--exclude Sheik` -- offline the Zelda cell renders Zelda, so
                  sweeping Sheik there would just re-dump Zelda.
@@ -57,7 +54,7 @@ EXTRA_KEYS = {
 
 def rawnorm(name):
     """Alnum-lowercase WITHOUT char_select's aliases -- so Sheik and Zelda stay
-    DISTINCT (norm() would collapse Sheik->zelda, which the --only/--exclude
+    DISTINCT (norm() would collapse Sheik->zelda, which the --exclude
     filters must not do, since the whole point is to treat them separately)."""
     return "".join(ch for ch in str(name).lower() if ch.isalnum())
 
@@ -74,7 +71,7 @@ def grid_key(name, grid):
 
 
 def parse_args(argv):
-    opts = {"limit": None, "place": True, "dwell": 0.8, "only": None, "exclude": None}
+    opts = {"limit": None, "place": True, "dwell": 0.8, "exclude": None}
     if len(argv) < 2:
         print(__doc__)
         sys.exit(2)
@@ -85,16 +82,14 @@ def parse_args(argv):
         opts["place"] = False
     if "--dwell" in argv:
         opts["dwell"] = float(argv[argv.index("--dwell") + 1])
-    if "--only" in argv:
-        opts["only"] = {rawnorm(x) for x in argv[argv.index("--only") + 1].split(",")}
     if "--exclude" in argv:
         opts["exclude"] = {rawnorm(x) for x in argv[argv.index("--exclude") + 1].split(",")}
     return opts
 
 
-def group_by_character(mapping_path, only=None, exclude=None):
+def group_by_character(mapping_path, exclude=None):
     """[(grid_key, mex_name, [costume_index,...] sorted)] in CSS grid order.
-    only/exclude are sets of normalized character names to keep/drop."""
+    exclude is a set of normalized character names to skip."""
     with open(mapping_path, "r", encoding="utf-8") as f:
         data = json.load(f)
     grid = load_grid()
@@ -103,8 +98,6 @@ def group_by_character(mapping_path, only=None, exclude=None):
     for c in data.get("costumes", []):
         name = c["character"]
         nm = rawnorm(name)
-        if only is not None and nm not in only:
-            continue
         if exclude is not None and nm in exclude:
             continue
         gk = grid_key(name, grid)
@@ -161,7 +154,7 @@ def sweep_character(cur, grid, gk, costumes, place, dwell):
 
 def main():
     opts = parse_args(sys.argv)
-    chars, grid = group_by_character(opts["mapping"], only=opts["only"], exclude=opts["exclude"])
+    chars, grid = group_by_character(opts["mapping"], exclude=opts["exclude"])
     if opts["limit"] is not None:
         chars = chars[: opts["limit"]]
     total_costumes = sum(len(c) for _, _, c in chars)

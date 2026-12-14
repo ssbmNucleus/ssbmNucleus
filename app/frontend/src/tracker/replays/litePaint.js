@@ -22,6 +22,10 @@ import { invincibleOutline } from './invincible'
 import { drawKoBlasts } from './koBlast'
 import { drawKoFlights } from './koFlight'
 import { drawDust } from './movementDust'
+import { HUD_LAYOUT, HUD_KX, HUD_KY, slotX, hudPort, liveCharAt, emblemFor, PORT_RGB, TEAM_RGB, EMBLEM_ALPHA,
+  pctRgb, hudDigits, hudShifts, hudShake } from './liteHud'
+import { tintedGlyph } from './liteHudArt'
+import { drawVectorGlyph } from './liteHudVector'
 
 // Re-exported so the inference rules stay reachable from here (see liteStageInference).
 export { fodPlatformY, windTable }
@@ -1055,4 +1059,80 @@ export function paintHudCanvas(ctx, bundle, idx, W, H, scale = 1, icons = null) 
     ctx.textAlign = mirror ? 'left' : 'right'
     ctx.fillText(Math.round(f.pct[i][idx]) + '%', mirror ? x + 8 * S : x + cw - 8 * S, y + 24 * S)
   }
+}
+
+const NO_SHAKE = [[0, 0], [0, 0], [0, 0], [0, 0]]
+
+// The 4:3 game screen inside a w x h canvas area, as the camera frames it
+// (viewFromCam): the HUD is laid out on it the way Melee lays it out on the
+// TV picture, so a wide stage keeps the HUD where the game would put it.
+export function gameScreenBox(w, h) {
+  const disp = Math.min(w / 640, h / 480)
+  return { x: (w - 640 * disp) / 2, y: (h - 480 * disp) / 2, w: 640 * disp, h: 480 * disp }
+}
+
+// Melee's damage HUD on any canvas, for the viewer and the GIF export alike:
+// per player, in its port's slot, the series emblem in the port colour, the
+// stock icons, the damage digits and the percent sign, placed and sized as
+// the game's HUD camera shows them (liteHud.HUD_LAYOUT) on the game screen
+// `box` (canvas pixels). `art` is liteHudArt.loadHudArt's: the game's own
+// glyphs read from the user's disc. Without them the digits are drawn as
+// vector shapes (liteHudVector). A player out of stocks has no HUD, as in
+// the game; there is no name tag under the percent in normal play.
+export function paintMeleeHud(ctx, bundle, idx, box, art = null) {
+  const f = bundle.frames, meta = bundle.meta, L = HUD_LAYOUT
+  const ux = HUD_KX * box.w / 640, uy = HUD_KY * box.h / 480   // pixels per HUD unit
+  const ox = box.x + box.w / 2, oy = box.y + box.h / 2
+  const glyphs = art && art.glyphs
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalAlpha = 1
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'medium'
+  // a quad of `size` HUD units centred on (x, y) units
+  const quad = (img, x, y, size) => {
+    const w = size[0] * ux, h = size[1] * uy
+    ctx.drawImage(img, ox + x * ux - w / 2, oy + y * uy - h / 2, w, h)
+  }
+  for (let i = 0; i < meta.players.length; i++) {
+    const stk = f.stk[i][idx]
+    if (!(stk > 0)) continue
+    const p = meta.players[i]
+    const port = hudPort(bundle, i)
+    const X = slotX(port)
+    const char = liveCharAt(bundle, i, idx)
+    const team = meta.teams && p.team != null ? TEAM_RGB[p.team] : null
+    const tint = team || PORT_RGB[port]
+
+    const emblem = art && art.emblems[emblemFor(char)]
+    if (emblem) {
+      quad(tintedGlyph(art, `e${emblemFor(char)}`, emblem, tint, EMBLEM_ALPHA, tint),
+        X + L.emblemX, L.emblemY, L.emblem)
+    }
+
+    const icon = art && art.stocks[`${char}-${p.costume ?? 0}`]
+    for (let k = 0; k < Math.min(4, stk); k++) {
+      const x = X + L.stockX + k * L.stockGap
+      if (icon) quad(icon, x, L.stockY, L.stock)
+      else {
+        ctx.fillStyle = `rgb(${tint.join(',')})`
+        ctx.beginPath(); ctx.arc(ox + x * ux, oy + L.stockY * uy, 0.7 * ux, 0, 7); ctx.fill()
+      }
+    }
+
+    const pct = f.pct[i][idx]
+    const rgb = pctRgb(pct)
+    const digits = hudDigits(pct), shift = hudShifts(digits)
+    const shake = hudShake(f.pct[i], idx) || NO_SHAKE
+    digits.forEach((d, k) => {
+      if (d == null) return
+      const x = X + L.digitX[k] + shift.digits[k] + shake[k][0], y = L.digitY + shake[k][1]
+      if (glyphs) quad(tintedGlyph(art, `d${d}`, glyphs.digits[d], rgb), x, y, L.digit)
+      else drawVectorGlyph(ctx, d, ox + x * ux, oy + y * uy, L.digit[0] * ux, L.digit[1] * uy, rgb)
+    })
+    const sx = X + L.signX + shift.sign + shake[3][0], sy = L.signY + shake[3][1]
+    if (glyphs) quad(tintedGlyph(art, 'pct', glyphs.percent, rgb), sx, sy, L.sign)
+    else drawVectorGlyph(ctx, '%', ox + sx * ux, oy + sy * uy, L.sign[0] * ux, L.sign[1] * uy, rgb)
+  }
+  ctx.restore()
 }

@@ -533,7 +533,7 @@ def single(tmp_path, monkeypatch):
             raise seen["last_frame"]
         return {"last_frame": seen.get("last_frame", 1077)}
 
-    def fake_launch(dolphin, comm, iso, job=None):
+    def fake_launch(dolphin, comm, iso, job=None, on_status=None):
         with open(comm, encoding="utf-8") as f:
             seen["comm"] = json.load(f)
         return _EndedProc(seen["rc"])

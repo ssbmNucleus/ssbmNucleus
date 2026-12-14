@@ -132,7 +132,8 @@ from vault.routes.storage_costumes import storage_costumes_bp
 from vault.routes.storage_stages import storage_stages_bp
 from vault.routes.vault_backup import vault_backup_bp
 from projects.routes.mod_export import mod_export_bp
-from projects.routes.melee_unlocked import melee_unlocked_bp
+if _gates.enabled('unlocked_fighters'):
+    from projects.routes.melee_unlocked import melee_unlocked_bp
 from vault.routes.import_unified import import_bp
 from vault.routes.das import das_bp
 from projects.routes.stage_slots import stage_slots_bp
@@ -173,6 +174,7 @@ if _gates.enabled('assistant'):
     # the model import's downloadable tools (Settings card; registers its job kind before recover_interrupted)
     from randall.routes.model_import_tools import model_import_tools_bp
 from vault.routes.stage_editor import stage_editor_bp
+from vault.routes.model_editor import model_editor_bp
 from core.state import get_project_files_dir
 
 # --- App creation, hooks and gates (backend token, CORS, socket auth) ---
@@ -317,6 +319,8 @@ logger = logging.getLogger(__name__)
 # The live feature switches, once, at startup, so a preview bug report says
 # which were in force. The table is backend/core/gates.py.
 logger.info("Feature switches: %s", _gates.policy_log_line())
+if sys.platform == 'darwin' and (play_host_error := _gates.mac_play_error()):
+    logger.info("%s", play_host_error)
 
 # Clean up output folder on startup — but NOT when this process is a
 # short-lived worker spawned by the running app (watch-with-mods). The sweep
@@ -353,7 +357,8 @@ app.register_blueprint(storage_costumes_bp)
 app.register_blueprint(storage_stages_bp)
 app.register_blueprint(vault_backup_bp)
 app.register_blueprint(mod_export_bp)
-app.register_blueprint(melee_unlocked_bp)
+if _gates.enabled('unlocked_fighters'):
+    app.register_blueprint(melee_unlocked_bp)
 app.register_blueprint(import_bp)
 app.register_blueprint(das_bp)
 app.register_blueprint(stage_slots_bp)
@@ -381,6 +386,7 @@ app.register_blueprint(account_bp)
 app.register_blueprint(gaw_bp)
 app.register_blueprint(codes_bp)
 app.register_blueprint(stage_editor_bp)
+app.register_blueprint(model_editor_bp)
 if assistant_bp is not None:
     app.register_blueprint(assistant_bp)
     app.register_blueprint(wishes_bp)

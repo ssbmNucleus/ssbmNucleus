@@ -35,7 +35,7 @@ function SettingsPanel({ id, active, children }) {
 }
 
 export default function Settings({ metadata, onOpenFirstRunSetup, mode = 'nucleus', section, onSectionChange,
-  unlockedRef, visible = true }) {
+  unlockedRef, unlockedFighters = false, visible = true }) {
   const [localSection, setLocalSection] = useState(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const prefix = useId()
@@ -65,7 +65,7 @@ export default function Settings({ metadata, onOpenFirstRunSetup, mode = 'nucleu
     account: <><AccountSection active={shown('account')} />{NUCLEOME_ENABLED && <StartggSection />}</>,
     storage: <><StorageLocationSection /><BackupRestore onBusyChange={setBackupBusy} /></>,
     nucleus: <>
-      <MeleeUnlockedSection />
+      {unlockedFighters && <MeleeUnlockedSection />}
       <ExportSkinsSection backupBusy={backupBusy} />
       <AdditionalDataSection active={shown('nucleus')} />
       <StorageStatsSection metadata={metadata} />

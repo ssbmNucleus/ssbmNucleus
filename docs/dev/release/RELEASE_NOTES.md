@@ -1,18 +1,19 @@
-# SSBM Nucleus 0.10.1
+# SSBM Nucleus 0.11.0
 
-- **Nucleus Unlocked on Linux** (Ubuntu 24.04 or newer, the same requirements as Windows). The app installs
-  client 0.1.2 and keeps it up to date.
-- One **Settings** for Nucleus, Tracker and Unlocked, opened from the header in every mode. The modes show as a
-  switch under the name.
-- Unlocked finds your Melee ISO by itself. A game card that can't start does the missing step (Install,
-  Choose ISO, Set up Dolphin) instead of showing a greyed-out Play, and a crashed game has a **Send crash
-  report** button.
-- Switch between your Slippi accounts from the menu under **Your games**.
-- Every skin you install gets a portrait, so the character select no longer shows Mario's in its place. ISO
-  import matches portraits to the right skins, and you can export the Vault skins you pick as one zip.
-- **Upload**: a zip or DAT added from your computer gets the same cards the website makes, so the game's Mods
-  list finds it.
-- Linux and macOS: xdelta patches work again.
-- **Tracker** can scan your own replay folders, and reads the folder chosen in Unlocked, month folders included.
+- Make a **Combo Video** from your Slippi replays in **Tracker**. Trim clips frame by frame, move the
+  camera, and sync hits to the beat of a song. Save the project and come back to it.
+- **Nucleus Unlocked** comes to Apple silicon Macs running macOS 15 or later. On Windows, Linux and
+  Mac, open **Games** to install or update to client 0.2.0.
+- **Character Creator** lets you edit a custom fighter's moves, try the fighter in a project, build
+  an ISO or share a ZIP with portraits and stock icons. Exporting a project to Unlocked leaves
+  custom fighters out for now.
+- In the **Vault**, click a part of a skin to move, resize, hide or swap it with one from another
+  skin of the same fighter. You can also give a skin its own voice and sound effects for Unlocked.
+- Ask **Tracker → AI** questions about your replays, like “How often do I win after losing the first
+  stock?” Link Patreon to chat with Randall.
+- Find nearby tournaments in **Lucky Stats**, browse start.gg brackets and see your results alongside
+  your replays.
+- Drag the seek bar to jump to a moment in a replay in Dolphin, or choose a playback speed when
+  you watch in Unlocked.
 
-Full changelog: https://github.com/ssbmNucleus/ssbmNucleus/blob/main/CHANGELOG.md
+[Full changelog](https://github.com/ssbmNucleus/ssbmNucleus/blob/main/CHANGELOG.md)

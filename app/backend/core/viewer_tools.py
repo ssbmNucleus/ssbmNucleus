@@ -10,6 +10,8 @@ tools all use these, so none of them has to import a route module to reach them.
 import json
 import logging
 import socket
+import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -18,6 +20,17 @@ from core.constants import VANILLA_CSS_COLOR_ORDER
 from core.costume_files import find_vanilla_costume_archive
 
 logger = logging.getLogger(__name__)
+
+viewer_folders = set()
+viewer_folders_lock = threading.Lock()
+
+
+def new_viewer_folder(prefix):
+    """Stage a viewer model in the app scratch for cleanup at backend shutdown."""
+    folder = Path(tempfile.mkdtemp(prefix=prefix))
+    with viewer_folders_lock:
+        viewer_folders.add(folder)
+    return folder
 
 
 # Character prefixes for AJ files

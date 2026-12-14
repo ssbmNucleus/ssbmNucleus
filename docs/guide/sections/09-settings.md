@@ -21,11 +21,12 @@ After an upgrade, paths that are missing still appear with **Find** and **Browse
 ## Storage & backups
 
 - **Data location** shows where the app keeps its Vault, projects, output, extracted assets, local history and temporary files. Choose a drive or parent folder and schedule the move for the next launch. Replay folders and ISOs stay where they are.
-- **Vault Backup & Restore** saves the Vault and Tracker history in a ZIP. Restore with **Merge** or **Replace**. Your Melee ISO and Slippi Dolphin settings stay on this computer.
+- If startup offers **Use this folder**, check the path, last-used date, and Vault skin and project counts before confirming. Nucleus remembers the folder and resumes a scheduled move. If the folder is busy, close other Nucleus windows and tools and try again.
+- **Vault Backup & Restore** saves the Vault and Tracker history in a ZIP. Restore with **Merge** or **Replace**. Replace restores saved Combo Video projects and songs with fresh clip render history. Your Melee ISO and Slippi Dolphin settings stay on this computer.
 
 ## Nucleus
 
-- **Tools & Vault** configures the fighter plugin kit and MinGW-w64 GCC for Melee Unlocked exports, and shows the Vault and texture-pack storage controls.
+- **Tools & Vault** has storage controls for the Vault and texture packs.
 - **Export skins** opens the same chooser as [Export skins on the Characters grid](04-vault.md#exporting-skins).
 - **AI** lets you connect your own AI over MCP, download the model import tools or open the creation toolkit setup guide. For OpenCode, save the copied setup as `opencode.json` or merge its `mcp` section into your existing OpenCode configuration. Run `opencode mcp list` in that folder to check the connection.
 

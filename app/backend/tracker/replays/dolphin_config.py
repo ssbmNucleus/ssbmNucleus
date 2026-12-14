@@ -264,20 +264,28 @@ def _user_overrides(gs_dir):
     return found
 
 
-def write_playback_overrides(gs_dir, hide_names=False, widescreen=False, no_music=False):
+def write_playback_overrides(gs_dir, hide_names=False, widescreen=False, no_music=False,
+                             codes=None):
     """The playback options as one per-user GameSettings override: hiding
     names disables the Show Player Names code (anonymizes a recording, no
     replay editing); widescreen and no_music enable Slippi's shipped codes.
-    Read _user_overrides first: this replaces a user's own file."""
+    ``codes`` ({"$Name": [code lines]}) adds Gecko codes of our own, enabled
+    (Combo Video's camera). Read _user_overrides first: this replaces a
+    user's own file."""
     os.makedirs(gs_dir, exist_ok=True)
+    codes = codes or {}
     # Dolphin adds [Gecko_Enabled] to the Sys defaults and drops anything
     # listed under [Gecko_Disabled].
     enabled = ([_WIDESCREEN_CODE] if widescreen else []) + ([_NO_MUSIC_CODE] if no_music else [])
+    enabled += list(codes)
     disabled = [_SHOW_NAMES_CODE] if hide_names else []
+    gecko = "".join(name + "\n" + "".join(line + "\n" for line in lines)
+                    for name, lines in codes.items())
     for gid in _PLAYBACK_GAME_IDS:
         with open(os.path.join(gs_dir, f"{gid}.ini"), "w", encoding="utf-8") as f:
             f.write(
                 f"# Written by {_MARKER} (Watch options) — safe to delete.\n"
+                + (f"[Gecko]\n{gecko}\n" if codes else "") +
                 "[Gecko_Enabled]\n" + "".join(c + "\n" for c in enabled) + "\n"
                 "[Gecko_Disabled]\n" + "".join(c + "\n" for c in disabled)
             )

@@ -181,6 +181,11 @@ hiddenimports = [
 # PATH SETUP
 # =============================================================================
 
+# py7zr uses the Zstandard backport on both Python versions we freeze today.
+# Analysis can miss it under the shared backports namespace package.
+if sys.version_info < (3, 14):
+    hiddenimports.append('backports.zstd')
+
 # Add paths for module discovery
 # NOTE: the three utility/website/backend/... entries that used to sit here were
 # removed on 2026-08-19 -- that tree does not exist and has not for a long time,
@@ -205,7 +210,14 @@ if additional_paths[0] not in sys.path:
 # DATA FILES (datas)
 # =============================================================================
 
-datas = []
+# Both feed verifiers use the same public keys. The second is present during a rotation.
+update_keys_dir = project_root / 'electron' / 'updates'
+datas = [(str(update_keys_dir / 'update-public-key.pem'), 'electron/updates')]
+# Blender runs this script from disk, outside the frozen interpreter.
+datas.append((str(project_root / 'backend/vault/model_blender.py'), 'vault'))
+next_update_key = update_keys_dir / 'update-public-key-next.pem'
+if next_update_key.is_file():
+    datas.append((str(next_update_key), 'electron/updates'))
 
 # Python modules from utility (must be bundled as source)
 utility_modules = [
@@ -333,7 +345,7 @@ else:
     # built by <monorepo>/build_packs_v2.py. coach_data resolves them from
     # sys._MEIPASS in frozen builds. These are git-tracked -- a clean clone
     # must produce the same installer as the dev box, so FAIL if absent.
-    # NOTE: these ship even while Randall is gated off (NUCLEUS_RANDALL=0) --
+    # These also ship in a build without the coach --
     # the Stats page's /deep/baselines panels read the same packs.
     baselines_dir = project_root / 'backend' / 'tracker' / 'baselines'
     if baselines_dir.exists():
@@ -378,6 +390,8 @@ binaries = []
 hiddenimports += ['devtools.frameshot', 'devtools.effect_probe',
                   'devtools.extras_doctor', 'devtools.fps_batch', 'shared.rendering.datprobe']
 hiddenimports += collect_submodules('shared.ingame')
+if GATE_SHIPS['play']:
+    hiddenimports += collect_submodules('play')
 hiddenimports += ['psutil']
 # The Melee Unlocked export runs a fighter plugin kit's own Python tools in a child that is
 # this program in its --mu-kit mode (app.py, projects/install/mu_kit_runner.py; started by
@@ -385,6 +399,9 @@ hiddenimports += ['psutil']
 hiddenimports += ['projects.install.mu_kit_runner', 'runpy', 'glob', 'struct', 'argparse', 'contextlib']
 # The assistant (backend/randall, the nucleus_api facade it scripts, and the AI
 # plumbing in shared/aiengine) ships only when its gate does; see RELEASE GATES.
+if GATE_SHIPS['randall']:
+    hiddenimports += ['randall.routes.coach', *collect_submodules('randall.coach')]
+
 if ASSISTANT_SHIPS:
     # AI provider plumbing (imported lazily inside request handlers)
     hiddenimports += ['shared.aiengine', 'shared.aiengine.image_api', 'shared.aiengine.decisions',
@@ -399,6 +416,11 @@ if ASSISTANT_SHIPS:
     # The app's MCP server (randall/mcp, docs/dev/APP_MCP.md): shared/routes/mcp.py imports it lazily, behind
     # the assistant gate, on the first POST /api/mcp.
     hiddenimports += collect_submodules('randall.mcp')
+    # Its Tracker tools (randall/mcp/tracker_tools.py) import their families lazily, each behind its gate.
+    hiddenimports += collect_submodules('tracker.mcp')
+    if GATE_SHIPS['combo_video']:
+        hiddenimports += ['tracker.video.combo_video.mcp_tools', 'tracker.video.combo_video.mcp_light',
+                          'tracker.video.combo_video.transitions']
     # The model import (backend/randall/model_import): import_model runs rigswap as a
     # subprocess and saves its costume to the vault. The app reaches the job and the
     # save only through lazy imports (studio_import -> import_job -> studio.finish), so collect the
@@ -453,6 +475,11 @@ else:
     print('NOTE: shared/ingame/engine_digest.json not generated — the frozen verifier '
           'will fall back to source hashes (all None). See the TODO in this spec.')
 
+# The replay guard keys its unreadable-file record on peppi-py's version
+# (tracker/store/slp_guard.py reader_version), read from package metadata.
+from PyInstaller.utils.hooks import copy_metadata
+datas += copy_metadata('peppi-py')
+
 # Native extras. vgamepad is optional (netplay tooling).
 import importlib.util
 if importlib.util.find_spec('vgamepad'):
@@ -474,7 +501,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(Path(SPECPATH) / 'pyinstaller_hooks')],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -514,6 +541,12 @@ _leaked = sorted({entry[0] for entry in a.pure
                   if any(entry[0] == p or entry[0].startswith(p + '.') for p in GATED_OUT)})
 if _leaked:
     raise SystemExit('Release gates: unreleased code reached the bundle: ' + ', '.join(_leaked[:20]))
+if GATE_SHIPS['randall']:
+    required = {'randall.routes.coach', 'randall.coach', 'randall.coach.coach_api',
+                'randall.coach.coach_runner', 'randall.coach.coach_tools_v2'}
+    missing = required - {entry[0] for entry in a.pure}
+    if missing:
+        raise SystemExit('Tracker coach: missing frozen modules: ' + ', '.join(sorted(missing)))
 if GATED_OUT:
     print(f'Release gates: none of {", ".join(GATED_OUT)} is in the bundle')
 

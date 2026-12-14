@@ -16,6 +16,7 @@ export default function SkinCreatorHeader({
   selectedPoseName = '',
   defaultPoseName = '',
   onPoseChange,
+  onModel,
   onSave,
   onDownload,
   onClose,
@@ -37,6 +38,11 @@ export default function SkinCreatorHeader({
         <span className="skin-creator-pair-label">Popo + Nana · saves both climbers</span>
       )}
       {ASSISTANT_ENABLED && <McpImportChip />}
+      {onModel && <div className="model-tabs">
+        <span>Paint</span>
+        <button onClick={onModel} disabled={busy || isDirty}
+          title={isDirty ? 'Save paint changes and open the copy first' : 'Edit the saved skin'}>Model</button>
+      </div>}
       {showPosePicker && (
         <label className="skin-creator-pose-select">
           <span>Pose</span>

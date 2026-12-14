@@ -55,14 +55,18 @@ def _wl(wins, losses):
     }
 
 
-def _fetch_rows(conn, user_codes, my_char=None, start=None, end=None):
+def _fetch_rows(conn, user_codes, my_char=None, start=None, end=None,
+                opp_char=None, opponent=None, stage=None):
     """One row per (game, opponent) for the user's 2p vanilla singles vs
     humans, oldest first. Drives from idx_gp_code via CROSS JOIN — never
     let SQLite plan this from the games table (83s vs 0.2s on 20k games).
 
     start/end are inclusive YYYY-MM-DD day bounds, compared as string
     prefixes of start_at — the same local-date idiom as the browser's
-    month filter (indexer._build_filter)."""
+    month filter (indexer._build_filter). opp_char (external id), opponent
+    (part of a connect code or name, as the browser matches it) and stage
+    narrow further; the Stats tab sends none of them, the user's own AI may
+    (tracker/mcp/data_tools.py)."""
     codes = [c.upper() for c in user_codes if c]
     if not codes:
         return []
@@ -86,6 +90,15 @@ def _fetch_rows(conn, user_codes, my_char=None, start=None, end=None):
     if end:
         where.append("substr(g.start_at, 1, 10) <= ?")
         params.append(end)
+    if opp_char is not None:
+        where.append("op.character = ?")
+        params.append(opp_char)
+    if opponent:
+        where.append("(op.code LIKE ? OR op.name LIKE ?)")
+        params.extend([f"%{opponent.upper()}%", f"%{opponent}%"])
+    if stage is not None:
+        where.append("g.stage = ?")
+        params.append(stage)
     rows = conn.execute(
         f"""SELECT g.id, g.start_at, g.stage, g.duration_s, g.end_method,
                    g.lras_initiator, g.placements, g.final_state,
@@ -108,8 +121,10 @@ def _fetch_rows(conn, user_codes, my_char=None, start=None, end=None):
     return out
 
 
-def compute_stats(conn, user_codes, my_char=None, start=None, end=None):
-    rows = _fetch_rows(conn, user_codes, my_char=my_char, start=start, end=end)
+def compute_stats(conn, user_codes, my_char=None, start=None, end=None,
+                  opp_char=None, opponent=None, stage=None):
+    rows = _fetch_rows(conn, user_codes, my_char=my_char, start=start, end=end,
+                       opp_char=opp_char, opponent=opponent, stage=stage)
 
     overview = {"games": len(rows), "playtime_s": 0.0,
                 "first_at": None, "last_at": None}

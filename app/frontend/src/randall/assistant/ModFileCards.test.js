@@ -169,3 +169,18 @@ test('a retexture saved when its turn ended says saved or updated, and shows its
   assert.match(failed, /role="alert"[\s\S]*Not saved to your vault: the vault could not be written/)
   assert.doesNotMatch(failed, /Saved to your vault|added to vault|Tell Randall what to try instead/)
 })
+
+// Issue 110: a repeated step stored with the tool journal's summary for its result ("1 item(s)" for its files).
+test('files that are not a list draw nothing instead of throwing', () => {
+  assert.doesNotThrow(() => render({ name: 'skin_lab', status: 'done', result: { files: '1 item(s)', note: 'Applied' } }))
+  const html = renderToStaticMarkup(React.createElement(module.exports.ModFileCards, { files: '1 item(s)' }))
+  assert.equal(html, '<div class="assistant-mod-files"></div>')
+})
+
+test('an attached file that no longer exists is named, without a picture or a download', () => {
+  const html = renderToStaticMarkup(React.createElement(module.exports.ModFileCards,
+    { files: [{ ...file, missing: true }, null] }))
+  assert.match(html, /Material.png/)
+  assert.match(html, /No longer available/)
+  assert.doesNotMatch(html, /<img|Download file/)
+})

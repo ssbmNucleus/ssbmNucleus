@@ -2,6 +2,53 @@
 
 All notable changes to SSBM Nucleus are documented here.
 
+## 0.11.0 — 2026-12-13
+
+- **Tracker → Combo Video** edits clips from Slippi replays on a timeline. Trim by frame, add music or fades, save the project, and export with Watch Lite or Slippi playback Dolphin.
+- **Nucleus Unlocked** now runs on Apple silicon Macs with macOS 15 or later. Open **Games** to install or update to client 0.2.0 on Windows, Linux or Mac.
+- **Tracker → AI** lets you ask Randall about your replays. Link Patreon and ask a question like “How often do I win after losing the first stock?”
+
+- **Vault → Edit Textures** now lets you **Save over this skin** with one backup and **Undo last save**. It keeps the name, slot, order and sound pack. **Save as new skin** remains the default.
+
+- **Vault → Characters → Custom Characters** now has a pencil for editing moves in Character Creator. Review damage, angle, knockback, size and offset changes, save with one automatic backup and Undo, or keep a separate copy. Share the fighter, portraits and stock icons in one ZIP, or use the fighter in projects and ISO builds.
+- **Vault → Characters** now has **Edit model** beside **Edit Textures**. Click a part on the model or in the list to hide, move, scale or swap it with a matching part from another skin of the same fighter. **Save as new skin** makes a copy with its own portrait and stock icon. Saving requires Blender from **Settings → Nucleus → AI → Model import tools**.
+- Exporting a project to **Nucleus Unlocked** leaves custom fighters out for now. **Add Unlocked Game** shows how many it skipped.
+- **Vault → Sound pack** lets one skin carry its own voice and effects into Add Unlocked Game, skin ZIPs and Vault backups. Nucleus-built ISOs ignore the attachment.
+
+- **Tracker** no longer retries replays its frame reader cannot read. Replays saved by Slippi 3.0 to 3.6 (mid-2020) are skipped up front, and any other replay the reader gives up on is tried once, then again only when the file or the reader changes. They stay in your replay list and in Combos; frame-based features (Watch Lite, deep stats, vault frames) skip them as before.
+- **Tracker → Combo Video** can record in-between frames for slow clips with **Real slow motion (Nucleus Unlocked)**. The per-clip option needs a recording-capable Windows client, the game camera, and a vanilla look. If recording falls back to Dolphin, the clip shows why.
+- **Add Unlocked Game** keeps retail costume replacements in their original color slots and skips removed colors on character select. Zelda and Sheik share the same removed colors. Online opponents see the retail costume for the chosen slot.
+
+- **Tracker → Combos** uses the defender's recovery to group follow-ups. Shield stun and throws can keep a sequence together, and a return to control or a counterattack can end it sooner. Use **Analyze now** to update older results.
+- **Tracker → Combos** opens with no damage minimum, so a short combo that takes a stock is listed. The four-move minimum stays.
+- In-game tests and previews (costume and stage checks, playable preview) no longer save a Slippi replay into your replay folder.
+- Updated the desktop runtime and WebSocket dependencies for security fixes.
+
+- **Tracker → Combos:** a long combo's moves no longer stop at the opponent's name. The list scrolls sideways inside its row with the mouse wheel, a drag, or a trackpad swipe, and a fade marks the side with more moves. Short combos look as before.
+- **Tracker → Replays → ▶ Watch** has a seek bar under the game. It shows the time played and the game's length. Click or drag it to jump, and Dolphin fast-forwards there. It appears when you watch one whole game without recording it.
+- **Tracker → Replays → ▶ MU** opens a start page with a playback speed choice on supported Nucleus Unlocked clients. Tracker remembers the last speed you picked.
+- **Unlocked → Games** now shows the built-in games and exported projects. Old disc cards and skins loaded directly from a disc disappear from their lists. Their files stay on disk. You can still play patches and bundles in Slippi Dolphin from the Vault.
+- Vault backups keep saved Combo Video projects and songs. Clip render history and previous render errors start fresh after a replacement restore.
+- Combo Video can reject a damaged replay through Tracker's replay guard before reading fighter positions.
+- **Unlocked** updates move packs from the old `TexturePacks` folder and keep their switches. The app can also recover missing packs from older installs still on disk.
+- The Slippi account menu in **Unlocked → Games** now finds Windows sign-ins from Slippi's Mainline Beta.
+- **Tracker → Lucky Stats → Events** finds nearby Melee tournaments on start.gg. Save your location, browse upcoming or recent events, and open singles or doubles brackets without linking an account.
+- **Tracker → Lucky Stats** now includes your start.gg placements, runs and replay links under **Me**. Open a tournament in **Events** to see its bracket and any matching Lucky Stats standings. Start.gg results and replays work without a Lucky Stats key.
+- **Tracker → Lucky Stats** shows player pictures in search, Compare, and standings. Open Fantasy contests link directly to the draft on Lucky Stats.
+- **Tracker → Lucky Stats → Region** opens your player's standings and highlights your row. Use **Show 50** to load more players, **View another region** to browse, and **Back to my region** to return.
+- **Use this folder** can reopen your library when Nucleus reports an identity mismatch at startup. Review the path, last-used date, Vault skin count, and project count before confirming. Nucleus keeps any scheduled move and refuses unfinished copies.
+- **Combo Video:** a clip's real render can use its own camera: a fixed framing of the game's camera (closer, around the action, higher, or to the side) or a move from one framing to another across the clip.
+- **Combo Video:** a clip's camera can be a **Path**: place keyframes along the clip (scrub, **Add keyframe**, set the camera) and the camera flies a smooth curve through all of them. Keyframes show on the clip and can be selected, dragged to another moment, changed or deleted. The preview plays the path and the real render uses the same one. Your own AI can set a path over MCP.
+- **Combo Video:** your own AI can now aim a **Path** camera well over MCP: it reads where the fighters and the stage are, can ask a keyframe to frame both fighters (or one) instead of giving numbers, can make the camera follow a fighter, gets a warning when a fighter leaves the picture or hides under the HUD, and can look at a quick wireframe preview without Dolphin. Hits now name their move and a kill its blast zone. The editor keeps such keyframes and shows the camera they give.
+- **Combo Video:** real renders of clips late in a game start on the frame you chose. They could start up to 7 frames late (about one frame per 18 seconds into the game). Clips already rendered record again once.
+- **Combo Video:** **Render this clip** and **Render for real** no longer fail with "Dolphin dump is missing frames" when Dolphin runs faster than the screen refreshes, and they record silently. A clip whose render failed stays marked **Failed** with the reason, also after a reload, until it renders or you dismiss it.
+- **AI:** a retexture where Randall repeated the same step no longer leaves the whole window blank (blue), and the AI tab no longer stays blank on such a chat afterwards. A chat saved damaged opens with a note at the top; a step that cannot be shown says so in its place, and if the whole chat cannot be shown the tab offers a new chat, deleting it, or opening another.
+- **Retexture a costume** recognizes Jigglypuff's stock bow, headband, flower and crown as parts you can recolor on their own.
+- **Combo Video:** **Add combo** opens the combo search in a dialog with a light preview of each result, so the editor keeps a larger preview. **Render this clip** records one clip in Dolphin and keeps the real footage with the project. **Render for real** reuses those clips. Vault skins and stage skins can be set for the project and for each clip.
+- **Adding characters or stages to a project:** when it fails, the message now gives the real reason (for example a full effect table). It used to show one note per character without a Classic, Adventure or All-Star ending image, which read as if those images were missing and blocked the add. They never were: the build uses another character's image for them.
+- **Your own AI:** fighter ports in the creation toolkit no longer stop at "the app has no vanilla Melee disc recorded". Nucleus now tells the toolkit where your vanilla disc is the first time it runs it. The `native_port` tool also says that Brawl and Ultimate fighters are read by `port` from the extracted disc, with no `read_source` step.
+- **Combo Video:** each clip has a **Speed** from 0.25× to 2× (slow motion repeats frames; a freeze on the last hit is never slowed), and can **End N frames after the last hit** (34 by default), one clip or **Apply to all clips**. **Impact effects** (Off, Subtle or Strong, for the project or one clip) add a zoom punch, a flash and a shake on a clip's biggest hits. **Sync hits to the beat** finds a song's beats when it is added and nudges each clip's speed between its hits so they land on beats. Speed and effects need no new Dolphin recording. Your own AI can do all of this over MCP and read each clip's hits and the song's beats.
+
 ## 0.10.1 — 2026-11-30
 
 - Removed **Your own client folder** from **Settings > Unlocked**. Games launched with Nucleus Unlocked always use the installed client.

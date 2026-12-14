@@ -3,7 +3,8 @@
 ``run`` spawns MexCLI and returns the CompletedProcess. ``run_json`` runs it and
 returns the JSON object it printed, taking the project's build lock for the
 commands that save the workspace. ``parse_json`` is the parsing on its own, for
-callers that spawn MexCLI themselves (stdin payloads, their own lock).
+callers that spawn MexCLI themselves (stdin payloads, their own lock). ``error_message`` is what a failed run
+tells the user.
 
 ``mexcli.project.MexManager`` keeps its own spawn: it runs the binary it was given,
 from the project folder, and raises MexManagerError on output it cannot parse.
@@ -68,6 +69,24 @@ def parse_json(stdout, *, first_brace=False):
         return json.loads(candidate)
     except json.JSONDecodeError:
         return {}
+
+
+# A workspace save notes on stderr each fighter whose ending movie or Classic / Adventure / All-Star image it had
+# to stand in for (m-ex MexFighterSinglePlayer.cs). Notes, never the reason a command failed.
+NOTE_PREFIX = '[single-player]'
+
+
+def error_message(result, default='Unknown error'):
+    """What went wrong in a failed MexCLI run, for the user: the ``error`` of the JSON it printed (stdout for a
+    handled error, stderr for one that reached Program.Main), else its stderr without the save's notes, else
+    stdout. A roster with many fighters lacking Classic images buried the real error (say, a full effect table)
+    under one note per image, and users read the notes as the reason (Discord bug #146)."""
+    for stream in (result.stdout, result.stderr):
+        error = parse_json(stream).get('error')
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+    rest = '\n'.join(line for line in (result.stderr or '').splitlines() if not line.startswith(NOTE_PREFIX))
+    return rest.strip() or (result.stdout or '').strip() or default
 
 
 def _target_project(args):

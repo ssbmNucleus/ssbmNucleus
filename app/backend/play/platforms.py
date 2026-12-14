@@ -11,8 +11,9 @@ Each platform has its own feed file and its own folder on the release server::
 
     https://releases.ssbmnucleus.net/client/windows/latest.json    platforms["windows-x86_64"]
     https://releases.ssbmnucleus.net/client/linux/latest.json      platforms["linux-x86_64"]
+    https://releases.ssbmnucleus.net/client/mac/latest.json        platforms["mac-arm64"]
 
-so one platform's client is published, versioned and withdrawn without touching the other's
+so one platform's client is published, versioned and withdrawn without touching the other
 feed, and a feed signed for one platform is refused by the other (its platform key is missing and
 its addresses are under the other folder). docs/dev/PLAY_CLIENT_FEED.md has the reasons.
 """
@@ -23,6 +24,8 @@ import re
 import sys
 from dataclasses import dataclass
 
+from core.gates import mac_play_error
+
 RELEASES_HOST = 'releases.ssbmnucleus.net'
 CLIENT_ROOT = '/client/'
 FEED_FILE = 'latest.json'
@@ -31,15 +34,15 @@ FEED_FILE = 'latest.json'
 @dataclass(frozen=True)
 class ClientPlatform:
     key: str                  # the feed's platforms key, and the sidecar's "platform" where it says one
-    label: str                # 'Windows', 'Linux': for sentences
+    label: str                # 'Windows', 'Linux', 'macOS': for sentences
     feed_dir: str             # the folder under /client/ on the release server
     package_suffix: str       # NucleusClient-<version>-<suffix>: the folder, the ZIP and the sidecar
     source_exe: str           # the Source Port program, started by this exact name
-    game_library: str         # the game library beside it
-    compat_exe: str           # the retired compatibility engine's name (None: this platform never had one)
+    game_library: str         # the package-relative path to the game library
     posix: bool               # POSIX paths and file modes (executable bits are set on install)
-    fighter_plugins: bool     # the game loads .mufighter plugins (the Linux build links none and loads none)
+    fighter_plugins: bool     # the game loads separately built .mufighter plugins
     sidecar_names_platform: bool   # the sidecar must say "platform": key (Windows sidecars predate the field)
+    resources: str = ''       # directory containing Sys and SysPlayback, relative to the package root
 
     @property
     def path_prefix(self) -> str:
@@ -66,15 +69,19 @@ class ClientPlatform:
 
 WINDOWS = ClientPlatform(key='windows-x86_64', label='Windows', feed_dir='windows', package_suffix='win64',
                          source_exe='melee_source.exe', game_library='melee_game.dll',
-                         compat_exe='melee_port.exe', posix=False, fighter_plugins=True,
+                         posix=False, fighter_plugins=True,
                          sidecar_names_platform=False)
 LINUX = ClientPlatform(key='linux-x86_64', label='Linux', feed_dir='linux', package_suffix='linux-x86_64',
                        source_exe='melee_source', game_library='melee_game.so',
-                       compat_exe=None, posix=True, fighter_plugins=False, sidecar_names_platform=True)
+                       posix=True, fighter_plugins=False, sidecar_names_platform=True)
+MAC = ClientPlatform(key='mac-arm64', label='macOS', feed_dir='mac', package_suffix='mac-arm64',
+                     source_exe='Nucleus.app/Contents/MacOS/melee_source',
+                     game_library='Nucleus.app/Contents/Resources/melee_game.so',
+                     posix=True, fighter_plugins=False, sidecar_names_platform=True,
+                     resources='Nucleus.app/Contents/Resources')
 
-ALL = (WINDOWS, LINUX)
-#: What a card says where there is no client (macOS today).
-UNSUPPORTED_MESSAGE = 'Nucleus Unlocked runs on Windows and Linux only for now.'
+ALL = (WINDOWS, LINUX, MAC)
+UNSUPPORTED_MESSAGE = 'Nucleus Unlocked runs on Windows, Linux, and Apple silicon Macs with macOS 15 or later.'
 DEFAULT_GLIBC = (2, 38)
 
 
@@ -113,16 +120,18 @@ def linux_glibc_error(minimum):
     return f'Nucleus Unlocked needs {requirement}. {have_text}.'
 
 
-def for_system(system) -> ClientPlatform:
-    """The client platform of a ``sys.platform`` value, or None where there is no client (macOS)."""
+def for_system(system, *, machine=None, mac_version=None) -> ClientPlatform | None:
+    """The client for this system. On Darwin, require native arm64 and macOS 15 or later."""
     if system == 'win32':
         return WINDOWS
     if isinstance(system, str) and system.startswith('linux'):
         return LINUX
+    if system == 'darwin' and mac_play_error(machine=machine, mac_version=mac_version) is None:
+        return MAC
     return None
 
 
-def by_key(key) -> ClientPlatform:
+def by_key(key) -> ClientPlatform | None:
     """The platform a feed key or a publisher's --platform names ('windows-x86_64', 'windows', 'linux'...)."""
     for platform in ALL:
         if key in (platform.key, platform.feed_dir, platform.label.lower()):
@@ -130,12 +139,11 @@ def by_key(key) -> ClientPlatform:
     return None
 
 
-def current() -> ClientPlatform:
+def current() -> ClientPlatform | None:
     """This computer's client platform, or None where Nucleus Unlocked does not run."""
     return for_system(sys.platform)
 
 
 def host() -> ClientPlatform:
-    """``current()``, or Windows where there is no client: the names code falls back on in a build that
-    never starts a game (Play is left out of macOS builds, and its routes say so before anything runs)."""
+    """``current()``, or default names for status readers on an unsupported host."""
     return current() or WINDOWS

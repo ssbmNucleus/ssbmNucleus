@@ -17,6 +17,14 @@ async function service() {
       setItem: (key, value) => fixture.storage.set(key, value),
       removeItem: key => fixture.storage.delete(key),
     };
+    fixture.session = new Map();
+    const sessionStorage = {
+      getItem: key => fixture.session.get(key) || null,
+      setItem: (key, value) => fixture.session.set(key, value),
+    };
+    const Date = class extends globalThis.Date {
+      static now() { return fixture.now ?? globalThis.Date.now() }
+    };
     const setTimeout = (callback, ms) => fixture.waits.push({ callback, ms });
   `
   return import(`data:text/javascript,${encodeURIComponent(source.replace(boundary, stub) + `\n// fixture ${fixtureId++}`)}`)
@@ -90,4 +98,84 @@ test('an eight-page cold history paints before all 4900ms of scheduled rate-limi
   }
   assert.equal((await pending).sets.length, 8)
   assert.equal(waited, 4900)
+})
+
+test('tournament discovery shares pending requests and caches each page for ten minutes', async () => {
+  const first = await service()
+  const query = { op: 'tournaments', countryCode: 'US', addrState: 'MD', when: 'upcoming', online: 'in-person', perPage: 25 }
+  const requests = []
+  first.fixture.now = 1_000_000
+  first.fixture.invoke = async (name, request) => {
+    assert.equal(name, 'startgg-proxy')
+    requests.push(request)
+    return { page: request.page, total_pages: 2, tournaments: [] }
+  }
+  const pending = first.fetchStartggTournaments(query, 1)
+  assert.equal(first.fetchStartggTournaments(query, 1), pending)
+  assert.equal((await pending).page, 1)
+  first.fixture.now += 700
+  assert.equal((await first.fetchStartggTournaments(query, 2)).page, 2)
+  assert.deepEqual(requests, [{ ...query, page: 1 }, { ...query, page: 2 }])
+  assert.equal(first.getCachedStartggTournaments({ ...query, addrState: 'VA' }, 1), null)
+  const reloaded = await service()
+  reloaded.fixture.storage = new Map(first.fixture.storage)
+  reloaded.fixture.now = 1_000_000 + 599_999
+  assert.equal((await reloaded.fetchStartggTournaments(query, 1)).page, 1)
+  assert.equal(reloaded.getCachedStartggTournaments(query, 2).page, 2)
+  assert.equal((await first.fetchStartggTournaments(query, 1)).page, 1)
+  reloaded.fixture.now += 1
+  assert.equal(reloaded.getCachedStartggTournaments(query, 1), null)
+  assert.equal(reloaded.getCachedStartggTournaments(query, 2).page, 2)
+  reloaded.fixture.invoke = first.fixture.invoke
+  assert.equal((await reloaded.fetchStartggTournaments(query, 1)).page, 1)
+  assert.equal(requests.length, 3)
+})
+
+test('event phases: exact proxy bodies, shared while in flight, cached for ten minutes', async () => {
+  const { fixture, fetchStartggEventPhases } = await service()
+  const requests = []
+  fixture.now = 5_000_000
+  fixture.invoke = async (name, body) => {
+    assert.equal(name, 'startgg-proxy')
+    requests.push(body)
+    return { event_id: 1766246, entrants: 66, phases: [{ id: 2470417, groups: [] }] }
+  }
+  const first = fetchStartggEventPhases(1766246)
+  assert.equal(fetchStartggEventPhases(1766246), first)
+  assert.equal((await first).entrants, 66)
+  fixture.now += 700
+  await fetchStartggEventPhases(1766246, { phaseId: 2470417, page: 2 })
+  assert.deepEqual(requests, [
+    { op: 'event-phases', eventId: 1766246 },
+    { op: 'event-phases', eventId: 1766246, phaseId: 2470417, page: 2 },
+  ])
+  fixture.now += 599_000
+  await fetchStartggEventPhases(1766246)
+  assert.equal(requests.length, 2)
+  fixture.now += 2_000
+  await fetchStartggEventPhases(1766246)
+  assert.equal(requests.length, 3)
+  fixture.invoke = async () => ({ error: 'event not found' })
+  fixture.now += 700
+  await assert.rejects(fetchStartggEventPhases(999))
+  assert.equal(fixture.session.has('nucleus.startgg.eventphases.999'), false)
+})
+
+test('bracket pages and phase lists share the polite request gap', async () => {
+  const { fixture, fetchStartggEventSets, fetchStartggEventPhases } = await service()
+  const requests = []
+  fixture.now = 9_000_000
+  fixture.invoke = async (_name, body) => {
+    requests.push(body.op)
+    return body.op === 'event-sets' ? { total_pages: 1, total: 0, sets: [{ id: 1 }] } : { phases: [] }
+  }
+  await fetchStartggEventSets(42, { phaseGroupIds: [7] })
+  const phases = fetchStartggEventPhases(42)
+  await tick()
+  assert.deepEqual(requests, ['event-sets'])
+  assert.equal(fixture.waits.length, 1)
+  assert.equal(fixture.waits[0].ms, 700)
+  fixture.waits.shift().callback()
+  await phases
+  assert.deepEqual(requests, ['event-sets', 'event-phases'])
 })

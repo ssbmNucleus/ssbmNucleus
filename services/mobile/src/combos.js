@@ -46,12 +46,11 @@ const PLAY_ALL = 100
 export const state = {
   filters: {
     kills: '', kind: '', myChar: '', oppChar: '', stage: '', opponent: '',
-    // Desktop opens on its highlight set, not the raw library: 4+ moves and
-    // 50%+ damage (CombosPage.jsx filter defaults). About a fifth of the
-    // corpus is 3-hit filler, so an unthresholded first screen is mostly
-    // noise and the two apps disagreed on what "Combos" even means. Both
-    // show as removable pills, so the full library is one tap away.
-    minDamage: '50', minMoves: '4', startPct: '',
+    // Same opening filter as desktop (CombosPage.jsx): 4+ moves and no
+    // damage minimum (owner, 2026-12-10; a damage floor hid low-damage kill
+    // combos). About a fifth of the corpus is 3-hit filler, so the move
+    // floor stays. It shows as a removable pill.
+    minDamage: '', minMoves: '4', startPct: '',
     // 'mine' (default): combos YOU performed. 'received': you getting
     // comboed. The detector indexes both directions; without this the tab
     // mixed them (desktop separates them too). Resolved server-side through

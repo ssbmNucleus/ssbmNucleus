@@ -395,14 +395,48 @@
   gap: 3px;
 }
 
-/* the move sequence as a chip chain: [Dair] → [Down B] → [Dair ×2] */
+/* the move sequence as a chip chain: [Dair] → [Down B] → [Dair ×2]
+   (ComboMoves.jsx). A chain too long for the row scrolls sideways inside this
+   box, scrollbar hidden; a fade marks each side that hides chips. A chain that
+   fits gets none of the is-* classes and looks as it always did. */
+@property --seq-fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --seq-fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .combo-seq {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.combo-seq-track {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
-  overflow: hidden;
+  width: max-content;
 }
+
+.combo-seq.is-scrollable {
+  cursor: grab;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--seq-fade-start),
+    #000 calc(100% - var(--seq-fade-end)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--seq-fade-start),
+    #000 calc(100% - var(--seq-fade-end)), transparent);
+  transition: --seq-fade-start var(--transition-fast), --seq-fade-end var(--transition-fast);
+}
+
+.combo-seq.is-clipped-start { --seq-fade-start: 28px; }
+.combo-seq.is-clipped-end { --seq-fade-end: 28px; }
+.combo-seq.is-dragging { cursor: grabbing; }
 
 .combo-move {
   flex: 0 0 auto;

@@ -7,7 +7,7 @@ app MCP are on in every package, stable included: `core/gates.py` no longer
 marks `assistant` `packaged_off`, `electron/main.js` no longer forces it off,
 and every build script builds its UI when `ship_guard.py gate assistant` passes.
 What follows was the contract the 0.9.0 preview packages ran under; the write
-paths and the coach below are still shut in every package, and the preview
+paths below are still shut in every package, and the preview
 opt-in still works for a build that holds the assistant back again. It exists
 so the switches are decided once, in `backend/core/gates.py`, instead of per
 call site — and so the person on the second PC can tell, from the log, which
@@ -43,7 +43,7 @@ round trip and the in-game check are tools: their findings come back as
 | `NUCLEUS_DELIVERY` | `0` | Delivering a finished change into the build someone boots (`randall/delivery/deliver.py`). Delivery rebuilds and **overwrites** that file. Closed means refused with a sentence, never a partial success that reads like one. |
 | `NUCLEUS_WISH_SUBMIT` | `0` | Sending a recorded wish to the developer. Wishes are still classified, recorded and counted **locally** — that backlog is the point. What is closed is anything leaving the machine, and anything *claiming* something left it. |
 
-`NUCLEUS_COMBO_VIDEO` stays `0`. `NUCLEUS_PLAY` defaults to `0` and opens when the packaged manifest names `play` in `releaseFeatures` or `previewFeatures`.
+Combo Video ships by default. `NUCLEUS_PLAY` defaults to `0` and opens when the packaged manifest names `play` in `releaseFeatures` or `previewFeatures`.
 
 > **The assistant's model-import tools have no gate.** The release policy
 > above, not a gate, governs what a model-generated save may claim.
@@ -53,7 +53,7 @@ round trip and the in-game check are tools: their findings come back as
 | Key | Value | What opens |
 |---|---|---|
 | `NUCLEUS_ASSISTANT` | `1` | The assistant chat and its vault tools (`/api/assistant/*`) and the app MCP (`/api/mcp`). Since 0.9.0 no package sets it: the backend default (on) applies |
-| `NUCLEUS_RANDALL` | `0` | Randall the Tracker coach / the Analyst tab (`/api/nucleome/coach/*`) stays OFF in every package (owner decision, 2026-10-04), and its code (`randall.coach`) is left out of them |
+| `NUCLEUS_RANDALL` | defaults on | Tracker's AI tab and coach routes ship in 0.11.0 with the AI runtime. The public source drop omits the coach. |
 
 On with no separate switch, because none was ever committed: the narrator
 reply, the existing approval-based any-mod download, the bounded search
@@ -102,15 +102,15 @@ At startup the backend logs one line, and a bug report carries it. For a build w
 
 ```
 Feature switches: NUCLEUS_ASSISTANT=1 \
-  NUCLEUS_RANDALL=0 NUCLEUS_BUILD_COMMIT=0 NUCLEUS_DELIVERY=0 NUCLEUS_WISH_SUBMIT=0 NUCLEUS_PLAY=0
+  NUCLEUS_RANDALL=1 NUCLEUS_BUILD_COMMIT=0 NUCLEUS_DELIVERY=0 NUCLEUS_WISH_SUBMIT=0 NUCLEUS_PLAY=0
 ```
 
 ### Play test builds
 
-Unlocked (gate `play`) ships in Windows stable packages starting with 0.10.0 and in Linux stable
-packages starting with 0.10.1. `PLAY_IN_STABLE`
-makes `build.bat` and `build-linux.sh` write `releaseFeatures=play`, and Electron opens `NUCLEUS_PLAY` from the
-packaged manifest. See [Play in stable builds](PLAY_CLIENT_FEED.md#play-in-stable-builds).
+Unlocked (gate `play`) ships in Windows stable packages starting with 0.10.0, in Linux stable
+packages starting with 0.10.1, and on native Apple silicon with macOS 15 or later. `PLAY_IN_STABLE`
+makes the platform build scripts write `releaseFeatures=play`, and Electron opens `NUCLEUS_PLAY`
+from the packaged manifest on supported systems. See [Play in stable builds](PLAY_CLIENT_FEED.md#play-in-stable-builds).
 To make a **local, unsigned test build**, use the same selector the assistant previews used.
 
 ```powershell

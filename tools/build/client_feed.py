@@ -26,12 +26,15 @@ with the ZIP and sidecar the client's tools/package_linux_release.py writes,
 and the unsigned feed goes to app/releases/client/linux/. The Linux program cannot read its own game
 library, so its print_info says ``"game_public_build": null``; this then reads the unpacked
 melee_game.so itself, as the app does, and refuses one that does not export ``mu_public_build``.
-Without ``--platform`` everything here is the Windows flow, unchanged.
+For the Apple silicon bundle and sidecar from the client's tools/build_mac_release.sh,
+pass ``--platform mac``. The unsigned feed goes to app/releases/client/mac/.
+The default platform is Windows.
 """
 import argparse
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -56,7 +59,7 @@ def _backend_feed():
 
 
 def client_platform(name=None):
-    """The app's platform record (play/platforms.py) for 'windows' or 'linux' (default: Windows)."""
+    """The app's client platform record (default: Windows)."""
     _backend_feed()
     from play import platforms
     platform = platforms.by_key(name or DEFAULT_PLATFORM)
@@ -103,14 +106,22 @@ def require_its_app(min_app_version: str, app_version: str = None) -> None:
 
 
 def build_feed(zip_path: Path, manifest_path: Path, *, min_app_version: str, notes: str = '',
-               base_url: str = None, pub_date: str = None, unpack_check: bool = True, platform=None) -> dict:
-    """The unsigned feed for one client release of `platform` ('windows', the default, or 'linux').
+               base_url: str = None, pub_date: str = None, unpack_check: bool = True, platform=None,
+               allow_adhoc: bool = False) -> dict:
+    """The unsigned feed for one client release of `platform` (Windows, Linux or macOS).
     Raises SystemExit with the reason when the ZIP and sidecar do not belong together or the app would
     refuse them."""
     feed_mod = _backend_feed()
     platform = client_platform(platform) if platform is None or isinstance(platform, str) else platform
     real_base = platform_base_url(platform)
     base_url = base_url or real_base
+    if allow_adhoc:
+        from urllib.parse import urlsplit
+        local = urlsplit(base_url)
+        if platform.feed_dir != 'mac' or (local.scheme, local.hostname) != ('http', feed_mod.LOOPBACK):
+            raise SystemExit('--allow-adhoc requires a Mac feed on http://127.0.0.1.')
+    if platform.feed_dir == 'mac' and not unpack_check:
+        raise SystemExit('Mac bundles require the unpack check. Run without --no-unpack-check.')
     zip_path, manifest_path = Path(zip_path), Path(manifest_path)
     if feed_mod.parse_version(min_app_version) is None:
         raise SystemExit(f'--min-app-version must be X.Y.Z, not {min_app_version!r}')
@@ -130,9 +141,8 @@ def build_feed(zip_path: Path, manifest_path: Path, *, min_app_version: str, not
         raise SystemExit(f'the files must be named {name}.zip and {name}.manifest.json '
                          f'(not {zip_path.name} and {manifest_path.name})')
     info = sidecar.get('print_info') if isinstance(sidecar.get('print_info'), dict) else {}
-    # Windows: the program says both. Linux: the program cannot read its library (null), so the unpacked
-    # library is read below, as the app does; false, or anything else, is never a release build.
-    library_unread = platform.posix and info.get('public_build') is True and info.get('game_public_build') is None
+    # Linux clients that cannot read their library report null. Verify the unpacked ELF below.
+    library_unread = platform.feed_dir == 'linux' and info.get('public_build') is True and info.get('game_public_build') is None
     if not library_unread and not all(info.get(field) is True for field in ('public_build', 'game_public_build')):
         raise SystemExit('the sidecar\'s print_info does not say public_build and game_public_build are true: '
                          'this is not a release build, and the app refuses to install it')
@@ -182,6 +192,9 @@ def build_feed(zip_path: Path, manifest_path: Path, *, min_app_version: str, not
         files = feed_mod.read_manifest(raw_manifest, offer)
         if unpack_check:
             feed_mod.extract(zip_path, work / 'unpacked', files)
+        if platform.feed_dir == 'mac' and not allow_adhoc:
+            bundle = work / 'unpacked' / Path(platform.source_exe).parents[2]
+            _verify_mac_release(bundle)
         if library_unread:
             from play import client
             if client.library_exports(work / 'unpacked' / platform.game_library, client.PUBLIC_BUILD_SYMBOL) is not True:
@@ -192,6 +205,26 @@ def build_feed(zip_path: Path, manifest_path: Path, *, min_app_version: str, not
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return feed
+
+
+def _verify_mac_release(bundle: Path):
+    if sys.platform != 'darwin':
+        raise SystemExit('Verify the Developer ID signature and notarization for a Mac feed on macOS.')
+    developer_id = ('anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+                    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists')
+    try:
+        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '--all-architectures',
+                        f'-R={developer_id}', str(bundle)],
+                       capture_output=True, text=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit('The Mac bundle needs a valid Developer ID Application signature.') from error
+    try:
+        result = subprocess.run(['/usr/sbin/spctl', '--assess', '--type', 'execute', '--verbose=4', str(bundle)],
+                                capture_output=True, text=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit('Gatekeeper could not verify notarization for the Mac bundle.') from error
+    if 'source=Notarized Developer ID' not in result.stderr.splitlines():
+        raise SystemExit('The Mac bundle needs verified Developer ID notarization.')
 
 
 def _stand_in_source(feed_mod, base: str, platform=None):
@@ -218,12 +251,15 @@ def release_command(zip_path: Path, manifest_path: Path, min_app_version: str, n
 
 
 def main(argv=None):
+    _backend_feed()
+    from play import platforms
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--zip', type=Path, required=True,
-                    help='NucleusClient-<version>-win64.zip (with --platform linux: ...-linux-x86_64.zip)')
+                    help='NucleusClient-<version>-<win64|linux-x86_64|mac-arm64>.zip')
     ap.add_argument('--manifest', type=Path, required=True,
-                    help='its sidecar, NucleusClient-<version>-win64.manifest.json (or ...-linux-x86_64.manifest.json)')
-    ap.add_argument('--platform', default=DEFAULT_PLATFORM, choices=('windows', 'linux'),
+                    help='the ZIP’s matching .manifest.json sidecar')
+    ap.add_argument('--platform', default=DEFAULT_PLATFORM, choices=tuple(p.feed_dir for p in platforms.ALL),
                     help='whose client this is: its feed, folder and package names (default: windows)')
     ap.add_argument('--min-app-version', required=True,
                     help='the oldest SSBM Nucleus that may install it (X.Y.Z): the app version this checkout '
@@ -234,18 +270,23 @@ def main(argv=None):
     ap.add_argument('--base-url', default=None,
                     help='default: https://releases.ssbmnucleus.net/client/<platform>')
     ap.add_argument('--no-unpack-check', action='store_true', help='skip unpacking the ZIP with the app\'s unpacker')
+    ap.add_argument('--allow-adhoc', action='store_true',
+                    help='allow an ad-hoc Mac bundle for a loopback test feed')
     args = ap.parse_args(argv)
     platform = client_platform(args.platform)
     args.out = args.out or platform_out_dir(platform)
     require_its_app(args.min_app_version)
     feed = build_feed(args.zip, args.manifest, min_app_version=args.min_app_version, notes=args.notes,
-                      base_url=args.base_url, unpack_check=not args.no_unpack_check, platform=platform)
+                      base_url=args.base_url, unpack_check=not args.no_unpack_check, platform=platform,
+                      allow_adhoc=args.allow_adhoc)
     args.out.mkdir(parents=True, exist_ok=True)
     unsigned = args.out / UNSIGNED_NAME
     unsigned.write_text(json.dumps(feed, indent=2) + '\n', encoding='utf-8')
     print(f'unsigned feed: {unsigned}')
     print(f'  version {feed["version"]}, needs SSBM Nucleus {feed["minAppVersion"]}+, '
           f'{platform.label} ZIP {feed["platforms"][platform.key]["size"] / 1e6:.1f} MB')
+    if args.allow_adhoc:
+        return 0
     print()
     print('Sign and stage it (no upload; prints the aws-cli commands in order):')
     print('  ' + release_command(args.zip, args.manifest, args.min_app_version, args.notes, True, platform))

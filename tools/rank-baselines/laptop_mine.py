@@ -6,7 +6,8 @@ from HF, mines them through analyzer_v2 (same folder), writes rows JSONL to
 meets the desktop/Modal lanes in the middle — overlap is harmless (identical
 rows), the reversed order just minimizes it.
 
-Run (from its folder, with analyzer_v2.py beside it):
+Copy app/backend/tracker/stats/analyzer.py beside this script as analyzer_v2.py.
+Run from that folder:
     py -3.12 laptop_mine.py
 
 Ship ./rows/*.jsonl back to the desktop's $MELEE_MINE_ROWS when done.

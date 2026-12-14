@@ -150,6 +150,15 @@ test('minted refs resolve before requesting raw bytes with the resolved window',
   assert.deepEqual(workers[0].message.options, { start: 100, end: 103 })
 })
 
+test('the video editor can load a frame window without computing conversions', async t => {
+  const { loadLiteClip, calls } = await setup(t)
+  const result = await loadLiteClip({ gameId: 8, start: 100, end: 103, includeConversions: false })
+  assert.deepEqual(result.bundle.conversions, {})
+  assert.equal(result.available, true)
+  assert.ok(calls.includes('/api/nucleome/lite/slp/8'))
+  assert.equal(calls.some(path => path.includes('/conversions/')), false)
+})
+
 test('a recovered ref with null bounds loads an uncapped whole game', async t => {
   const { loadLiteClip, workers } = await setup(t, { respond: u => u.pathname.endsWith('/resolve')
     ? json({ game_id: 8, start_frame: null, end_frame: null }) : null })

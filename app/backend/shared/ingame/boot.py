@@ -448,6 +448,12 @@ def _patch_dolphin_ini(user_dir, pipe_name, render_size=None, interactive=False)
         # live memory cards. Empty paths select this run's own User/GC defaults.
         upsert("Core", "MemcardAPath", "")
         upsert("Core", "MemcardBPath", "")
+        # The copied config carries the user's own replay folder (an absolute
+        # SlippiReplayDir) with saving on, so every harness match landed in
+        # their library; killed runs left thousands of cut-short files there
+        # for Tracker to scan (2026-12). A caller that wants recordings turns
+        # this back on with its own folder (devtools/netrig.py).
+        upsert("Core", "SlippiSaveReplays", "False")
         upsert("Display", "Fullscreen", "False")
         # The owned preview/capture targets a separate render surface. A copied
         # RenderToMain=True would put the game inside Dolphin's settings GUI.

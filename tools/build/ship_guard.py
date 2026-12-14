@@ -176,10 +176,12 @@ def gate_ships(name: str) -> bool:
     manifest for Randall's model import) ships exactly when the feature does; the build scripts ask
     `ship_guard.py gate assistant` before building the frontend, and
     mex_backend.spec and the frozen build smoke apply the same rule."""
+    gates = _gates_table()
+    if name == "randall" and (not gates._on_disk("randall.coach") or not gate_ships("assistant")):
+        return False
     wanted = {f.strip().lower() for f in os.environ.get("NUCLEUS_PREVIEW_FEATURES", "").split(",")}
     if name.lower() in wanted:
         return True
-    gates = _gates_table()
     gate = gates.GATES.get(name)
     if gate is None:
         raise SystemExit(f"ship_rules.json names an unknown gate: {name}")
@@ -197,8 +199,8 @@ def _gates_table():
 
 def gate_ships_in_stable(name: str) -> bool:
     """True when packaged_off gate `name` is opened in stable builds of this platform all
-    the same (gates.release_features: Play once PLAY_IN_STABLE is True, on Windows and
-    Linux build hosts). build.bat and build-linux.sh then write it into the packaged
+    the same (gates.release_features: Play on supported build hosts).
+    The platform build scripts write it into the packaged
     manifest as releaseFeatures, which electron/main.js reads."""
     return name.lower() in _gates_table().release_features()
 
@@ -212,7 +214,7 @@ def gate_ships_in_stable(name: str) -> bool:
 GATED_FRONTEND_CHUNKS = {
     "assistant": ("AssistantPanel",),
     "randall": ("CoachPage",),
-    "combo_video": ("ComboVideoPage",),
+    "combo_video": ("ComboVideoPage",),  # Required in every packaged renderer.
     "play": ("PlayApp",),
 }
 

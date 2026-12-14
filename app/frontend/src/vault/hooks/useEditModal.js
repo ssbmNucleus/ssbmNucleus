@@ -17,6 +17,7 @@ import { useRef, useState } from 'react'
 import { playSound } from '../../shared/audio/sounds'
 import { api } from '../../shared/transport/api'
 import { backendMediaUrl } from '../../shared/config/config.js'
+import { usePortraitRetake } from './usePortraitRetake.js'
 
 export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate, refreshCostumeData }) {
   const editSession = useRef(0)
@@ -32,8 +33,6 @@ export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate
   const [exporting, setExporting] = useState(false)
   const [generatingStock, setGeneratingStock] = useState(false)
   const [pendingGeneratedStock, setPendingGeneratedStock] = useState(null) // { dataUri, method }
-  const [generatingCsp, setGeneratingCsp] = useState(false)
-  const [pendingGeneratedCsp, setPendingGeneratedCsp] = useState(null) // { dataUri, poseName, pose? (a picked pose; null = default) }
   // The portrait the user just approved, kept on screen after the write so the
   // hero image never drops back to the pre-retake render. `stamp` is the
   // cache-buster stamped with it; any later image write bumps that and retires
@@ -52,6 +51,31 @@ export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate
   const patchItem = (patch) =>
     setEditingItem(prev => isCurrent() && prev ? { ...prev, data: { ...prev.data, ...patch } } : prev)
 
+  const {
+    generatingCsp, pendingGeneratedCsp, handleRetakeCsp, confirmGeneratedCsp,
+    discardGeneratedCsp, resetPortraitRetake,
+  } = usePortraitRetake({
+    request: (body) => api.post('/storage/costumes/generate-csp', {
+      character: editingItem.data.character, skinId: editingItem.data.id, ...body,
+    }),
+    onApplied: async (_data, dataUri) => {
+      const { character, id } = editingItem.data
+      const stamp = Date.now()
+      setAppliedCsp({ dataUri, stamp })
+      setLastImageUpdate(stamp)
+      patchItem({ has_csp: true })
+      await onRefresh()
+      if (refreshCostumeData && isCurrent()) {
+        try {
+          await refreshCostumeData(character, id, { refreshParent: false })
+        } catch (err) {
+          console.warn('Portrait saved, but re-reading the skin failed:', err)
+        }
+      }
+    },
+    isCurrent,
+  })
+
   // Refetch what the grids read (stage list + metadata) after a write.
   const refreshAfter = async (type) => {
     if (type === 'stage' && fetchStageVariants) await fetchStageVariants()
@@ -68,7 +92,7 @@ export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate
     setEditingItem(null)
     setEditName('')
     setPendingGeneratedStock(null)
-    setPendingGeneratedCsp(null)
+    resetPortraitRetake()
     setAppliedCsp(null)
   }
 
@@ -82,12 +106,11 @@ export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate
     setBusy(false)
     setDeleting(false)
     setGeneratingStock(false)
-    setGeneratingCsp(false)
     setShow3DViewer(false)
     setShowConfirmDialog(false)
     setConfirmDialogData(null)
     setPendingGeneratedStock(null)
-    setPendingGeneratedCsp(null)
+    resetPortraitRetake()
     setAppliedCsp(null)
     setShowEditModal(true)
   }
@@ -272,84 +295,6 @@ export function useEditModal({ onRefresh, fetchStageVariants, setLastImageUpdate
 
   const discardGeneratedStock = () => {
     setPendingGeneratedStock(null)
-    playSound('back')
-  }
-
-  // Re-render ("retake") the costume's character-select portrait with the
-  // headless renderer, using whichever pose is currently active (the default
-  // pose unless a custom-pose alternate is active). Nothing is written yet --
-  // the fresh render is held in pendingGeneratedCsp until confirm/discard.
-  // `pose` picks another pose instead: a name from the character's pose
-  // library, or null for the default pose. Keeping that render makes it the
-  // portrait the costume shows.
-  const handleRetakeCsp = async (pose) => {
-    if (!editingItem || editingItem.type !== 'costume') return
-    const picked = pose === null || typeof pose === 'string' // a click event is not a pose
-    setGeneratingCsp(true)
-    try {
-      const data = await api.post('/storage/costumes/generate-csp', {
-        character: editingItem.data.character,
-        skinId: editingItem.data.id,
-        ...(picked ? { poseName: pose } : {})
-      })
-      if (!isCurrent()) return
-      setPendingGeneratedCsp({ dataUri: data.dataUri, poseName: data.poseName, ...(picked ? { pose } : {}) })
-      playSound('boop')
-    } catch (err) {
-      if (!isCurrent()) return
-      playSound('error')
-      alert(`Portrait render error: ${err.message}`)
-    } finally {
-      if (isCurrent()) setGeneratingCsp(false)
-    }
-  }
-
-  // Write the previewed portrait for real (replaces the active portrait -- the
-  // original CSP, or the active pose alternate -- on the backend).
-  const confirmGeneratedCsp = async () => {
-    if (!editingItem || !pendingGeneratedCsp) return
-    const { character, id } = editingItem.data
-    const approved = pendingGeneratedCsp.dataUri
-    setGeneratingCsp(true)
-    try {
-      await api.post('/storage/costumes/generate-csp', {
-        character,
-        skinId: id,
-        apply: true,
-        imageData: approved,
-        // a picked pose is filed as that pose's portrait and shown from now on
-        ...('pose' in pendingGeneratedCsp ? { poseName: pendingGeneratedCsp.pose } : {})
-      })
-      // Swap the reveal for the approved render itself (one batched update, so
-      // the wipe lands on the new portrait instead of blinking through the old
-      // file) and keep it up while the vault re-reads underneath.
-      const stamp = Date.now()
-      setPendingGeneratedCsp(null)
-      setAppliedCsp({ dataUri: approved, stamp })
-      setLastImageUpdate(stamp)
-      patchItem({ has_csp: true })
-      await onRefresh()
-      // Re-read the skin: the hero <img> picks its file from has_hd_csp /
-      // hdCspUrl / alternateCsps, and a retake can mint an HD member this
-      // modal's snapshot has never seen.
-      if (refreshCostumeData) {
-        try {
-          await refreshCostumeData(character, id, { refreshParent: false })
-        } catch (err) {
-          console.warn('Portrait saved, but re-reading the skin failed:', err)
-        }
-      }
-      playSound('camera')
-    } catch (err) {
-      playSound('error')
-      alert(`Portrait save error: ${err.message}`)
-    } finally {
-      setGeneratingCsp(false)
-    }
-  }
-
-  const discardGeneratedCsp = () => {
-    setPendingGeneratedCsp(null)
     playSound('back')
   }
 

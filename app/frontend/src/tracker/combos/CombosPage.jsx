@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BACKEND_URL } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
 import { refreshJob, useJobEnd, useLatestJob } from '../../shared/jobs/useJobs'
@@ -11,6 +11,7 @@ import FilterSelect from '../../shared/ui/FilterSelect'
 import LiteButton from '../lib/LiteGate'
 import ShareLinkButton from '../share/ShareLinkButton'
 import ComboLibraryStatus from './ComboLibraryStatus'
+import ComboMoves from './ComboMoves'
 import { createComboPageRequest } from './comboPageRequest'
 import NumberedPager from '../../shared/ui/NumberedPager'
 import './CombosPage.css'
@@ -134,17 +135,7 @@ function ComboRow({ c, i, onWatch, onLite }) {
                     code={c.code} fallback={`P${c.port}`} />
       </div>
       <div className="combo-main">
-        <div className="combo-seq" title={seq}>
-          {(c.moves_list || []).map((m, k) => (
-            <Fragment key={k}>
-              {k > 0 && <span className="combo-seq-arrow">→</span>}
-              <span className="combo-move">
-                {moveName(m.move_id)}
-                {m.hits > 1 && <span className="combo-move-hits">×{m.hits}</span>}
-              </span>
-            </Fragment>
-          ))}
-        </div>
+        <ComboMoves moves={c.moves_list} title={seq} />
         <div className="combo-facts">
           <span className="combo-damage">{Math.round(c.damage)}%</span>
           <span className="combo-percents">
@@ -207,11 +198,12 @@ export default function CombosPage() {
   const [identity, setIdentity] = useState(null)
   const [facets, setFacets] = useState(null)
   const [status, setStatus] = useState(null) // {counts}
-  // Defaults match the public-link floor of four distinct moves, plus a
-  // browsing-only damage filter. Multi-hit attacks still count as one move.
+  // Defaults match the public-link floor of four distinct moves and set no
+  // damage minimum (owner, 2026-12-10): a damage floor hid low-damage kill
+  // combos. Multi-hit attacks still count as one move.
   const [filters, setFilters] = useState({
     mine: 'me', my_char: '', vs_char: '', stage: '', opponent: '',
-    min_moves: '4', min_damage: '50', start_pct: '', kind: '', kills: false,
+    min_moves: '4', min_damage: '', start_pct: '', kind: '', kills: false,
   })
   const [sort, setSort] = useState('recent')
   const [sortDir, setSortDir] = useState('desc')

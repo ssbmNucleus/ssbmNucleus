@@ -8,7 +8,6 @@ import { jobPercent } from '../../shared/jobs/jobOutcome'
 import { startShelfAdd } from '../../shared/jobs/shelfAdd'
 import { KIT_PATH_KEY, GCC_BIN_KEY } from './meleeUnlocked'
 import LeftOutMods from '../../play/LeftOutMods'
-import { appConfirm } from '../../shared/ui/appDialogs'
 import { downloadPatchFile } from '../../vault/patches/patchDownload'
 import { getProgressMessage } from '../../shared/ui/progressText';
 import ProgressPanel from '../../shared/ui/ProgressPanel';
@@ -40,7 +39,7 @@ const OPEN_PLAY_EVENT = 'nucleus:open-play';
 
 // playEnabled: Play is on in this build (App.jsx passes PLAY_ENABLED down through MexPanel; this
 // file does not import shared/config/features.js, so it also bundles without Vite's import.meta.env).
-const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, onReloadRoster, playEnabled = false }) => {
+const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, onReloadRoster, playEnabled = false, unlockedFighters = false }) => {
   const getDefaultName = () => {
     const now = new Date();
     const date = now.toISOString().slice(0, 10);
@@ -204,10 +203,10 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
     const fields = projectShelfFields({
       name: shelfName.trim() || filename.replace(/\.iso$/i, ''),
       description: shelfDescription.trim(),
-      kitPath: localStorage.getItem(KIT_PATH_KEY),
-      gccBin: localStorage.getItem(GCC_BIN_KEY),
+      kitPath: unlockedFighters ? localStorage.getItem(KIT_PATH_KEY) : undefined,
+      gccBin: unlockedFighters ? localStorage.getItem(GCC_BIN_KEY) : undefined,
     });
-    startStep(next, () => startShelfAdd(fields, { cover: shelfCover, post: api.post, confirm: appConfirm }),
+    startStep(next, () => startShelfAdd(fields, { cover: shelfCover, post: api.post }),
       'Failed to add the project to your Unlocked shelf');
   };
 
@@ -411,6 +410,7 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
             <>
             <LargeRosterWarning fighters={fighters} status={fightersStatus} showUnknown onRetry={onReloadRoster} />
             <ExportHome
+              unlockedFighters={unlockedFighters}
               name={baseName}
               setName={setBaseName}
               recommendedCompression={recommendedCompression}
