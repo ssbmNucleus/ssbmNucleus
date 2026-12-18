@@ -109,6 +109,9 @@ if not exist "%VENV_PYTHON%" (
     exit /b 1
 )
 
+"%VENV_PYTHON%" "%~dp0generate_extra_types.py" --check
+if errorlevel 1 exit /b 1
+
 REM Refuse stale interpreters and stale node_modules before freezing anything.
 "%VENV_PYTHON%" "%~dp0check_build_runtimes.py" --report "%PROJECT_ROOT%\build\runtime-preflight.json"
 if errorlevel 1 exit /b 1
@@ -308,8 +311,6 @@ if not exist "%PROJECT_ROOT%\frontend" (
     exit /b 1
 )
 cd /d "%PROJECT_ROOT%\frontend"
-"%VENV_PYTHON%" "%~dp0generate_extra_types.py"
-if errorlevel 1 exit /b 1
 call npm run build
 if %errorlevel% neq 0 (
     echo ERROR: Frontend build failed

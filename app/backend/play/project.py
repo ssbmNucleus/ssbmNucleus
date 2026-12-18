@@ -21,6 +21,7 @@ from core.state import get_current_project_path, mexcli_lock
 import mexcli.commands
 from play import adding, client, launch, managed, session_settings, shelf
 from projects.install import melee_unlocked, mod_sources, pristine_base, unlocked_project
+from projects.install.fighter_series import RETAIL_EMBLEMS, SMASH_BROS
 
 logger = logging.getLogger(__name__)
 CATALOG_DIR = 'CosmeticMods'    # relative to --settings-path, per the client contract
@@ -426,6 +427,10 @@ def _fighter_roster(fighter, destination, work, left_out):
     with zipfile.ZipFile(package) as archive:
         _copy_fighter_files(archive, destination, budget)
         data = json.loads((destination / 'fighter.json').read_text(encoding='utf-8-sig'))
+        # Loose rosters don't ship the project's series table, PNGs or models.
+        if data.get('seriesID', SMASH_BROS) not in RETAIL_EMBLEMS:
+            data['seriesID'] = SMASH_BROS
+            (destination / 'fighter.json').write_text(json.dumps(data), encoding='utf-8')
         installed = fighter['row']
         data_files = data.get('files') or {}
         if data_files.get('fighterDataPath') != fighter['dat']:

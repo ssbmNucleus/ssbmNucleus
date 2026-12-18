@@ -26,6 +26,7 @@ from pathlib import Path
 import modal
 
 ANALYZER = Path(__file__).resolve().parents[2] / "app/backend/tracker/stats/analyzer.py"
+GAME_TRACE = ANALYZER.parents[1] / "store/game_trace.py"
 
 HF_API = "https://huggingface.co/api/datasets/erickfm/melee-ranked-replays/tree/main/"
 HF_DL = "https://huggingface.co/datasets/erickfm/melee-ranked-replays/resolve/main/"
@@ -43,6 +44,9 @@ image = (
     .pip_install("peppi-py", "huggingface_hub", "hf_transfer")
     .env({"HF_HUB_ENABLE_HF_TRANSFER": "1"})
     .add_local_file(str(ANALYZER), "/root/analyzer_v2.py")
+    # the analyzer reads one row per frame through settled_rows (rollback
+    # re-recordings); /root/tracker/store is a namespace package there
+    .add_local_file(str(GAME_TRACE), "/root/tracker/store/game_trace.py")
 )
 
 rows_vol = modal.Volume.from_name("melee-mine-rows", create_if_missing=True)

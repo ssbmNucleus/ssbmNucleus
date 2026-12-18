@@ -1,6 +1,7 @@
 from tests.paths import BACKEND
 import io
 import json
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -412,15 +413,118 @@ def test_replace_series_icon_and_activate(client):
     assert res.get_json()['custom_series']['active'] is True
 
 
+TRIANGLE = b'v -2 -2 0\nv 0 2 0\nv 2 -2 0\nf 1// 2// 3//\n'
+
+
+def _project_model(proj, sid=17):
+    series = proj / 'data' / 'series.json'
+    rows = json.loads(series.read_text(encoding='utf-8'))
+    rows[sid].update(icon='series\\icon_017', model='series\\emblem_014')
+    series.write_text(json.dumps(rows))
+    (proj / 'assets/series/icon_017.png').write_bytes(_png_bytes())
+    (proj / 'assets/series/emblem_014.obj').write_bytes(TRIANGLE)
+
+
 def test_resolve_install_series_matches_by_name(client, tmp_path):
     # target project already has the series -> reuse its index, no CLI call
     proj = _make_scan_project(tmp_path)
+    _project_model(proj)
     (client.char_dir / 'series_icon.png').write_bytes(_png_bytes(size=(80, 64)))
     entry = {'series_id': 19, 'custom_series': {'name': 'Street Fighter', 'active': True}}
     sid, warnings = cc_install._resolve_install_series(
         entry, client.char_dir, proj / 'project.mexproj', 'mexcli-not-needed')
     assert sid == 17
     assert warnings == []
+
+
+@pytest.mark.parametrize('saved_model', [True, False])
+def test_preview_iso_uses_only_a_complete_scanned_series(client, tmp_path, monkeypatch, saved_model):
+    from projects.install import test_build
+
+    source = _make_scan_project(tmp_path)
+    _project_model(source)
+    cs = cc_scan._extract_custom_series(source, 17, client.char_dir)
+    metadata = cc_catalog._read_metadata()
+    cc_catalog._find_entry(metadata, client.slug)['custom_series'] = cs
+    cc_catalog._write_metadata(metadata)
+    project = tmp_path / 'test_iso'
+    project.mkdir()
+    target = _make_scan_project(project, extra_series=())
+    proj = target / 'project.mexproj'
+
+    def add_series(args, **kwargs):
+        assert args[1] == 'add-series'
+        assert Path(args[-1]).read_bytes() == TRIANGLE
+        (target / 'data/series.json').write_bytes((source / 'data/series.json').read_bytes())
+        _project_model(target)
+        if not saved_model:
+            (target / 'assets/series/emblem_014.obj').unlink()
+        return subprocess.CompletedProcess(args, 0, '{"success":true,"seriesId":17}', '')
+
+    installed = []
+
+    class Mex:
+        def _run_command(self, verb, path, package):
+            assert verb == 'add-fighter'
+            with zipfile.ZipFile(package) as zf:
+                installed.append(json.loads(zf.read('fighter.json'))['seriesID'])
+            return {'name': 'Testo'}
+
+    monkeypatch.setattr(test_build, 'CUSTOM_CHARACTERS_PATH', client.char_dir.parent)
+    monkeypatch.setattr(test_build, 'create_temp_project', lambda *a, **kw: (target, proj))
+    monkeypatch.setattr(test_build, 'MexManager', lambda *a: Mex())
+    monkeypatch.setattr(test_build, 'place_custom_fighter_icon', lambda *a: {})
+    monkeypatch.setattr(test_build, '_export', lambda *a: None)
+    monkeypatch.setattr(subprocess, 'run', add_series)
+    test_build.build_custom_character_iso('base.iso', client.slug, 'test.iso')
+    assert installed == [17 if saved_model else 11]
+
+
+@pytest.mark.parametrize('model', [None, b'', b'no geometry', TRIANGLE])
+def test_uploaded_emblem_never_installs_just_the_icon(client, tmp_path, monkeypatch, model):
+    # Start at an in-range donor ID. A failed add-series must override it too.
+    proj = _make_scan_project(tmp_path, extra_series=())
+    result = client.post(f'/api/mex/custom-characters/{client.slug}/replace-series-icon', data={
+        'file': (io.BytesIO(_png_bytes()), 'emblem.png'),
+    })
+    assert result.get_json()['custom_series']['active']
+    if model is not None:
+        (client.char_dir / 'series_emblem.obj').write_bytes(model)
+
+    calls = []
+
+    def add_series(args, **kwargs):
+        calls.append(args)
+        # MexCLI accepts a PNG alone. Simulate refusal of a supplied model.
+        if len(args) == 6:
+            return subprocess.CompletedProcess(args, 1, '', 'model refused')
+        return subprocess.CompletedProcess(args, 0, '{"success":true,"seriesId":17}', '')
+
+    monkeypatch.setattr(subprocess, 'run', add_series)
+    pre = cc_install._prepare_fighter_for_batch(client.slug, proj / 'project.mexproj', 'mexcli')
+    try:
+        with zipfile.ZipFile(pre['manifest']['zip']) as package:
+            assert json.loads(package.read('fighter.json'))['seriesID'] == 11
+        assert pre['warnings']
+        assert len(calls) == int(model == TRIANGLE)
+        if calls:
+            assert Path(calls[0][-1]).read_bytes() == TRIANGLE
+        with zipfile.ZipFile(client.char_dir / 'fighter.zip') as original:
+            assert json.loads(original.read('fighter.json'))['seriesID'] == 2
+    finally:
+        if pre['temp_zip']:
+            pre['temp_zip'].unlink()
+
+
+@pytest.mark.parametrize('by_name', [True, False])
+def test_incomplete_existing_series_is_not_reused(client, tmp_path, by_name):
+    proj = _make_scan_project(tmp_path)
+    entry = {'series_id': 17}
+    if by_name:
+        entry['custom_series'] = cc_scan._extract_custom_series(proj, 17, client.char_dir)
+    sid, warnings = cc_install._resolve_install_series(
+        entry, client.char_dir, proj / 'project.mexproj', 'mexcli-not-needed')
+    assert sid == 11 and warnings
 
 
 def test_resolve_install_series_clamps_dangling_id(client, tmp_path):
@@ -432,7 +536,8 @@ def test_resolve_install_series_clamps_dangling_id(client, tmp_path):
     assert sid == 11
     assert warnings
 
-    # in-range vanilla id is left untouched
+    # A complete vanilla series is left untouched.
+    _project_model(proj, 2)
     entry = {'series_id': 2}
     sid, warnings = cc_install._resolve_install_series(
         entry, client.char_dir, proj / 'project.mexproj', 'mexcli-not-needed')

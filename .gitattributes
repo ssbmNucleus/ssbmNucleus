@@ -3,6 +3,7 @@
 # (this is what broke tools/build/build-linux.sh on a Linux box, and it is
 # the same reason the vendored dotnet-install.sh could not be run from WSL).
 *.sh text eol=lf
+app/frontend/src/shared/data/extraTypes.generated.js text eol=lf
 
 # cmd.exe misparses LF-only batch files (it loses its place in the file and
 # reports errors like ". was unexpected at this time"), worst under code page

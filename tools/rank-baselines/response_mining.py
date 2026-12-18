@@ -66,6 +66,7 @@ def mine_game(args):
     mypct = me.leader.post.percent.to_pylist()[:n]
     mystk = me.leader.post.stocks.to_pylist()[:n]
     opct = opp.leader.post.percent.to_pylist()[:n]
+    ostk = opp.leader.post.stocks.to_pylist()[:n]
     mypos = me.leader.post.position.x.to_pylist()[:n]
     opos = opp.leader.post.position.x.to_pylist()[:n]
 
@@ -82,7 +83,9 @@ def mine_game(args):
                 end = min(act_f + HORIZON, n - 1)
                 swing = (opct[end] - opct[act_f]) - (mypct[end] - mypct[act_f])
                 died = mystk[end] < mystk[act_f]
-                if died: swing = -150
+                killed = ostk[end] < ostk[act_f]
+                # percent resets on a stock: price the stock, not the reset
+                if died or killed: swing = 150 * (killed - died)
                 events.append((opt, swing, died))
             f = e
         f += 1

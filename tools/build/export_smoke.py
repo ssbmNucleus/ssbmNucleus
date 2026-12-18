@@ -141,6 +141,10 @@ def find_vanilla_iso(explicit=None):
     env = os.environ.get('NUCLEUS_VANILLA_ISO')
     if env:
         candidates.append(Path(env))
+    selected = _first_iso(candidates)
+    if selected:
+        return selected
+    candidates = []
     # Worktrees share the validated input recorded by the normal checkout.
     from release_paths import vanilla_iso_records
     for record in vanilla_iso_records(REPO_ROOT):
@@ -148,7 +152,10 @@ def find_vanilla_iso(explicit=None):
             candidates.append(Path(json.loads(record.read_text(encoding='utf-8'))['path']))
         except (OSError, ValueError, KeyError, TypeError):
             pass
-    candidates += sorted(REPO_ROOT.glob('*.iso'))
+    return _first_iso(candidates + sorted(REPO_ROOT.glob('*.iso')))
+
+
+def _first_iso(candidates):
     for path in candidates:
         if path.is_file() and path.stat().st_size >= MIN_ISO_BYTES:
             return path

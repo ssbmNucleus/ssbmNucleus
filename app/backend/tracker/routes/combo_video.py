@@ -119,6 +119,8 @@ def list_replays():
     try:
         return jsonify(indexer.query_games(
             conn, user_codes=[], month=request.args.get("month") or None,
+            my_char=request.args.get("my_char", type=int), opp_char=request.args.get("opp_char", type=int),
+            stage=request.args.get("stage", type=int),
             limit=20, offset=max(0, request.args.get("offset", 0, type=int))))
     finally:
         conn.close()

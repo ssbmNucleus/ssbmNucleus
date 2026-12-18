@@ -3,6 +3,7 @@ import { BACKEND_URL } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { charName, stageName } from '../../shared/data/meleeNames'
+import { isOffline, portName } from './replayLabel'
 import GallerySelect from '../../shared/ui/GallerySelect'
 import { PremiumActionButton } from '../lib/LiteGate'
 import { WatchPlayback, stopWatch, useWatchJob, useWatchPlayback } from './WatchPlayback'
@@ -84,7 +85,8 @@ export default function WatchModsModal({ game, clip, onClose }) {
   }
 
   const anyPicked = Object.values(picks).some(Boolean) || Boolean(stagePick)
-  const humans = (options?.players || [])
+  const players = options?.players || []
+  const offline = isOffline(players)
   const stageMods = options?.stage_mods || []
 
   // Closing while the game plays ends the playback too — this popup IS its
@@ -133,14 +135,14 @@ export default function WatchModsModal({ game, clip, onClose }) {
                   />
                 </div>
               )}
-              {humans.map((p) => (
+              {players.map((p) => (
                 <div key={p.port} className="watchmods-player">
                   <img className="watchmods-stock" alt=""
                        src={`${API}/stock/${p.character}/${p.costume ?? 0}`} />
                   <div className="watchmods-who">
-                    <span className="watchmods-char">{charName(p.character)}</span>
+                    <span className="watchmods-char">{offline ? portName(p) : charName(p.character)}</span>
                     <span className="watchmods-name">
-                      {p.name || p.code || (p.type === 1 ? 'CPU' : `Port ${p.port}`)}
+                      {offline ? 'Offline' : p.name || p.code || (p.type === 1 ? 'CPU' : `Port ${p.port}`)}
                     </span>
                   </div>
                   {p.skins.length > 0 ? (

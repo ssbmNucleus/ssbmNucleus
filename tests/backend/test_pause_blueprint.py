@@ -55,7 +55,8 @@ def client(tmp_path, monkeypatch, open_project):
     files_dir.mkdir(parents=True)
     (project_dir / 'project.mexproj').write_text('', encoding='utf-8')
     if VANILLA_GMPAUSE.exists():
-        shutil.copy(str(VANILLA_GMPAUSE), str(files_dir / 'GmPause.usd'))
+        # Editable project files must not inherit the reference bank's read-only mode.
+        shutil.copyfile(str(VANILLA_GMPAUSE), str(files_dir / 'GmPause.usd'))
     open_project(project_dir / 'project.mexproj')
 
     # The vanilla textures the editor seeds from are derived from the user's

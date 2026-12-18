@@ -227,7 +227,7 @@ def get_custom_series_icon(slug):
 @custom_characters_bp.route('/api/mex/custom-characters/<slug>/replace-series-icon', methods=['POST'])
 def replace_series_icon(slug):
     """Upload a PNG as this character's franchise icon. Creates/activates a
-    custom series; at install it is added to the target project."""
+    custom series. Installation also requires a results model."""
     try:
         char_dir = CUSTOM_CHARACTERS_PATH / slug
         if not (char_dir / 'fighter.json').exists():

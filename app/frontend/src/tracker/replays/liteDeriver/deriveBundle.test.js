@@ -78,7 +78,7 @@ test('v5 shape, unrounded channels, compact player indices, and JSON arrays', ()
   for (const [key, source] of Object.entries(map)) assert.deepEqual(b.frames[key][0], [...p.ports[0].leader[source]], key)
   assert.deepEqual(b.frames.cat, [[1, 1], [0, 0]])
   assert.deepEqual(b.frames.form, [null, null])
-  assert.deepEqual(b.conversions, {})
+  assert.deepEqual(b.conversions, { 0: [], 1: [] })
   assert.deepEqual(JSON.parse(JSON.stringify(b)), b)
 })
 
@@ -218,7 +218,7 @@ test('direct derivation equals windowing, without mutating the source', () => {
   assert.deepEqual(windowBundle(clipped, -119, -118, 0), deriveBundle(p, { lo: 4, hi: 5 }))
 })
 
-test('windowBundle supports typed tracks and keeps overlapping sidecar conversions absolute', () => {
+test('windowBundle supports typed tracks and keeps overlapping conversions absolute', () => {
   const b = deriveBundle(parsed(6))
   b.frames.x[0] = Float32Array.from([0, 1, 2, 3, 4, 5])
   b.frames.lt[1] = null

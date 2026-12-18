@@ -29,7 +29,35 @@ Death causes are classified per stock (see `tracker/stats/analyzer.py`): `raw` (
 knockback of an onstage hit), `edgeguard` (final hit taken while offstage),
 `failed_recovery` (died offstage well after an onstage hit), `tech_chase`
 (died right after a knockdown), `sd` (died untouched for 4s+). Deaths carry
-their frame index (`f`) so own-replay deaths can be clip-linked.
+their frame index (`f`, frames since the replay's first frame, so the Slippi
+frame is `first + f`) so own-replay deaths can be clip-linked.
+
+**One row per frame.** A netplay replay records frames again on each
+rollback, and peppi hands back every recording as a row; only the last one
+is what happened. The analyzer reads one row per Slippi frame through
+`game_trace.settled_rows` (the same reader the trace's `settled()` view,
+`detect_conversions`, the item tracks and the Combo Video camera use). Before
+analyzer v5 it walked the raw rows: a stock lost inside a rollback could
+count twice (a real replay: 5 deaths for 1), a hit re-recorded counted its
+damage again, and minutes ran on rows, up to 26% long on rollback-heavy
+games, which pulled APM and every per-minute rate down. The packs shipped in
+`app/backend/tracker/baselines/` were mined before this fix from ranked
+netplay replays, so they carry that bias until the next re-churn
+(`tools/rank-baselines/NEXT_CHURN.md`); the player's own rows (v5) do not.
+
+**Situation swing.** Every situation event is `(option, dmg_swing, died)`:
+damage dealt minus damage taken over the next 3 seconds. A stock resets
+percent to 0, so across one the percent says nothing: a stock lost is -150, a
+stock taken +150, one each 0 (`analyzer._swing_outcome`). Before v5 only the
+stock lost was priced, and a stock taken read as the opponent's percent
+falling to 0, a large negative swing: the options that kill scored worst
+(Master Falcos' ledge roll vs Fox averaged -54). Each row carries
+`swing_rule` (`analyzer.SWING_RULE`, 2 now) and `build_packs_v2.py` writes
+the oldest rule among a table's rows into it. The shipped `situations.json`
+is rule 1, so the coach's `situation_table` leaves `avg_swing` out of tier
+tables until a re-churn brings one at the current rule; `freq_pct` and
+`death_pct` do not depend on the rule. The player's own mix
+(`my_situation_mix`) is always at the current rule.
 
 **Adding a situation miner** (the OOS/ledge/tech state machines in
 `tracker/stats/analyzer.py` are the pattern): verify action-state ids against the local
@@ -47,6 +75,17 @@ USER'S own replays per character — background job with progress
 (`/api/nucleome/deep/*`), rows in nucleome.db keyed by `ANALYZER_VERSION`,
 surfaced in the Stats page panel (character filter active) and the coach
 tools (`my_deep_stats`, `start_deep_analysis`, `my_situation_mix`).
+
+Bumping `ANALYZER_VERSION` makes every stored row stale. Rows of a character
+the player had already analysed re-mine on their own: `/deep/status` (the
+panel polls it when it opens) sees `coverage.stale` and starts the usual
+background `deep_stats` job for that character (`resume_after_update`, once
+per character per run; the panel shows its progress bar). Mining runs in
+the scan worker process: measured 2026-12-04 on a scratch index of 39 real
+replays, 0.24 s a game including job start-up, so ~12,000 games take ~47
+min, while a request-sized read on the serving process stayed at 1 ms
+median / 8 ms p99. It commits every 25 games, so a restart loses little.
+Characters never analysed still wait for the Analyze button.
 
 ## Pipeline (`tools/rank-baselines/`)
 

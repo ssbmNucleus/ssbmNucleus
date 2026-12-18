@@ -14,19 +14,25 @@ fixed-size-event walk slp_meta.read_final_stocks does — and pulls out:
     transformations (0x41), both declared from slp 3.18.0 (2024+) — older
     files just yield empty lists.
 
-Rollbacks: netplay replays re-emit events for rolled-back frames, so per spawn
-id the frame sequence can repeat or step backwards. We treat a re-emitted frame
-as authoritative (truncate the track back to it and continue), matching how the
-fighter frame parsers resolve rollbacks — last write wins.
+Rollbacks: netplay replays record a frame again on each rollback, with that
+frame's whole item block (Frame Start 0x3A .. Bookend). Only the LAST recording
+of a frame is what happened, so the walk keeps every recording's block and
+reads one per frame through game_trace.settled_rows, the shared reader the
+fighter arrays use. Patching tracks in place (the old way: rewind a spawn id's
+track to a re-emitted frame) kept items a rolled-back timeline spawned and the
+final one did not, and tails of items that died earlier after the rollback:
+phantom lasers in Watch Lite. Stage events settle the same way.
 
 Everything here mirrors read_final_stocks' defensive stance: any malformed,
 truncated, or still-being-written file returns empty structures, never raises.
 """
 import struct
 
+from ..store.game_trace import settled_rows
 from ..store.slp_meta import (HEADER, MAX_SLP_BYTES, RAW_START, SlpParseError,
                               _parse_payload_sizes)
 
+CMD_FRAME_START = 0x3A
 CMD_ITEM_UPDATE = 0x3B
 CMD_FOD_PLATFORM = 0x3F
 CMD_STADIUM_TRANSFORM = 0x41
@@ -47,6 +53,9 @@ _ITEM_MIN_SIZE = _ITEM_SPAWN_OFF + 4   # enough for everything through spawn id
 # file that "spawns" garbage every event must not balloon a library sync; a
 # real game is a few hundred tracks at most (an 18k-event laser game is ~1.5k).
 MAX_ITEM_TRACKS = 5000
+# Item records held before settling (every recording of every frame). A long
+# laser game is ~20k; this only bounds a garbage file's memory.
+MAX_ITEM_EVENTS = 2_000_000
 
 
 def _read_raw_block(path):
@@ -93,6 +102,12 @@ def _scan(path, sizes=None, want_items=True, want_stage=True):
     `sizes` may be a pre-parsed {cmd: payload_size} table (callers that
     already walked the header can pass it); the file's own table is
     authoritative when None.
+
+    Every recording of a frame is kept as a block (its Frame Start opens it;
+    a file without Frame Starts, never a real one with items, blocks by runs
+    of one frame id) and settled_rows picks the last block per frame, the
+    one the game settled on. Tracks are then built frame by frame from
+    those blocks only.
     """
     items = {}
     stage = {"fod": [], "stadium": []}
@@ -106,18 +121,30 @@ def _scan(path, sizes=None, want_items=True, want_stage=True):
     parse_items = (want_items and item_size is not None
                    and item_size >= _ITEM_MIN_SIZE)
     has_owner = parse_items and item_size >= _ITEM_OWNER_OFF + 1
-    fod_size = sizes.get(CMD_FOD_PLATFORM)
-    std_size = sizes.get(CMD_STADIUM_TRANSFORM)
 
-    # live[spawn_id] = the currently-open track dict for that spawn id.
-    # A track closes when its spawn id jumps (frame gap / rewind past its
-    # start / type change) — the id was recycled for a new item.
-    live = {}
-    n_tracks = 0
     unpack_i32 = struct.Struct(">i").unpack_from
     unpack_u16 = struct.Struct(">H").unpack_from
     unpack_u32 = struct.Struct(">I").unpack_from
     unpack_f32 = struct.Struct(">f").unpack_from
+
+    # blocks: [frame, item records, fod events, stadium events], one per
+    # RECORDING of a frame, in stream order. A stage event outside its
+    # frame's block (only in files without Frame Starts) is kept loose and
+    # settled last-wins per frame, the old way.
+    blocks = []
+    cur = None
+    n_events = 0
+    loose = [[], []]
+
+    def stage_list(frame, kind):
+        return cur[kind] if cur is not None and cur[0] == frame else loose[kind - 2]
+
+    def block(frame):
+        nonlocal cur
+        if cur is None or cur[0] != frame:
+            cur = [frame, [], [], []]
+            blocks.append(cur)
+        return cur
 
     try:
         while pos < end:
@@ -128,73 +155,83 @@ def _scan(path, sizes=None, want_items=True, want_stage=True):
             p = pos + 1
             if p + sz > end:
                 break   # truncated final event
-            if parse_items and cmd == CMD_ITEM_UPDATE:
-                frame = unpack_i32(data, p + _ITEM_FRAME_OFF)[0]
-                spawn = unpack_u32(data, p + _ITEM_SPAWN_OFF)[0]
-                typ = unpack_u16(data, p + _ITEM_TYPE_OFF)[0]
-                tr = live.get(spawn)
-                if tr is not None and (tr["type"] != typ
-                                       or frame < tr["start"]
-                                       or frame > tr["start"] + len(tr["x"])):
-                    # id recycled for a different item, or a frame gap: the
-                    # old item died off-camera. Close it; open a new life.
-                    tr = None
-                if tr is None:
-                    if n_tracks >= MAX_ITEM_TRACKS:
-                        pos += 1 + sz
-                        continue        # memory cap: ignore further new items
+            if cmd == CMD_FRAME_START and sz >= 4:
+                # a new recording of this frame, even one with no items: an
+                # item the rollback removed must not survive in the old block
+                cur = [unpack_i32(data, p)[0], [], [], []]
+                blocks.append(cur)
+            elif parse_items and cmd == CMD_ITEM_UPDATE:
+                if n_events < MAX_ITEM_EVENTS:
+                    n_events += 1
+                    facing = unpack_f32(data, p + _ITEM_FACING_OFF)[0]
                     owner = -1
                     if has_owner:
-                        owner = struct.unpack_from(
-                            ">b", data, p + _ITEM_OWNER_OFF)[0]
-                    tr = {"type": typ, "owner": owner, "start": frame,
-                          "x": [], "y": [], "dir": [], "state": []}
-                    live[spawn] = tr
-                    items.setdefault(spawn, []).append(tr)
-                    n_tracks += 1
-                idx = frame - tr["start"]
-                if idx < len(tr["x"]):
-                    # rollback re-emit: the new timeline is authoritative —
-                    # rewind the track to this frame and re-append.
-                    del tr["x"][idx:]
-                    del tr["y"][idx:]
-                    del tr["dir"][idx:]
-                    del tr["state"][idx:]
-                facing = unpack_f32(data, p + _ITEM_FACING_OFF)[0]
-                d = 1 if facing > 0 else (-1 if facing < 0 else 0)  # NaN -> 0
-                tr["x"].append(round(unpack_f32(data, p + _ITEM_XPOS_OFF)[0], 1))
-                tr["y"].append(round(unpack_f32(data, p + _ITEM_YPOS_OFF)[0], 1))
-                tr["dir"].append(d)
-                tr["state"].append(data[p + _ITEM_STATE_OFF])
+                        owner = struct.unpack_from(">b", data, p + _ITEM_OWNER_OFF)[0]
+                    block(unpack_i32(data, p + _ITEM_FRAME_OFF)[0])[1].append((
+                        unpack_u32(data, p + _ITEM_SPAWN_OFF)[0],
+                        unpack_u16(data, p + _ITEM_TYPE_OFF)[0],
+                        owner,
+                        round(unpack_f32(data, p + _ITEM_XPOS_OFF)[0], 1),
+                        round(unpack_f32(data, p + _ITEM_YPOS_OFF)[0], 1),
+                        1 if facing > 0 else (-1 if facing < 0 else 0),  # NaN -> 0
+                        data[p + _ITEM_STATE_OFF]))
             elif want_stage and cmd == CMD_FOD_PLATFORM and sz >= 9:
                 # payload: frame i32 @0, platform u8 @4 (0=right 1=left),
                 # height f32 @5 (spec offsets minus the command byte)
-                stage["fod"].append((unpack_i32(data, p)[0],
-                                     data[p + 4],
-                                     round(unpack_f32(data, p + 5)[0], 2)))
+                frame = unpack_i32(data, p)[0]
+                stage_list(frame, 2).append((frame, data[p + 4],
+                                             round(unpack_f32(data, p + 5)[0], 2)))
             elif want_stage and cmd == CMD_STADIUM_TRANSFORM and sz >= 8:
                 # payload: frame i32 @0, transformation event u16 @4,
                 # transformation id u16 @6
-                stage["stadium"].append((unpack_i32(data, p)[0],
-                                         unpack_u16(data, p + 4)[0],
-                                         unpack_u16(data, p + 6)[0]))
+                frame = unpack_i32(data, p)[0]
+                stage_list(frame, 3).append((frame, unpack_u16(data, p + 4)[0],
+                                             unpack_u16(data, p + 6)[0]))
             pos += 1 + sz
     except (struct.error, IndexError):
         pass    # keep whatever parsed cleanly before the corruption
 
-    # Rollbacks can re-emit stage events too: keep the LAST occurrence per
-    # (frame, platform) / per frame, in frame order, so consumers can replay
-    # the lists as a simple monotone timeline.
-    if stage["fod"]:
-        dedup = {}
-        for frame, plat, height in stage["fod"]:
-            dedup[(frame, plat)] = (frame, plat, height)
-        stage["fod"] = sorted(dedup.values())
-    if stage["stadium"]:
-        dedup = {}
-        for frame, ev, tid in stage["stadium"]:
-            dedup[frame] = (frame, ev, tid)
-        stage["stadium"] = sorted(dedup.values())
+    fod, stadium = {}, {}
+    for ev in loose[0]:
+        fod[(ev[0], ev[1])] = ev
+    for ev in loose[1]:
+        stadium[ev[0]] = ev
+    # stable: recordings of one frame keep their stream order, so the last
+    # block of a frame is still its last recording
+    blocks.sort(key=lambda b: b[0])
+    ids = [b[0] for b in blocks]
+    # live[spawn_id] = the open track for that spawn id. A track closes when
+    # its id skips a frame or changes type: the id was recycled.
+    live = {}
+    n_tracks = 0
+    for k, row in enumerate(settled_rows(ids)):
+        frame, recs, fod_evs, std_evs = blocks[row]
+        if frame != ids[0] + k:
+            continue                     # a frame missing from the stream
+        for spawn, typ, owner, x, y, d, st in recs:
+            tr = live.get(spawn)
+            if tr is not None and tr["start"] + len(tr["x"]) == frame + 1:
+                continue                 # the same spawn id twice in one frame
+            if tr is None or tr["type"] != typ or tr["start"] + len(tr["x"]) != frame:
+                if n_tracks >= MAX_ITEM_TRACKS:
+                    continue             # memory cap: ignore further new items
+                tr = {"type": typ, "owner": owner, "start": frame,
+                      "x": [], "y": [], "dir": [], "state": []}
+                live[spawn] = tr
+                items.setdefault(spawn, []).append(tr)
+                n_tracks += 1
+            tr["x"].append(x)
+            tr["y"].append(y)
+            tr["dir"].append(d)
+            tr["state"].append(st)
+        # last event per (frame, platform) / per frame, in frame order, so
+        # consumers replay the lists as a simple monotone timeline
+        for ev in fod_evs:
+            fod[(ev[0], ev[1])] = ev
+        for ev in std_evs:
+            stadium[ev[0]] = ev
+    stage["fod"] = sorted(fod.values())
+    stage["stadium"] = sorted(stadium.values())
     return items, stage
 
 

@@ -27,9 +27,10 @@ from flask import request, jsonify
 from core.config import CUSTOM_CHARACTERS_PATH, MEXCLI_PATH, PROJECT_ROOT, get_subprocess_args
 import mexcli.commands
 from core.state import get_current_project_path, reload_mex_manager, get_socketio, mexcli_lock
+from projects.install.fighter_series import resolve_install_series as _resolve_install_series
 from projects.install.mod_sources import record_fighters
 from vault.catalog.custom_characters import (
-    SERIES_NAMES, _active_csp_path_for_skin, _find_entry, _read_metadata, _rewrite_zip_fighter_json,
+    _active_csp_path_for_skin, _find_entry, _read_metadata, _rewrite_zip_fighter_json,
 )
 from vault.catalog.custom_character_skins import (
     _main_csp_filename, keep_skin_portrait, skin_install_portrait,
@@ -188,62 +189,6 @@ def _plan_batch_announcers(prepared):
     return port_owner, dupes
 
 
-def _resolve_install_series(entry, char_dir, project_path, mexcli_path):
-    """Work out what seriesID the fighter should use in the TARGET project.
-
-    Returns (series_id_or_None, warnings). None means "leave fighter.json
-    as-is". A custom series (extracted from the source build) is matched by
-    name in the target project or created there via `mexcli add-series`.
-    A dangling seriesID (points past the target's series list) falls back
-    to Smash Bros. so the install never references a missing series.
-    """
-    warnings = []
-    project_dir = Path(project_path).parent
-    series_json = project_dir / 'data' / 'series.json'
-    target_series = None
-    if series_json.exists():
-        try:
-            with open(series_json, 'r', encoding='utf-8') as f:
-                target_series = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            target_series = None
-    target_count = len(target_series) if target_series is not None else len(SERIES_NAMES)
-
-    cs = entry.get('custom_series')
-    icon = char_dir / 'series_icon.png'
-    if cs and cs.get('active') and icon.exists():
-        name = (cs.get('name') or '').strip() or f"Series {cs.get('source_id', '?')}"
-
-        if target_series is not None:
-            for i, s in enumerate(target_series):
-                if (s.get('name') or '').strip().lower() == name.lower():
-                    return i, warnings
-
-        cmd = [mexcli_path, 'add-series', str(project_path), name, str(icon)]
-        emblem = char_dir / 'series_emblem.obj'
-        if emblem.exists():
-            cmd.append(str(emblem))
-        logger.info(f"Creating series '{name}' in project: {' '.join(cmd)}")
-        with mexcli_lock:
-            result = subprocess.run(
-                cmd, capture_output=True, text=True,
-                cwd=str(PROJECT_ROOT), **get_subprocess_args()
-            )
-        if result.returncode == 0:
-            out = mexcli.commands.parse_json(result.stdout)
-            if 'seriesId' in out:
-                return out['seriesId'], warnings
-        warnings.append(f"Could not create series '{name}' in project; franchise icon skipped")
-        logger.warning(f"add-series failed: {result.stderr or result.stdout}")
-
-    # No (usable) custom series — make sure the fighter's seriesID isn't dangling
-    sid = entry.get('series_id', 0)
-    if isinstance(sid, int) and sid >= target_count:
-        warnings.append(f"Series {sid} does not exist in this project; defaulted to Smash Bros.")
-        return 11, warnings
-    return None, warnings
-
-
 @custom_characters_bp.route('/api/mex/custom-characters/install', methods=['POST'])
 def install_custom_character():
     """Install a custom character from the vault into the currently open project."""
@@ -281,7 +226,7 @@ def install_custom_character():
         # Custom franchise: re-create the series in the target project (or
         # match an existing one by name) and point the fighter at it
         series_id, series_warnings = _resolve_install_series(
-            entry, char_dir, project_path, mexcli_path)
+            entry, char_dir, project_path, mexcli_path, zip_path)
 
         # Fold costume edits back into the fighter zip: CSP/stock changes
         # live in the materialized per-costume zips (costumes/<stem>.zip),
@@ -455,7 +400,7 @@ def _prepare_fighter_for_batch(slug, project_path, mexcli_path):
 
     # Custom franchise: re-create/match the series in the target project. This is
     # the one piece that stays a separate (rare) save -- the zip carries the result.
-    series_id, series_warnings = _resolve_install_series(entry, char_dir, project_path, mexcli_path)
+    series_id, series_warnings = _resolve_install_series(entry, char_dir, project_path, mexcli_path, zip_path)
     warnings += series_warnings
 
     # Fold costume CSP/stock edits + color renames back into the fighter zip.

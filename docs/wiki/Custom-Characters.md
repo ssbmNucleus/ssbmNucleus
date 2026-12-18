@@ -59,6 +59,8 @@ Opening a custom character shows its costumes and support assets. From there you
 
 Installing a custom character adds it to the open MEX project's roster via m-ex: CSS slot, fighter data, sounds, and all. Removing it takes it back out.
 
+A custom franchise needs both an icon and a model for the results screen. Nucleus keeps both when you share a complete character export. Uploading a PNG changes only the icon. If the pair is incomplete, installing or testing the fighter uses the Smash Bros. emblem for both. Unlocked uses the Smash Bros. emblem for custom franchises because its roster only includes the standard series.
+
 Sound banks and announcer calls are handled automatically on install — imported characters reuse vanilla banks where possible and get a generic announcer call, so a reskin-type character does not bloat the build with duplicate audio.
 
 ### Large rosters and Slippi

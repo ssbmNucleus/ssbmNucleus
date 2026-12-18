@@ -117,7 +117,7 @@ test('raw is preferred, inflated before Worker, and rows survive structured clon
   assert.equal(clip.bundle.meta.n, 4);
   assert.equal(clip.firstFrame, -123);
   assert.deepEqual([...clip.rowFids], [-123, -122, -121, -122, -121, -120]);
-  assert.equal(clip.bundle.conversions, null);
+  assert.deepEqual(clip.bundle.conversions, { 0: [], 1: [] });
   assert.deepEqual(requests.map((r) => r.url).slice(1), ['local:slp']);
   assert.equal(workers[0].terminated, true);
 });
@@ -245,7 +245,7 @@ test('a late failure of an evicted request cannot evict its replacement', async 
   assert.equal(aReads, 2);
 });
 
-test('empty raw conversions engage the existing percent-delta overlay without changing its code', async (t) => {
+test('only a missing legacy list engages the percent heuristic, raw games show measured hits', async (t) => {
   const api = await freshApi(t, clipFetch({ slp: 'local:slp' }, []));
   const { bundle } = await api.fetchClip('hash');
   const overlaySource = fs.readFileSync(path.join(src, 'overlays.js'), 'utf8')
@@ -259,5 +259,10 @@ test('empty raw conversions engage the existing percent-delta overlay without ch
     fillText: (text) => texts.push(text),
   }, { get: (obj, key) => obj[key] || (() => {}) });
   paintOverlays(ctx, bundle, 2, 500, 400);
+  assert.ok(!texts.some((s) => s.includes('2 hits')), JSON.stringify(texts));
+  paintOverlays(ctx, { ...bundle, conversions: null }, 2, 500, 400);
   assert.ok(texts.some((s) => s.includes('2 hits')), JSON.stringify(texts));
+  texts.length = 0;
+  paintOverlays(ctx, deriveClip(replayBytes([-1, 0, 1, 0, 1, 2])).bundle, 2, 500, 400);
+  assert.ok(texts.some((s) => s.includes('3 hits · 24%')), JSON.stringify(texts));
 });

@@ -1,5 +1,6 @@
 """Generate the frontend Extras metadata from the backend registry."""
 
+import argparse
 import runpy
 from pathlib import Path
 import json
@@ -223,5 +224,19 @@ def render():
     return "\n".join(lines)
 
 
+def check():
+    if not OUTPUT.is_file() or OUTPUT.read_bytes() != render().encode('utf-8'):
+        raise ValueError('extraTypes.generated.js is stale or not LF. Run '
+                         'python tools/build/generate_extra_types.py and commit any changes')
+
+
 if __name__ == "__main__":
-    OUTPUT.write_text(render(), encoding="utf-8", newline="\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='fail on stale or non-LF output without writing')
+    if parser.parse_args().check:
+        try:
+            check()
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        OUTPUT.write_text(render(), encoding="utf-8", newline="\n")

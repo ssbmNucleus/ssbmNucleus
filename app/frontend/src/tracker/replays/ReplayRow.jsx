@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { BACKEND_URL } from '../../shared/config/config'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { charName, stageName, formatDuration, formatDate, slippiProfileUrl, openSlippiProfile } from '../../shared/data/meleeNames'
+import { isOffline, portName } from './replayLabel'
 import LiteButton from '../lib/LiteGate'
 import ShareLinkButton from '../share/ShareLinkButton'
 import { Randall } from '../../shared/ui/Sprites'
@@ -98,6 +99,7 @@ function PlayerSide({ player, rank, side, stocks }) {
 // `instant` skips the staggered entrance (page swaps within a month).
 export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instant, selected, onSelect, muReplay = null, onMuWatch }) {
   const checkingMu = muReplay?.checkingPath != null && muReplay.checkingPath === g.path
+  const offline = isOffline(g.players)
   const me = g.players.find((p) => p.port === g.user_port)
   const opps = g.players.filter((p) => p.port !== g.user_port)
   const gs = stocks[g.id] || {}
@@ -140,18 +142,19 @@ export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instan
               <span key={p.port}>
                 {idx > 0 && <span className="replay-vs"> vs </span>}
                 <StockIcon player={p} />
-                {charName(p.character)}
+                {offline ? portName(p) : charName(p.character)}
               </span>
             ))}
           </span>
           <span className="replay-opponent">
-            {opps.map((p) => p.name || p.code || (p.type === 1 ? 'CPU' : 'Player')).join(', ')}
+            {offline ? 'Offline · No connect codes' : opps.map((p) => p.name || p.code || (p.type === 1 ? 'CPU' : 'Player')).join(', ')}
           </span>
         </div>
       )}
       <span className="replay-stage">
-        <img className="replay-stage-icon" src={`${API}/stage-icon/${g.stage}`} alt={stageName(g.stage)} loading="lazy"
+        <img className="replay-stage-icon" src={`${API}/stage-icon/${g.stage}`} alt="" loading="lazy"
              onError={(e) => { e.target.style.display = 'none' }} />
+        {stageName(g.stage)}
       </span>
       <span className="replay-when">{formatDate(g.start_at)}</span>
       <span className="replay-duration">{formatDuration(g.duration_s)}</span>

@@ -21,6 +21,8 @@ from tracker.video import interactions, viz_export
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
+    # the sidecar parse runs in the scan worker; inline here, so the stubs hold
+    monkeypatch.setenv("NUCLEUS_SCAN_INPROC", "1")
     monkeypatch.setattr(indexer, "DB_PATH", tmp_path / f"conv-share-{uuid.uuid4().hex}.db")
     monkeypatch.setattr(vault_client, "_call", lambda *a, **kw: pytest.fail("unexpected network"))
     monkeypatch.setattr(vault_client, "_put", lambda *a, **kw: pytest.fail("unexpected PUT"))

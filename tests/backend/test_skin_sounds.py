@@ -73,7 +73,7 @@ def test_replace_compare_and_remove(editor, vault):
     (b'bad', 'broken.zip', 'Could not read'),
     (b'bad', 'broken.ssm', 'Unreadable'),
     (package(**{'first.ssm': bank(), 'second.ssm': bank()}), 'two.zip', 'exactly one'),
-])
+], ids=['wrong-bank', 'stereo', 'too-large', 'bad-rate', 'invalid-zip', 'invalid-ssm', 'multiple-banks'])
 def test_refusal_keeps_existing_pack(editor, vault, data, name, reason):
     assert upload(editor, bank()).status_code == 200
     path = vault.path('Ness', 'skin.zip')

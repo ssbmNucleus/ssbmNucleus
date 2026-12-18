@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../shared/transport/api'
-import { charName, stageName } from '../../shared/data/meleeNames'
+import MatchFilters from '../replays/MatchFilters'
+import { replayName, comboName } from '../replays/replayLabel'
+import { stageName } from '../../shared/data/meleeNames'
 import ComboPeek from './ComboPeek'
 import EligibilityFilters, { dateFromDays } from './EligibilityFilters'
 import { clipFrames, editTime, FIRST_FRAME } from './timeline'
@@ -11,19 +13,15 @@ const PAGE_SIZE = 20
 export const EMPTY_SEARCH = {
   source: 'combos', offset: 0, month: '',
   filters: {
-    my_char: '', vs_char: '', stage: '', min_moves: '', min_damage: '',
+    my_char: '', opp_char: '', stage: '', min_moves: '', min_damage: '',
     kind: '', kills: false, date_days: '',
   },
-}
-
-function replayName(game) {
-  return game.players.map((player) => charName(player.character)).join(' vs ') || `Replay ${game.id}`
 }
 
 function comboClip(row) {
   const game = row.game
   return {
-    name: `${charName(row.character)} vs ${charName(row.opp_character)}`, game_id: game.id,
+    name: comboName(row), game_id: game.id,
     start_frame: row.start_frame, end_frame: row.end_frame, source_end: game.last_frame ?? row.end_frame,
   }
 }
@@ -80,7 +78,14 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
   const dialog = useRef(null)
 
   useEffect(() => {
-    api.get('/api/nucleome/replays/facets').then(setFacets).catch(() => {})
+    const controller = new AbortController()
+    const scope = source === 'combos' ? 'browser' : 'library'
+    api.get('/api/nucleome/replays/facets', { query: { scope }, signal: controller.signal })
+      .then(setFacets).catch(() => {})
+    return () => controller.abort()
+  }, [source])
+
+  useEffect(() => {
     dialog.current?.focus()
     // Escape closes an open filter or picker first, the dialog only after.
     const escape = (event) => {
@@ -96,14 +101,15 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
     const controller = new AbortController()
     const f = filters
     const query = source === 'combos' ? {
-      offset, limit: PAGE_SIZE, mine: 'me', sort: 'damage',
-      char: f.my_char, opp_char: f.vs_char, stage: f.stage,
+      offset, limit: PAGE_SIZE, mine: 'clips', sort: 'damage',
+      char: f.my_char, opp_char: f.opp_char, stage: f.stage,
       min_moves: f.min_moves, min_damage: f.min_damage, kind: f.kind,
       kills: f.kills ? 1 : undefined, date_from: dateFromDays(f.date_days),
-    } : { offset, month }
+    } : { offset, month, my_char: f.my_char, opp_char: f.opp_char, stage: f.stage }
     setResult(null)
     setError('')
     setRangeGame(null)
+    setPicked(null)
     setHovered(null)
     api.get(source === 'combos' ? '/api/nucleome/combos' : `${CV}/replays`,
       { query, signal: controller.signal })
@@ -149,9 +155,13 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
           <EligibilityFilters facets={facets} filters={filters}
             onChange={(next) => set({ filters: next, offset: 0 })} />
         ) : (
-          <label className="cv-month">Replay month
-            <input type="month" value={month} onChange={(e) => set({ month: e.target.value, offset: 0 })} />
-          </label>
+          <div className="cv-filters-row">
+            <MatchFilters facets={facets} filters={filters} firstLabel="Any character"
+                          setFilter={(key, value) => set({ filters: { ...filters, [key]: value }, offset: 0 })} />
+            <label className="cv-month">Replay month
+              <input type="month" value={month} onChange={(e) => set({ month: e.target.value, offset: 0 })} />
+            </label>
+          </div>
         )}
         <div className="cv-dialog-body">
           <div className="cv-dialog-results">
@@ -173,7 +183,7 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
                               onClick={() => (clip ? pick(id, clip) : setRangeGame(open ? null : game))}>
                         <strong>{combo ? clip.name : replayName(game)}</strong>
                         <small>{stageName(game.stage)} · {combo
-                          ? `${row.moves} moves · ${Math.round(row.damage)}%${row.did_kill ? ' · KO' : ''} · ${editTime(clipFrames(clip))}`
+                          ? `${row.moves} ${row.moves === 1 ? 'move' : 'moves'} · ${Math.round(row.damage)}%${row.did_kill ? ' · KO' : ''} · ${editTime(clipFrames(clip))}`
                           : game.start_at?.slice(0, 10) || `Replay ${game.id}`}</small>
                       </button>
                       {combo ? (

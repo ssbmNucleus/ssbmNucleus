@@ -5,12 +5,15 @@ import { refreshJob, useJobEnd, useLatestJob } from '../../shared/jobs/useJobs'
 import { passView } from '../../shared/jobs/passView'
 import { replayScanNeedsRefresh } from './scanRefresh'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
-import { charName, stageName, formatDuration } from '../../shared/data/meleeNames'
+import MatchFilters from './MatchFilters'
+import { replayName } from './replayLabel'
+import { stageName, formatDuration } from '../../shared/data/meleeNames'
 
 // "2026-07" -> "July 2026"
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December']
 function monthLabel(ym) {
+  if (ym === 'unknown') return 'Unknown date'
   const [y, m] = ym.split('-')
   return `${MONTH_NAMES[Number(m) - 1] || m} ${y}`
 }
@@ -54,23 +57,6 @@ function formatTotal(seconds) {
 // empty state is a big "Scan replays" button, with live progress while the
 // backend walks the directory.
 
-// The Lite popup's title: you first in a 1v1 ("Fox vs Marth"), the teams in
-// doubles ("Fox & Falco vs Marth & Sheik", yours first), everyone in a
-// free-for-all.
-function liteTitle(g) {
-  const ps = g.players || []
-  const name = (p) => charName(p.character)
-  const mine = (p) => p.port === g.user_port
-  if (g.is_teams && ps.every((p) => p.team != null)) {
-    const teams = new Map()
-    for (const p of ps) teams.set(p.team, [...(teams.get(p.team) || []), p])
-    return [...teams.values()]
-      .sort((a, b) => b.some(mine) - a.some(mine))
-      .map((t) => t.map(name).join(' & ')).join(' vs ')
-  }
-  return [...ps].sort((a, b) => mine(b) - mine(a)).map(name).join(' vs ')
-}
-
 export default function ReplaysPage({ onOpenReplaySettings }) {
   const [identity, setIdentity] = useState(null)
   const [status, setStatus] = useState(null) // {index}
@@ -78,7 +64,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const [months, setMonths] = useState(null)       // [{ym, count}] | null
   const [monthData, setMonthData] = useState({})   // ym -> {games, loading}
   const [expanded, setExpanded] = useState(() => new Set())
-  const [filters, setFilters] = useState({ my_char: '', opp_char: '', stage: '', opponent: '', result: '', teams: '' })
+  const [filters, setFilters] = useState({ my_char: '', opp_char: '', stage: '', opponent: '', result: '', teams: '', date: '' })
   const [opponentDraft, setOpponentDraft] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [codeDraft, setCodeDraft] = useState('')
@@ -138,7 +124,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const refreshIdentity = useCallback(async () => {
     try {
       setIdentity(await fetchJson(`${API}/identity`))
-      setFacets(await fetchJson(`${API}/replays/facets`))
+      setFacets(await fetchJson(`${API}/replays/facets?scope=browser`))
     } catch { /* backend not up yet; the empty state still renders */ }
   }, [fetchJson])
 
@@ -355,7 +341,6 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   // Queue games WHOLE. Ticked games play in the order they were ticked (the
   // Map keeps insertion order); `chronological` plays oldest first instead.
   const openPlaylist = (list, { chronological = false } = {}) => {
-    // by id: a self-play game (both ports are your codes) is listed twice
     const games = [...new Map([...list].map((g) => [g.id, g])).values()]
     if (chronological) {
       games.sort((a, b) => (a.start_at || '').localeCompare(b.start_at || '') || a.id - b.id)
@@ -553,39 +538,10 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
       {!scanRunning && scan.warning && <p role="status" className="replays-scan-warning">{scan.warning}</p>}
 
       <div className="replays-filters">
-        <IconSelect
-          value={filters.my_char}
-          onChange={(v) => setFilter('my_char', v)}
-          placeholder="Me: any character"
-          options={(facets?.my_characters || []).map(({ character, games: n }) => ({
-            value: character,
-            label: charName(character),
-            count: n,
-            icon: `${API}/stock/${character}/0`,
-          }))}
-        />
-        <IconSelect
-          value={filters.opp_char}
-          onChange={(v) => setFilter('opp_char', v)}
-          placeholder="Vs: any character"
-          options={(facets?.opp_characters || []).map(({ character, games: n }) => ({
-            value: character,
-            label: charName(character),
-            count: n,
-            icon: `${API}/stock/${character}/0`,
-          }))}
-        />
-        <IconSelect
-          value={filters.stage}
-          onChange={(v) => setFilter('stage', v)}
-          placeholder="Any stage"
-          options={(facets?.stages || []).map(({ stage, games: n }) => ({
-            value: stage,
-            label: stageName(stage),
-            count: n,
-            icon: `${API}/stage-icon/${stage}`,
-          }))}
-        />
+        <MatchFilters facets={facets} filters={filters} setFilter={setFilter}
+                      firstLabel="My character / offline" />
+        <input type="date" aria-label="Replay date" title="Replay date (UTC)"
+               value={filters.date} onChange={(e) => setFilter('date', e.target.value)} />
         <IconSelect
           value={filters.result}
           onChange={(v) => setFilter('result', v)}
@@ -593,6 +549,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
           options={[
             { value: 'win', label: 'Wins' },
             { value: 'loss', label: 'Losses' },
+            { value: 'offline', label: 'Offline' },
           ]}
         />
         <IconSelect
@@ -616,7 +573,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
             onBlur={() => setFilter('opponent', opponentDraft.trim())}
           />
         </form>
-        <span className="replays-count">{totalGames.toLocaleString()} games</span>
+        <span className="replays-count">{totalGames.toLocaleString()} {totalGames === 1 ? 'game' : 'games'}</span>
         <div className="replays-playall-group">
           {selected.size > 0 ? (
             <>
@@ -727,14 +684,14 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
       {liteGame?.playlist && (
         <WatchLiteModal
           clips={liteGame.playlist.map((g) => ({
-            gameId: g.id, title: liteTitle(g), subtitle: stageName(g.stage),
+            gameId: g.id, title: replayName(g), subtitle: stageName(g.stage),
           }))}
           onClose={() => setLiteGame(null)} />
       )}
 
       {liteGame && !liteGame.playlist && (
         <WatchLiteModal gameId={liteGame.id}
-          title={liteTitle(liteGame)}
+          title={replayName(liteGame)}
           subtitle={stageName(liteGame.stage)}
           onClose={() => setLiteGame(null)} />
       )}

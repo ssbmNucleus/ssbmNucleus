@@ -1,6 +1,7 @@
 """Per-player replay statistics for Tracker and the offline rank baselines.
 
-The standalone miners copy this file without the rest of the backend.
+The standalone miners copy this file and tracker/store/game_trace.py,
+nothing else from the backend.
 Bump ANALYZER_VERSION in deep_stats.py when a stat definition changes.
 
 Character-agnostic. For every player in a 1v1 game it emits one row with:
@@ -9,8 +10,9 @@ Character-agnostic. For every player in a 1v1 game it emits one row with:
                   dmg_per_conv, one_hit_pct, kill_conv_pct, avg_death_pct,
                   deaths_per_min, dmg_taken_per_min
   deaths          [{pct, cause, f, by}] — cause in {sd, tech_chase, edgeguard,
-                  failed_recovery, raw}, f = frame (clip anchor), by = the
-                  killing move (last_attack_landed)
+                  failed_recovery, raw}, f = frames since the replay's first
+                  frame (Slippi frame = first frame + f, the clip anchor), by =
+                  the killing move (last_attack_landed)
   kills           the offense mirror: the opponent's deaths (how YOU close
                   stocks — kill causes, kill %, kill moves)
   stage control   center_control / corner_pct / neutral_wins_pct
@@ -21,13 +23,28 @@ Character-agnostic. For every player in a 1v1 game it emits one row with:
                   at aggregation time without re-mining
   oos             out-of-shieldstun events [(option, dmg_swing, died), ...]
                   (ported from response_mining.py) — situation tables for any
-                  tier x matchup fall out at aggregation time
+                  tier x matchup fall out at aggregation time. ledge, tech_opt
+                  and knockdown are the same shape. dmg_swing = damage dealt
+                  minus damage taken over 3s; a stock lost in it is -150, a
+                  stock taken +150 (swing_rule 2; see SWING_RULE)
   stage, vs, won  for per-stage / per-matchup slicing
 
 Row size ~1-2 KB; a shard of ~10k games -> ~30 MB JSONL. Raw replays are never
 needed again after mining unless a NEW stat definition is added.
+
+One row per Slippi frame: a netplay replay records frames again on each
+rollback, and only the last recording is what happened. Walking peppi's raw
+rows counted a stock lost twice, a hit landed twice, and ran minutes (so APM
+and every per-minute rate) on rows instead of frames. settled_rows (the
+shared reader in tracker/store/game_trace.py) picks the row per frame.
 """
 import statistics
+
+try:
+    from ..store.game_trace import settled_rows
+except ImportError:
+    # a standalone copy (modal_mine ships game_trace.py beside it)
+    from tracker.store.game_trace import settled_rows
 
 CHAR_NAMES = {0: "CF", 1: "DK", 2: "Fox", 3: "G&W", 4: "Kirby", 5: "Bowser",
               6: "Link", 7: "Luigi", 8: "Mario", 9: "Marth", 10: "Mewtwo",
@@ -54,6 +71,12 @@ CHAR_STATE_MIN = 341   # character-specific action states start here
 GUARD = {178, 179, 180, 182}   # shield family (on/hold/release/reflect)
 SHIELDSTUN = 181
 OOS_HORIZON = 180              # 3s outcome window for OOS events
+# A stock inside that window is worth this much damage swing, either way.
+SWING_STOCK = 150.0
+# Which swing rule a row was mined under, so a table built from old rows can
+# be told apart. 1 priced a stock taken as the opponent's percent falling to
+# 0 (a large NEGATIVE swing); 2 prices it as +SWING_STOCK.
+SWING_RULE = 2
 
 # cliff states (verified against the decomp ftCommon enum)
 CLIFF_HANG = {252, 253}                    # CliffCatch, CliffWait
@@ -158,6 +181,13 @@ def analyze_game(fn, min_frames=MIN_FRAMES):
         return []
     ports = g.frames.ports
     n = min(len(p.leader.post.state) for p in ports)
+    # one row per Slippi frame, the last recording of each (see the header)
+    try:
+        ids = g.frames.id.to_pylist()[:n]
+    except Exception:
+        ids = None
+    rows = settled_rows(ids) if ids else list(range(n))
+    n = len(rows)
     if n < min_frames:
         return []
     # slp < 2.0.0 (2018-era) records no airborne / l_cancel; peppi hands back
@@ -183,21 +213,25 @@ def analyze_game(fn, min_frames=MIN_FRAMES):
                 return r
         return None
 
+    def col(arr):
+        values = arr.to_pylist()
+        return [values[r] for r in rows]
+
     data = []
     for i in range(2):
         post = ports[i].leader.post
         pre = ports[i].leader.pre
         data.append({
             "char": players[i].character,
-            "state": post.state.to_pylist()[:n],
-            "pct": post.percent.to_pylist()[:n],
-            "stocks": post.stocks.to_pylist()[:n],
-            "lcan": post.l_cancel.to_pylist()[:n],
-            "buttons": pre.buttons_physical.to_pylist()[:n],
-            "x": post.position.x.to_pylist()[:n],
-            "y": post.position.y.to_pylist()[:n],
-            "air": post.airborne.to_pylist()[:n],
-            "lastatk": post.last_attack_landed.to_pylist()[:n],
+            "state": col(post.state),
+            "pct": col(post.percent),
+            "stocks": col(post.stocks),
+            "lcan": col(post.l_cancel),
+            "buttons": col(pre.buttons_physical),
+            "x": col(post.position.x),
+            "y": col(post.position.y),
+            "air": col(post.airborne),
+            "lastatk": col(post.last_attack_landed),
         })
 
     def conversions_on(defender):
@@ -359,12 +393,19 @@ def analyze_game(fn, min_frames=MIN_FRAMES):
                 seq = acted = False
 
         def _swing_outcome(act_f):
-            """(damage swing, died) over the standard 3s horizon from act_f."""
+            """(damage swing, died) over the standard 3s horizon from act_f:
+            damage dealt minus damage taken. A stock resets percent to 0, so
+            percent says nothing across one: a stock lost is -SWING_STOCK, a
+            stock taken +SWING_STOCK, one each 0."""
             end = min(act_f + OOS_HORIZON, n - 1)
-            swing = ((data[1 - i]["pct"][end] - data[1 - i]["pct"][act_f])
-                     - (d["pct"][end] - d["pct"][act_f]))
+            foe = data[1 - i]
             died = d["stocks"][end] < d["stocks"][act_f]
-            return (-150.0 if died else round(swing, 1)), died
+            killed = foe["stocks"][end] < foe["stocks"][act_f]
+            if died or killed:
+                return SWING_STOCK * (killed - died), died
+            swing = ((foe["pct"][end] - foe["pct"][act_f])
+                     - (d["pct"][end] - d["pct"][act_f]))
+            return round(swing, 1), died
 
         def _toward(j):
             k = min(j + 20, n - 1)
@@ -461,13 +502,8 @@ def analyze_game(fn, min_frames=MIN_FRAMES):
                     e += 1
                 opt, act_f = _classify_oos_option(d["state"], d["x"], e, n, opp["x"])
                 if opt is not None:
-                    end = min(act_f + OOS_HORIZON, n - 1)
-                    swing = ((opp["pct"][end] - opp["pct"][act_f])
-                             - (d["pct"][end] - d["pct"][act_f]))
-                    died = d["stocks"][end] < d["stocks"][act_f]
-                    if died:
-                        swing = -150
-                    oos_events.append((opt, round(swing, 1), died))
+                    swing, died = _swing_outcome(act_f)
+                    oos_events.append((opt, swing, died))
                 f = e
             f += 1
 
@@ -527,6 +563,7 @@ def analyze_game(fn, min_frames=MIN_FRAMES):
             "ledge": ledge_events,
             "tech_opt": tech_events,
             "knockdown": knockdown_events,
+            "swing_rule": SWING_RULE,
         })
 
     # the offense mirror: my kills = the opponent's deaths (same taxonomy, so

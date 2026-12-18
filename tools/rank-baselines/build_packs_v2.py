@@ -166,20 +166,25 @@ def main():
             events = [tuple(e) for e in json.load(open(p))]
             situations["out_of_shieldstun"].setdefault(tier, {})["Marth"] = {
                 "situation": "out_of_shieldstun", "matchup": "Marth",
-                "tier": tier, **oos_table(events)}
+                "tier": tier, "swing_rule": 1, **oos_table(events)}
     for tier, rows in tier_rows.items():
         for sit, field in SITUATION_FIELDS.items():
-            per_mu, n_games_mu = {}, {}
+            per_mu, n_games_mu, rule_mu = {}, {}, {}
             for r in rows:
                 if r["char"] != "Falco" or not r.get(field):
                     continue
                 per_mu.setdefault(r["vs"], []).extend(tuple(e) for e in r[field])
                 n_games_mu[r["vs"]] = n_games_mu.get(r["vs"], 0) + 1
+                # the oldest swing rule among the rows (analyzer.SWING_RULE;
+                # rows mined before the stamp are rule 1): the coach leaves
+                # avg_swing out of a table that is behind the player's rows
+                rule_mu[r["vs"]] = min(rule_mu.get(r["vs"], 99), r.get("swing_rule", 1))
             for mu, evs in per_mu.items():
                 if len(evs) >= MIN_SIT_EVENTS:
                     situations[sit].setdefault(tier, {})[mu] = {
                         "situation": sit, "matchup": mu, "tier": tier,
-                        "n_games": n_games_mu[mu], **oos_table(evs)}
+                        "n_games": n_games_mu[mu], "swing_rule": rule_mu[mu],
+                        **oos_table(evs)}
     situations = {s: t for s, t in situations.items() if t}
     if situations:
         json.dump(situations, open(os.path.join(args.out, "situations.json"), "w"),

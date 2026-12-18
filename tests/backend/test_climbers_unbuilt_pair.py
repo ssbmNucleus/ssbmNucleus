@@ -30,7 +30,7 @@ def test_a_pair_is_materialized_before_it_is_added(monkeypatch, tmp_path):
     """The build materializes the recipe instead of demanding a stored zip."""
     from projects.install import test_build
 
-    monkeypatch.setattr(test_build, '_pair_entry', lambda slug: PAIR)
+    monkeypatch.setattr(test_build, '_fighter_entry', lambda slug: PAIR)
     monkeypatch.setattr(test_build, 'CUSTOM_CHARACTERS_PATH', tmp_path / 'chars')
 
     proj = tmp_path / 'proj'
@@ -84,7 +84,7 @@ def test_the_pair_is_not_built_into_the_vault_directory(monkeypatch, tmp_path):
     from projects.install import test_build
 
     vault = tmp_path / 'chars'
-    monkeypatch.setattr(test_build, '_pair_entry', lambda slug: PAIR)
+    monkeypatch.setattr(test_build, '_fighter_entry', lambda slug: PAIR)
     monkeypatch.setattr(test_build, 'CUSTOM_CHARACTERS_PATH', vault)
 
     proj = tmp_path / 'proj'
@@ -114,7 +114,7 @@ def test_a_non_pair_still_requires_its_archive(monkeypatch, tmp_path):
     """The original error is still raised for an ordinary custom character."""
     from projects.install import test_build
 
-    monkeypatch.setattr(test_build, '_pair_entry', lambda slug: None)
+    monkeypatch.setattr(test_build, '_fighter_entry', lambda slug: None)
     monkeypatch.setattr(test_build, 'CUSTOM_CHARACTERS_PATH', tmp_path / 'chars')
 
     with pytest.raises(FileNotFoundError, match='Custom character archive not found'):

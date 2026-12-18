@@ -294,7 +294,7 @@ export const isSlp = (bytes) => SLP_MAGIC.every((b, i) => bytes[i] === b)
  * A raw .slp is worked out with the same code the vault uses, so a link plays
  * with whatever the viewer can do today. Its combos stay ROW-basis, so the row
  * map rides along in meta exactly as share-viewer's snapshotComboFrame reads it. */
-export async function shareBundle(bytes, conversions = null) {
+export async function shareBundle(bytes) {
   if (!isSlp(bytes)) {
     const raw = JSON.parse(new TextDecoder().decode(bytes))
     return raw.bundle || raw
@@ -302,8 +302,6 @@ export async function shareBundle(bytes, conversions = null) {
   const { bundle, rowFids, firstFrame } = await deriveSlpBytes(bytes)
   bundle.meta.row_fids = rowFids
   bundle.meta.row_first = firstFrame ?? bundle.meta.start_frame
-  // TRUE frames, matching this finalized bundle (the vault's rule too).
-  bundle.conversions = conversions
   return bundle
 }
 
@@ -340,23 +338,12 @@ export function fetchClip(contentHash) {
     if (!paths?.slp && !paths?.frames) throw new Error('clip not in vault')
     if (paths.slp) {
       try {
-        // Start both reads together. A missing/bad sidecar must not lose
-        // playback; null retains the percent-delta overlay fallback.
-        const conv = paths.conv ? fetch(paths.conv).then((r) => {
-          if (!r.ok) throw new Error(`conversions fetch ${r.status}`)
-          return gunzipJson(r)
-        }).then((value) => {
-          if (!value || !Array.isArray(value['0']) || !Array.isArray(value['1'])) return null
-          return value
-        }).catch(() => null) : Promise.resolve(null)
         const r = await fetch(paths.slp)
         if (!r.ok) throw new Error(`replay fetch ${r.status}`)
         const bytes = new Uint8Array(await new Response(
           r.body.pipeThrough(new DecompressionStream('gzip')),
         ).arrayBuffer())
         const result = await deriveSlpBytes(bytes)
-        // Sidecars are already TRUE frames, matching this finalized bundle.
-        result.bundle.conversions = await conv
         return { ...result, source: 'slp' }
       } catch (error) {
         if (!paths.frames) throw error

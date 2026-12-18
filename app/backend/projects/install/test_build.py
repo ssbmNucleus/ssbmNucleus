@@ -32,6 +32,8 @@ from core.config import STORAGE_PATH, CUSTOM_CHARACTERS_PATH, BASE_PATH, MEXCLI_
 from core.stages import LEGAL_STAGE_CODES, STAGES_BY_CODE
 from projects.install import pristine_base
 from projects.install.das_loaders import install_das_loader
+from projects.install.fighter_series import resolve_install_series
+from vault.catalog.custom_characters import _rewrite_zip_fighter_json
 
 from mexcli.project import MexManager  # noqa: E402
 
@@ -290,8 +292,8 @@ def build_single_costume_iso(vanilla_iso, character, skin_zip, out_iso,
         shutil.rmtree(proj_dir, ignore_errors=True)
 
 
-def _pair_entry(slug):
-    """The vault entry for slug if it is an Any Climbers pair, else None.
+def _fighter_entry(slug):
+    """The vault entry with the fighter's series and optional Any Climbers recipe.
 
     A pair is stored as a recipe (two fighter names) rather than a baked
     fighter.zip, so a test build has to build one before it can add it.
@@ -301,7 +303,7 @@ def _pair_entry(slug):
         data = load_metadata(default={}) or {}
         for entry in data.get("custom_characters", []):
             if entry.get("slug") == slug:
-                return entry if entry.get("climbers") else None
+                return entry
     except Exception:
         logger.exception("could not read vault metadata for %s", slug)
     return None
@@ -315,14 +317,14 @@ def build_custom_character_iso(vanilla_iso, slug, out_iso, skin_zip=None,
     slot selected, or `costume_index` picks one of the bundled costumes. Returns
     {name, cssIcon, colorIndex}."""
     zip_path = CUSTOM_CHARACTERS_PATH / slug / "fighter.zip"
-    pair_entry = _pair_entry(slug)
-    if not zip_path.exists() and pair_entry is None:
+    entry = _fighter_entry(slug) or {}
+    if not zip_path.exists() and not entry.get("climbers"):
         raise FileNotFoundError(f"Custom character archive not found: {zip_path}")
     if skin_zip and not Path(skin_zip).exists():
         raise FileNotFoundError(f"Custom skin archive not found: {skin_zip}")
     proj_dir, proj = create_temp_project(vanilla_iso, log=log, progress_cb=progress_cb)
     try:
-        if pair_entry is not None:
+        if entry.get("climbers"):
             # An Any Climbers pair is stored as a recipe, not a baked package --
             # only the install path materialized it, so testing one that had
             # never been installed died on the missing fighter.zip. Build it
@@ -331,7 +333,15 @@ def build_custom_character_iso(vanilla_iso, slug, out_iso, skin_zip=None,
             # not be clobbered by a throwaway test build.
             from vault.climbers.pairs import materialize
             log("Building the Any Climbers pair…")
-            zip_path = materialize(pair_entry, Path(proj_dir) / "_pair", proj)
+            zip_path = materialize(entry, Path(proj_dir) / "_pair", proj)
+        series_id, warnings = resolve_install_series(
+            entry, CUSTOM_CHARACTERS_PATH / slug, proj, str(MEXCLI_PATH), zip_path)
+        for warning in warnings:
+            log(warning)
+        if series_id is not None:
+            updated = Path(proj_dir) / "fighter.zip"
+            _rewrite_zip_fighter_json(zip_path, updated, lambda meta: meta.update(seriesID=series_id))
+            zip_path = updated
         mex = MexManager(str(MEXCLI_PATH), str(proj))
         _step(progress_cb, log, BAR_INSTALL, f"Adding custom fighter '{slug}'…")
         res = mex._run_command("add-fighter", str(proj), str(zip_path))

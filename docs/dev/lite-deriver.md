@@ -1,7 +1,6 @@
 # Lite deriver: .slp bytes to a Watch Lite bundle in JS
 
-Status: Phase 1 under construction (2026-10-18). The plan and the reasons behind it are in
-[raw-slp-vault.md](raw-slp-vault.md).
+See [raw-slp-vault.md](raw-slp-vault.md) for storage and rollout details.
 
 The lite deriver is one pure-ESM module that turns raw `.slp` bytes into the bundle the Watch Lite
 paint layer (`litePaint.js`, `meleeRender.js`, `liteStageInference.js`) already draws. It replaces
@@ -11,6 +10,7 @@ phone PWA and the share pages all import the same code:
 ```
 app/frontend/src/tracker/replays/liteDeriver/
   slpParse.js      raw event walk -> ParsedSlp (this contract, part 1)
+  conversions.js   ParsedSlp -> per-actor conversion rows (detector v2)
   deriveBundle.js  ParsedSlp -> Bundle v5    (this contract, part 2)
   window.js        windowBundle(bundle, startFrame, endFrame, pad)
   index.js         deriveFromSlp(bytes, {start, end}) / parseHeaderOnly(bytes)
@@ -25,7 +25,8 @@ Rules for everything in this folder:
 - Never throw on bad data past the header. A truncated or corrupt tail keeps whatever parsed cleanly
   and pushes a string onto `warnings`, the same stance as `stage_items._scan`. A file whose header or
   payload-size table is unusable throws `SlpError`.
-- No rounding. Values are the recorded float32s; the parity audit compares with tolerances.
+- Keep recorded float32 channels unrounded. Derived damage and elapsed time follow the
+  Python detector's rounding rules below.
 - Committed tests use **synthetic byte arrays built in the test**: no Nintendo data and no user
   replays in git. Real-replay parity lives in `tools/liteaudit/` (Phase 2).
 
@@ -200,7 +201,7 @@ roof/awning interaction; Mute City's emitted collision is RNG-independent.
 **`parseHeaderOnly(bytes)`** returns `{version, start, rawLength}` without walking frames. List and
 metadata views use it.
 
-## Part 2: `deriveBundle(parsed, {lo, hi} = {}) -> Bundle` (v5)
+## Part 2: `deriveBundle(parsed, {lo, hi, includeConversions} = {}) -> Bundle` (v5)
 
 The same JSON shape as `build_viz_bundle` (see `tracker/video/viz_export.py`), so the paint layer
 needs no changes, plus these differences:
@@ -236,12 +237,38 @@ needs no changes, plus these differences:
   are true frames now.
 - `stage_state`: the same carry-in rule as `_viz_items`. The last FoD event per platform before the
   window, and the last Stadium event before the window, are moved to index 0.
-- `conversions: {}`. These come from a sidecar (`{hash}.conv.json.gz`, see raw-slp-vault.md) and are
-  merged by the caller. Players whose count is not 2 never get conversions (as today).
+- `conversions` contains `{"0":[...],"1":[...]}` for two players, keyed by actor index in
+  `meta.players`. Both lists exist even in a game with no hits. Other player counts get `{}`.
+  The video editor can pass `includeConversions: false` through `deriveFromSlp` to skip the scan
+  and get `{}`.
 - `meta.attack_names`, `stage_name`, `stage_edge`: from small constant tables copied from
   `analyzer.py`.
 
+### Conversions
+
+`conversions.js` mirrors `tracker/video/interactions.py:detect_conversions` on
+`GameTrace.settled()`. It scans both leaders across the whole finalized game. Both direct
+derivation and `windowBundle` keep complete rows overlapping the padded window, inclusive.
+All frame numbers stay absolute, including the moves and contacts outside a clip.
+
+Each row has `id`, `kind: "conversion"`, `ir_version: 1`, `detector: {name: "conversions", version: 2}`,
+`roles: {actor_port, target_port}`, `start`, `end`, `start_frame`, `end_frame`, `evidence` and
+`certainty`. Both time coordinates carry `slippi_frame`, `elapsed` and `elapsed_str` from GO at
+60 fps. Evidence includes `damage`, `hits`, `killed`, `opener`, `termination`, `position`,
+`moves` (each with `move`, `dmg`, `frame`), `move_chain`, `quality_flags` and, for kills, `kill_move`.
+
+The defender gets 45 free frames. The next free frame closes the punish at the last captured
+frame. Reversals and game end also use the last captured frame. A stock loss ends on the drop
+and takes its move from the last contact. Damage with no attack credited anywhere in the
+string is discarded. Adjacent hits with the same move name round their running damage after
+each hit. The total rounds only once. Damage and elapsed seconds use Python's `round(x, 1)`
+on doubles, with exact ties going to the even tenth.
+
 ## Parity target
+
+The [conversion audit](../../tools/liteaudit/README.md#conversion-parity) compares complete
+interaction rows exactly, including ordering and nested evidence. The tolerances below apply
+only to playback.
 
 Python's `build_viz_bundle` on the same file, **restricted to last-occurrence rows**, must match
 `deriveBundle`:

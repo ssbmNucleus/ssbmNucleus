@@ -1,6 +1,10 @@
 # Raw .slp vault: upload the replay once, derive in the viewer
 
-Status (2026-11-12): client and server are finished; the server change is on the meleeWebsite
+**Viewer update (2026-12-14).** Desktop Watch Lite, the phone and public links now derive
+punishes from the raw replay in the shared JS module. Desktop sidecar uploads continue
+for deployed viewers until the phone and share page update is approved and deployed.
+
+Rollout notes (2026-11-12): client and server are finished; the server change is on the meleeWebsite
 branch `raw-slp-vault`. Desktop raw upload is **on by default** (an explicit
 `vault_raw_upload = False` in the local kv turns it off; there is no UI). Until the server is
 deployed, the first raw mint of a cycle fails the kind echo check and that desktop stays on frames
@@ -9,8 +13,8 @@ change only on the owner's explicit approval, one step at a time.
 
 ## Why
 
-Today the desktop frame-parses every game, uploads a derived bundle (`frames-v4`, ~60–70 KB gz) and
-the phone plays exactly those bytes. That causes two problems:
+In the original flow the desktop frame-parsed every game, uploaded a derived bundle
+(`frames-v4`, ~60–70 KB gz) and the phone played exactly those bytes. That caused two problems:
 - Every playback fix (rollback dedupe, laser angles, item shapes, stage timing) needs a new
   `DERIVER` and a full re-derive and re-upload of every user's library.
 - The first sync is a long multi-stage chain.
@@ -26,8 +30,8 @@ Measured on 348 local replays:
 A JS walk of the finalized frames takes ~1.5 ms per game (worst file 22 ms) on a laptop.
 
 So the cloud artifact becomes the **gzipped .slp**, uploaded once and never re-uploaded. A single JS
-module ([lite-deriver.md](lite-deriver.md)) turns it into the bundle at view time. Python keeps
-combos, conversions, stats and Randall, and those upload as metadata.
+module ([lite-deriver.md](lite-deriver.md)) turns it into the bundle at view time. Python still
+handles combos, stats, Randall and conversion uploads for older viewers.
 
 ## Defaults chosen (2026-10-18, owner said "use your recommended defaults")
 
@@ -64,13 +68,26 @@ CREATE INDEX IF NOT EXISTS idx_vault_raw_hash ON vault_raw(content_hash);
 Local bookkeeping only; nothing here ever deletes anything remote.
 
 Conversions have a separate, additive `vault_raw_conv` ledger (`game_id`,
-`content_hash`, `codec`, `bytes`, `pushed_at`). `commit_pending_conversions` plans
+`content_hash`, `codec`, `bytes`, `pushed_at`, `deriver`). `commit_pending_conversions` plans
 acknowledged raw games with exactly two indexed players, probes `kind: "conv"`
 once per nonempty pass before parsing, then calls `load_trace` and
 `detect_conversions(trace, port)` for actor indices 0 and 1, just like
-`/lite/conversions`. The trace must also contain exactly two players. The wire
+`/lite/conversions`, in the shared scan worker process (`scan_pool`), never the
+serving one. The trace must also contain exactly two players. The wire
 body is compact JSON `{"0":[...],"1":[...]}` compressed at gzip level 6 with zero
 mtime and no filename (`json-gz1`). These coordinates are **TRUE Slippi frames**.
+
+`deriver` is what computed the body (`vault_raw.CONV_DERIVER`, `conv-v2` =
+`interactions._DETECTOR` version 2, which every interaction in the body also
+carries as `"detector": {"name": "conversions", "version": 2}`). v2 counts one
+row per Slippi frame; v1 walked rollback re-recordings, so it counted a
+re-recorded hit's damage twice and could split a conversion at the rewind.
+The ledger records the deriver of each sidecar (NULL = v1), but a v1 sidecar
+is **not** rebuilt and pushed again (owner, 2026-12-14): sidecars uploaded
+before the fix keep their v1 numbers, and new uploads are v2. The wire stays
+`json-gz1` and nothing on the server changes. Updated viewers derive conversions from
+every raw replay, so detector fixes reach existing games without re-uploading sidecars
+(issue 175). Desktop JS playback also skips the separate `/lite/conversions` request.
 
 Each actual mint also requires an exact `kind: "conv"` echo before PUT. The
 follow-up commit carries only `content_hash` and `conv_bytes`, with no `combos`
@@ -167,11 +184,11 @@ A rollback file comes with it. The new columns are nullable, so old clients are 
 migration it also keeps a legacy flat form, `{urls: {hash: url}}` (frames url), for old PWA builds,
 for example via a `v: 2` request flag.
 
-The mobile raw path reads `slp` and `conv` concurrently, inflates the sidecar and
-merges it as `bundle.conversions` without frame translation. Absent, malformed or
-unavailable sidecars retain `null` and the existing percent heuristic. An explicit
-`{"0":[],"1":[]}` is authoritative and disables that heuristic. Frames playback
-does not fetch or merge true-frame sidecars.
+The updated phone reads `slp` and ignores `conv`. The worker and main-thread fallback
+derive `bundle.conversions` in true frames. Even `{"0":[],"1":[]}` is authoritative.
+Legacy frames files retain their own conversions, including when raw playback fails
+and the viewer falls back to frames. The percent heuristic remains available for
+legacy bundles missing the list.
 
 **`vault-public` (shares, 2026-11-12):** `mint` needs only a playable artifact
 (`object_key` or `slp_key`) and inserts the share row; nothing is built or
@@ -183,7 +200,7 @@ falls back to the frames-only select (42703), so existing links keep working.
 The replay Worker passes bytes through and does no processing: `/replay/_b/<id>`
 streams whichever file `get` signed, `/replay/_c/<id>` streams the conversions
 sidecar, and `/replay/_d/<id>` drops both signed URLs and reports `has_conv`.
-The share page (`public-viewer.js` via `api.shareBundle`) recognises a raw file
+The updated share page ignores `has_conv` and never requests `_c`. It recognizes a raw file
 by its `{U\x03raw` header, derives it in the same hashed derive worker as the
 vault, and puts the parser's row map in `meta.row_fids`/`row_first`, so
 `snapshotComboFrame` maps the cloud's ROW-basis combos exactly as
@@ -207,7 +224,7 @@ The full plan is kept in the notes from the planning session. Short form:
    upload, old and new.** A client that derives from the raw `.slp` translates them with the parser's
    `rowFids` (`true = rowFids[rf - firstFrame]`). A client playing a legacy frames-v4 bundle uses them
    directly, because those rows ARE the row basis. This needs no schema flag and no re-commit. Local
-   desktop combos keep both columns. Conversions (Python `trace.at`) are TRUE frames and need no
+   desktop combos keep both columns. Derived conversions use TRUE frames and need no
    translation against a raw-derived bundle.
 5. Conversions sidecar `conv/{hash}.json.gz` (draft implemented).
 6. Desktop raw push (`vault_raw.py`).

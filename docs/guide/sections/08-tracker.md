@@ -27,8 +27,13 @@ listed folder also includes the files, Tracker can add them again on a future sc
 If Tracker has trouble reading a folder or replay file while scanning, a warning appears in Settings and on
 the Replays page.
 
-Search your games by character, opponent, stage and result, then click one. For online games
+Search your games by character, opponent, stage, replay date (UTC) and result, then click one. For online games
 with no player names in the replay metadata, Tracker reads names and connect codes from the start of the game.
+
+Games with no connect codes appear as **Offline**, with the port and character for each player
+(for example, **P2 Falco vs P4 Marth**). Choose **Any result → Offline** to see just those games.
+Either character filter can match any offline port. Check **Unknown date** for games with no recorded date.
+You can watch them and use them in Combo Video. They stay out of personal stats and opponent history.
 
 ![The Replays list](../img/08-replays.png)
 
@@ -54,7 +59,7 @@ Tracker keeps follow-ups together through hitstun, tumble, knockdowns, techs, sh
 
 ## Combo Video
 
-Open **Tracker → Combo Video**. Click **Add combo** to search your combos or choose **Replay ranges** and enter the first and last frames to keep. Point at a result to watch it in the light preview beside the list, then click **Add to timeline**, or **Add to bin** to keep it for later. The search remembers its filters until you leave the page. Clips in the bin have **+ Timeline**.
+Open **Tracker → Combo Video**. Click **Add combo** to search your combos and both players’ offline combos, or choose **Replay ranges** and enter the first and last frames to keep. Point at a result to watch it in the light preview beside the list, then click **Add to timeline**, or **Add to bin** to keep it for later. The search remembers its filters until you leave the page. Clips in the bin have **+ Timeline**.
 
 Drag clips into order. Select a clip to trim its in and out frames, duplicate it, or remove it. The preview follows the trim controls. At a cut, choose **Fade through black** to soften the transition. Fades keep the same total length.
 

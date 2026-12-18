@@ -76,10 +76,12 @@ def _game_start(version, players, size, stage=31, teams=False):
     return bytes([CMD_GAME_START]) + bytes(ev)
 
 
-def _pre(frame, port, size, nana=False):
+def _pre(frame, port, size, nana=False, buttons=0):
     ev = bytearray(size)
     struct.pack_into(">i", ev, 0, frame)
     ev[4], ev[5] = port, int(nana)
+    if size >= 0x32:
+        struct.pack_into(">H", ev, 0x31 - 1, buttons)     # physical buttons
     return bytes([CMD_PRE]) + bytes(ev)
 
 
@@ -113,27 +115,30 @@ def build_slp(frames, players=FOX_VS_FALCO, version=V3_9, teams=False,
               items=None):
     """frames: [(frame_id, {port: post_kwargs})] in EMISSION order — a repeated
     frame id is a rollback re-emission. A port's kwargs may carry "nana":
-    {post_kwargs} for an Ice Climbers follower row. items: {frame_id:
-    [item_kwargs]} emitted after that frame's fighter events."""
+    {post_kwargs} for an Ice Climbers follower row, and "buttons" (the
+    pre-frame physical buttons). items: {frame_id: [item_kwargs]} emitted
+    after that frame's fighter events; a frame entry's optional third element
+    is that one recording's item list instead."""
     sizes = _SIZES[version]
     items = items or {}
     out = [bytes([CMD_PAYLOADS, 3 * len(sizes) + 1])]
     out += [bytes([c]) + struct.pack(">H", s) for c, s in sizes.items()]
     out.append(_game_start(version, players, sizes[CMD_GAME_START],
                            teams=teams))
-    for fid, per_port in frames:
+    for entry in frames:
+        fid, per_port = entry[0], entry[1]
         if CMD_FRAME_START in sizes:
             out.append(bytes([CMD_FRAME_START]) + struct.pack(">iI", fid, 0))
         for port, kw in per_port.items():
             kw = dict(kw)
             nana = kw.pop("nana", None)
-            out.append(_pre(fid, port, sizes[CMD_PRE]))
+            out.append(_pre(fid, port, sizes[CMD_PRE], buttons=kw.pop("buttons", 0)))
             out.append(_post(fid, port, sizes[CMD_POST], **kw))
             if nana is not None:
                 out.append(_pre(fid, port, sizes[CMD_PRE], nana=True))
                 out.append(_post(fid, port, sizes[CMD_POST], nana=True,
                                  **nana))
-        for it in items.get(fid, ()):
+        for it in (entry[2] if len(entry) > 2 else items.get(fid, ())):
             out.append(_item(fid, **it))
         if CMD_BOOKEND in sizes:
             out.append(bytes([CMD_BOOKEND]) + struct.pack(">ii", fid, fid))

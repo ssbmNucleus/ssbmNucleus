@@ -1,13 +1,12 @@
 import { SlpError } from './slpParse.js'
-import { sliceStageState } from './window.js'
-import { ATTACK_NAMES, CHAR_NAMES, CHAR_STATE_MIN, DAMAGE_STATES, DOWN_STATES,
-  GRABBED, GUARD, SHIELDSTUN, STAGE_EDGE, STAGE_NAMES, THROWN, TUMBLE,
+import { sliceConversions, sliceStageState } from './window.js'
+import { conversions, isCaptured } from './conversions.js'
+import { ATTACK_NAMES, CHAR_NAMES, CHAR_STATE_MIN, GUARD, SHIELDSTUN, STAGE_EDGE, STAGE_NAMES,
   _CLIFF, _EXT_TO_INT } from './constants.js'
 
 function category(state, airborne) {
   if (state <= 10) return 6
-  if (DAMAGE_STATES.has(state) || GRABBED.has(state) || THROWN.has(state)
-      || DOWN_STATES.has(state) || state === TUMBLE) return 4
+  if (isCaptured(state)) return 4
   if (GUARD.has(state) || state === SHIELDSTUN) return 3
   if (_CLIFF.has(state)) return 5
   if ((state >= 44 && state <= 74) || state >= CHAR_STATE_MIN) return 2
@@ -74,7 +73,7 @@ const CHANNELS = {
 const FOLLOWER = { x: 'x', y: 'y', state: 'state', cid: 'cid', age: 'age', dir: 'dir', air: 'airborne', shield: 'shield',
   seed: 'seed', pre_state: 'preState', seed_order: 'seedOrder' }
 
-export function deriveBundle(parsed, { lo = 0, hi = parsed.n - 1 } = {}) {
+export function deriveBundle(parsed, { lo = 0, hi = parsed.n - 1, includeConversions = true } = {}) {
   if (parsed.version[0] < 2) throw new SlpError('unsupported: pre-2.0')
   // A valid header with no events still has a useful, empty bundle. Clamping
   // also keeps reversed/outside windows from allocating negative-size arrays.
@@ -156,7 +155,7 @@ export function deriveBundle(parsed, { lo = 0, hi = parsed.n - 1 } = {}) {
       stage_edge: STAGE_EDGE[stage] ?? 70, start_frame: start, start_seed: parsed.start.seed ?? null, n, fps: 60,
       players, teams: !!parsed.start.isTeams, attack_names: { ...ATTACK_NAMES },
       ...(parsed.start.itemFrequency != null ? { item_frequency: parsed.start.itemFrequency } : {}) },
-    frames, conversions: {}, items,
+    frames, conversions: includeConversions ? sliceConversions(conversions(parsed), start, end) : {}, items,
   }
   const stageState = sliceStageState(parsed.stage, start, end)
   if (Object.keys(stageState).length) bundle.stage_state = stageState

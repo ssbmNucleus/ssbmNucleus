@@ -35,7 +35,17 @@ logger = logging.getLogger(__name__)
 # 1-20 — "uair" was really bair, "neutral-B" really dair, shine was unmapped).
 # Numbers identical to v3; only labels changed. Bumping forces a lazy re-mine
 # so stored rows carry correct names.
-ANALYZER_VERSION = 4
+# v5: one row per Slippi frame (game_trace.settled_rows). v4 walked peppi's
+# raw rows, and a netplay replay records frames again on each rollback, so a
+# stock loss could count twice (5 deaths for 1 on a real replay), and
+# minutes ran on rows (up to 26% long), deflating APM and every per-minute
+# rate. Rows mined under an older version re-mine on their own: the Stats
+# panel's status poll restarts mining for a character it finds stale rows for
+# (resume_after_update), the same background job as "Analyze".
+# Also in v5 (never released without it): situation swing prices a stock
+# taken as +150 instead of the opponent's percent falling to 0, which read
+# as a large negative swing (analyzer.SWING_RULE 2).
+ANALYZER_VERSION = 5
 
 # external char id -> analyzer row name (mirrors analyzer.CHAR_NAMES)
 from .analyzer import CHAR_NAMES as _AN_CHAR_NAMES  # noqa: E402
@@ -131,11 +141,43 @@ def secs_per_game(conn):
 
 
 def char_status(conn, character):
-    """{mined, pending, total} deep-mining coverage for one character."""
+    """{mined, pending, total, stale} deep-mining coverage for one character.
+    stale = games of it mined under an older ANALYZER_VERSION (part of
+    pending): the player asked for those already, so they re-mine without a
+    click (resume_after_update)."""
     ensure_schema(conn)
     total = len(_candidates(conn, character=character, only_unmined=False))
-    pending = len(_candidates(conn, character=character, only_unmined=True))
-    return {"mined": total - pending, "pending": pending, "total": total}
+    pending = [r["id"] for r in _candidates(conn, character=character, only_unmined=True)]
+    old = {r[0] for r in conn.execute(
+        """SELECT game_id FROM deep_rows
+            WHERE character = ? AND analyzer_version < ? AND status = 'complete'""",
+        (character, ANALYZER_VERSION))}
+    return {"mined": total - len(pending), "pending": len(pending), "total": total,
+            "stale": sum(1 for g in pending if g in old)}
+
+
+# characters resume_after_update started a job for in this process: once per
+# run, so a job that fails at once (no scan worker) cannot restart on every
+# status poll; the panel's Analyze button is still there
+_resumed = set()
+
+
+def resume_after_update(coverage, character):
+    """Start mining ``character`` again when its coverage shows games mined
+    under an older analyzer: an update changed the stat definitions, and the
+    player already chose to analyse these games, so they should not find an
+    empty panel and an "Analyze" button. The same background job as Analyze
+    (one at a time, peppi in the scan worker process, commits every 25
+    games), so it mines that character's new games too. Once per character
+    per run; a running job leaves it for the next poll. Returns whether one
+    started."""
+    if (not coverage or not coverage.get("stale") or character in _resumed
+            or jobs.active_job(MINE_KIND)):
+        return False
+    started = bool(start_mining(character).get("started"))
+    if started:
+        _resumed.add(character)
+    return started
 
 
 # ---------------------------------------------------------------------------

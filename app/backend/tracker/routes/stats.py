@@ -31,9 +31,12 @@ def deep_start():
 @nucleome_bp.route("/deep/status", methods=["GET"])
 def deep_status():
     """Per-character coverage (?character=<ext id>); the running job is its
-    record. secs_per_game is the rate MEASURED on this machine (for honest ETAs)."""
+    record. secs_per_game is the rate MEASURED on this machine (for honest ETAs).
+    Games mined under an older analyzer (coverage.stale) start re-mining here,
+    in the background (deep_stats.resume_after_update; resumed: true)."""
     out = {}
     char = request.args.get("character")
+    char_id = None
     conn = indexer.connect()
     try:
         out["secs_per_game"] = deep_stats.secs_per_game(conn)
@@ -45,6 +48,8 @@ def deep_status():
             out["coverage"] = deep_stats.char_status(conn, char_id)
     finally:
         conn.close()
+    if char_id is not None and deep_stats.resume_after_update(out["coverage"], char_id):
+        out["resumed"] = True
     return jsonify(out)
 
 

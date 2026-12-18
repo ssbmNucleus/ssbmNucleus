@@ -1,10 +1,6 @@
-import { BACKEND_URL } from '../../shared/config/config'
+import MatchFilters from '../replays/MatchFilters'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
-import { charName, stageName } from '../../shared/data/meleeNames'
-import IconSelect from '../../shared/ui/IconSelect'
 import FilterSelect from '../../shared/ui/FilterSelect'
-
-const API = `${BACKEND_URL}/api/nucleome`
 
 const isNum = (v) => /^\d+(\.\d+)?$/.test(v)
 const MIN_MOVES = [
@@ -54,33 +50,7 @@ export default function EligibilityFilters({ facets, filters: f, onChange }) {
   return (
     <div className="cv-filters">
       <div className="cv-filters-row">
-        <IconSelect
-          value={f.my_char}
-          onChange={(v) => setFilter('my_char', v)}
-          placeholder="Me: any character"
-          options={(facets?.my_characters || []).map(({ character, games: n }) => ({
-            value: character, label: charName(character), count: n,
-            icon: `${API}/stock/${character}/0`,
-          }))}
-        />
-        <IconSelect
-          value={f.vs_char}
-          onChange={(v) => setFilter('vs_char', v)}
-          placeholder="Vs: any character"
-          options={(facets?.opp_characters || []).map(({ character, games: n }) => ({
-            value: character, label: charName(character), count: n,
-            icon: `${API}/stock/${character}/0`,
-          }))}
-        />
-        <IconSelect
-          value={f.stage}
-          onChange={(v) => setFilter('stage', v)}
-          placeholder="Any stage"
-          options={(facets?.stages || []).map(({ stage, games: n }) => ({
-            value: stage, label: stageName(stage), count: n,
-            icon: `${API}/stage-icon/${stage}`,
-          }))}
-        />
+        <MatchFilters facets={facets} filters={f} setFilter={setFilter} firstLabel="Attacker" />
         <FilterSelect
           value={f.min_moves}
           onChange={(v) => setFilter('min_moves', v)}

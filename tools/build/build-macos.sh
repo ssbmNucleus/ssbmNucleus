@@ -52,6 +52,7 @@ if [ "$PYVER" -lt 310 ]; then
     echo "  brew install python@3.12   (then re-run; delete venv-mac/ if it exists)"
     exit 1
 fi
+"$PYBIN" "$SCRIPT_DIR/generate_extra_types.py" --check
 if [ -f "venv-mac/bin/activate" ]; then
     EXISTING=$(venv-mac/bin/python -c 'import sys; print("%d%02d" % sys.version_info[:2])' 2>/dev/null || echo 0)
     if [ "$EXISTING" -lt 310 ]; then
@@ -156,7 +157,6 @@ if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play --stable; then
     RELEASE_FEATURES_OVERRIDE=(--config.extraMetadata.releaseFeatures=play)
     echo "Packaging with release features: play"
 fi
-"$VENV_PYTHON" "$SCRIPT_DIR/generate_extra_types.py"
 npm run build || { echo -e "${RED}vite build failed${NC}"; exit 1; }
 cd "$PROJECT_ROOT"
 echo -e "${GREEN}✓ frontend built${NC}"

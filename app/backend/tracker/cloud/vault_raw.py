@@ -15,6 +15,7 @@ import shutil
 import threading
 import time
 
+from ..store.scan_pool import WorkerUnavailable
 from ..store.slp_meta import parse_slp
 from .vault_sync import (
     QUOTA_SLICE_S, QUOTA_WAIT_S, SyncCancelled, _is_quota_error,
@@ -24,6 +25,16 @@ from .vault_sync import (
 logger = logging.getLogger(__name__)
 RAW_CODEC = "gz1"
 CONV_CODEC = "json-gz1"
+# What computed a sidecar: interactions._DETECTOR's version (each interaction
+# carries it too, "detector": {"name": "conversions", "version": 2}). conv-v2
+# reads one row per frame; v1 sidecars double-count rollback re-recordings.
+# Local only: the wire codec stays json-gz1 (the server takes no other, and
+# the body's shape did not change). The ledger records it per sidecar (NULL =
+# v1), but an older one is NOT pushed again (owner, 2026-12-14): the viewers
+# are to work conversions out of the raw replay themselves, as they do
+# playback, and a re-upload of every user's library for an overlay is the
+# cost raw uploads exist to avoid.
+CONV_DERIVER = "conv-v2"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vault_raw (
@@ -39,7 +50,8 @@ CREATE TABLE IF NOT EXISTS vault_raw_conv (
     content_hash TEXT NOT NULL,
     codec TEXT NOT NULL,
     bytes INTEGER NOT NULL,
-    pushed_at TEXT NOT NULL
+    pushed_at TEXT NOT NULL,
+    deriver TEXT
 );
 -- Kept separate so the original raw ledger's row shape stays compatible.
 -- Acknowledgements belong to the account, unlike the local combo scan marker.
@@ -84,6 +96,9 @@ def ensure_raw_schema(conn):
         if path in _ensured_paths:
             return
         conn.executescript(SCHEMA)
+        # ledgers from before CONV_DERIVER: NULL = conv-v1
+        if "deriver" not in {r[1] for r in conn.execute("PRAGMA table_info(vault_raw_conv)")}:
+            conn.execute("ALTER TABLE vault_raw_conv ADD COLUMN deriver TEXT")
         conn.commit()
         if path:  # each in-memory connection is a different database
             _ensured_paths.add(path)
@@ -120,7 +135,22 @@ def build_conversions(path):
     return gzip_json({str(port): detect_conversions(trace, port) for port in (0, 1)})
 
 
+def _build_offprocess(path):
+    """build_conversions in the shared scan worker, never this process (the
+    peppi parse holds the GIL for ~0.2 s a game: in the serving process a
+    first sync is the whole library's parse queued in front of the UI's
+    requests). A file that
+    crashed or hung the worker is a ValueError here, a failed game."""
+    from ..store import scan_pool
+    try:
+        return scan_pool.run(build_conversions, path)
+    except scan_pool.ScanFailed as e:
+        raise ValueError(f"conversion parse failed: {e}") from None
+
+
 def plan_conversions(conn, limit=None, newest_first=True, game_ids=None):
+    """Raw-uploaded 1v1 games whose sidecar is missing or was built for
+    other content. One from an older CONV_DERIVER stays as it is."""
     ensure_raw_schema(conn)
     sql = """
         SELECT v.game_id, v.content_hash, g.path
@@ -160,7 +190,10 @@ def push_conversions(conn, items, mint_urls, put, commit, on_progress=None,
         groups.setdefault(item["content_hash"], []).append(item)
     groups = list(groups.values())
     pushed, skipped, failed = 0, 0, []
+    stopped = False
     for i in range(0, len(groups), max(1, batch)):
+        if stopped:
+            break
         pending = []
         for group in groups[i:i + max(1, batch)]:
             check()
@@ -171,7 +204,7 @@ def push_conversions(conn, items, mint_urls, put, commit, on_progress=None,
                 if sha != item["content_hash"]:
                     raise ValueError("local replay differs from uploaded raw game")
                 check()
-                body = build_conversions(item["path"])
+                body = _build_offprocess(item["path"])
                 check()
                 if not _same_file(stat, os.stat(item["path"])):
                     raise ValueError("replay changed during conversion parse")
@@ -181,6 +214,12 @@ def push_conversions(conn, items, mint_urls, put, commit, on_progress=None,
                 pending.append((group, body))
             except SyncCancelled:
                 raise
+            except WorkerUnavailable as e:
+                # not this file's fault: upload what is built, leave the rest
+                # pending for the next cycle (no failure: playback is fine)
+                logger.warning("vault conversions stopped: %s", e)
+                stopped = True
+                break
             except FileNotFoundError:
                 skipped += len(group)
             except Exception as e:
@@ -217,11 +256,13 @@ def push_conversions(conn, items, mint_urls, put, commit, on_progress=None,
                     continue
                 for row in group:
                     conn.execute(
-                        "INSERT INTO vault_raw_conv VALUES(?,?,?,?,?) "
+                        "INSERT INTO vault_raw_conv(game_id, content_hash, codec, bytes, "
+                        "pushed_at, deriver) VALUES(?,?,?,?,?,?) "
                         "ON CONFLICT(game_id) DO UPDATE SET content_hash=excluded.content_hash, "
-                        "codec=excluded.codec, bytes=excluded.bytes, pushed_at=excluded.pushed_at",
+                        "codec=excluded.codec, bytes=excluded.bytes, pushed_at=excluded.pushed_at, "
+                        "deriver=excluded.deriver",
                         (row["game_id"], row["content_hash"], CONV_CODEC, len(body),
-                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), CONV_DERIVER))
                     pushed += 1
         if on_progress:
             on_progress(pushed + skipped + len(failed), len(items))

@@ -31,6 +31,28 @@ are read-only. All generated files stay beneath
 `app/scratch/liteaudit/harness/`, including a custom `--out` subdirectory.
 Python runs with bytecode writes disabled.
 
+## Conversion parity
+
+From the repository root with Node and the app Python environment, run
+
+```powershell
+python -B tools/liteaudit/check_conversions.py --root <replay-folder>
+```
+
+This offline check reads all loose `.slp` files and up to six evenly spaced files from
+each direct `YYYY-MM` folder (`--per-month N` adjusts that count). It needs no animation
+packs or running app. The app scan worker loads `GameTrace` with its replay guard scoped
+to scratch. Node runs the shared JS deriver on the same files and compares each actor's
+ordered rows against Python `detect_conversions`, including every nested value and type.
+Other player counts must yield `{}`. Differences print the file name, actor, index and
+both rows. A missing row prints as `null`.
+
+The summary separates sampled files, comparable games, singles, singles with rollback,
+rows, differences, actor key errors and JS read errors. Files without Python truth are
+reported separately. A JS error is flagged even if Python also rejected that file.
+This standalone command exits nonzero for JS errors, key or row differences or no
+comparable singles.
+
 ## Running and sharding
 
 ```powershell

@@ -20,6 +20,12 @@ through one place:
 
 Anything that emits a timestamp to Randall should carry .at(index) so the
 number he says equals the frame we can seek.
+
+Rows are not frames on a netplay replay: each rollback records the frames
+again, so the arrays hold some frames more than once (only the LAST copy is
+what happened). Anything that counts or measures over the arrays (stats,
+conversions, durations) reads ``trace.settled()``: the same trace with one row
+per Slippi frame. The raw rows stay for the row-basis viewers (viz bundle).
 """
 import os
 import threading
@@ -242,6 +248,36 @@ class GameTrace:
                 idx = row_of[fids[j]] if j >= 0 else 0
             return max(0, min(idx, self.n - 1))
         return max(0, min(slippi_frame - self.start_frame, self.n - 1))
+
+    def settled(self):
+        """This trace with one row per Slippi frame (``settled_rows``: the
+        last recording of each frame), so row i is Slippi frame
+        start_frame + i and a count over the rows counts frames. A netplay
+        replay re-records frames on each rollback; walking the raw rows
+        counts those again (a stock lost twice, a hit landed twice, minutes
+        that run long). Cached; the trace itself when nothing was re-recorded
+        or the file gave no frame ids."""
+        view = getattr(self, "_settled", None)
+        if view is not None:
+            return view
+        ids = self.frame_ids[:self.n] if self.frame_ids else None
+        rows = settled_rows(ids) if ids else None
+        if rows is None or rows == list(range(self.n)):
+            self._settled = self
+            return self
+
+        def pick(values):
+            return [values[r] for r in rows] if isinstance(values, list) else values
+
+        view = object.__new__(GameTrace)
+        view.path, view.stage = self.path, self.stage
+        view.players, view.is_teams = self.players, self.is_teams
+        view.start_frame, view.frame_ids, view.n = ids[0], None, len(rows)
+        view.data = [{k: pick(v) for k, v in d.items()} for d in self.data]
+        view.followers = [{k: pick(v) for k, v in d.items()} for d in self.followers]
+        view._settled = view
+        self._settled = view
+        return view
 
     # -- ports ----------------------------------------------------------
     def port_of_code(self, codes):

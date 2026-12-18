@@ -1,7 +1,7 @@
 import { deriveBundle, parseSlp } from '../../../app/frontend/src/tracker/replays/liteDeriver/index.js'
 
-// Also imported by api.js for the main-thread fallback. One parse feeds both
-// the bundle and the legacy row map (cloud combos are row-basis).
+// The worker and main-thread fallback share one parse. Conversions are in
+// true frames inside the bundle. Only cloud combo links need the row map.
 export function deriveClip(bytes) {
   const parsed = parseSlp(bytes)
   const bundle = deriveBundle(parsed)

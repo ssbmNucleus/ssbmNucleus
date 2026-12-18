@@ -34,7 +34,12 @@ from ..stats.analyzer import (ATTACK_NAMES, DAMAGE_STATES, DOWN_STATES, GRABBED,
 
 # Bump when the Interaction shape changes in a way a consumer must notice.
 IR_VERSION = 1
-_DETECTOR = {"name": "conversions", "version": 1}
+# v2: reads one row per Slippi frame (GameTrace.settled). v1 walked the raw
+# rows, so on a netplay replay a rollback's re-recorded frames landed a hit
+# again (damage and hits counted twice) and the rewind closed or split a
+# conversion. Same shape; the version travels in every interaction, so a
+# stored or uploaded v1 sidecar can be told apart (vault_raw.CONV_DERIVER).
+_DETECTOR = {"name": "conversions", "version": 2}
 
 # frames a defender must be free of any captured state before we call a
 # conversion over on a timeout (matches analyzer.conversions_on's threshold).
@@ -86,8 +91,9 @@ def _make_interaction(trace, kind, actor, target, start_i, active_end_i,
     on dead air after a timeout. The human ``elapsed_str`` is derived from the
     same TimeCoord, so the two never disagree."""
     start = trace.at(start_i)
-    # Inside a rollback resimulation the stored frame ids rewind, so the
-    # last row is not always the latest frame; end on the latest one.
+    # On raw rows the stored frame ids rewind inside a rollback, so the last
+    # row is not always the latest frame; end on the latest one. (On a
+    # settled trace, detect_conversions' input, that is just the last row.)
     end = max((trace.at(i) for i in range(start_i, active_end_i + 1)),
               key=lambda t: t.slippi_frame)
     return {
@@ -118,7 +124,13 @@ def detect_conversions(trace, actor_port):
     Ported from analyzer.conversions_on (frame-by-frame percent deltas), hardened
     per the second-opinion review with reversal breaks, active-vs-close separation,
     and honest opener/termination tagging.
+
+    Walks one row per Slippi frame (``trace.settled()``): a rollback's
+    re-recorded rows would land their hits a second time and break a
+    conversion at the rewind.
     """
+    if hasattr(trace, "settled"):
+        trace = trace.settled()
     target = 1 - actor_port
     d = trace.data[target]
     atk = trace.data[actor_port]

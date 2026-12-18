@@ -82,7 +82,10 @@ def test_export_import_roundtrip_preserves_everything(tmp_path, monkeypatch):
     }), encoding='utf-8')
     monkeypatch.setattr(core_metadata, 'METADATA_FILE', src_meta)
 
-    _seed_full_vault_char(src_root)
+    char_dir, _ = _seed_full_vault_char(src_root)
+    model = b'v -2 -2 0\nv 0 2 0\nv 2 -2 0\nf 1 2 3\n'
+    (char_dir / 'series_emblem.obj').write_bytes(model)
+    (char_dir / 'series_icon.png').write_bytes(b'SERIESPNG')
 
     export_bytes = cc._build_full_vault_export_bytes('blaziken')
     assert export_bytes is not None
@@ -111,6 +114,8 @@ def test_export_import_roundtrip_preserves_everything(tmp_path, monkeypatch):
     # EVERYTHING survived: display assets, costumes, series metadata
     assert (restored / 'fighter.json').exists()
     assert (restored / 'css_icon.png').read_bytes() == b'CSSICON'
+    assert (restored / 'series_icon.png').read_bytes() == b'SERIESPNG'
+    assert (restored / 'series_emblem.obj').read_bytes() == model
     assert (restored / 'csp_0.png').read_bytes() == b'CSP0'
     assert (restored / 'costumes' / 'PlBzNr_csp.png').read_bytes() == b'MCSP0'
     assert entry['custom_series']['name'] == 'Pokémon Plus'
@@ -217,8 +222,9 @@ def test_restore_cannot_overwrite_a_sibling_character(tmp_path, monkeypatch):
     assert (victim / 'fighter.json').read_text(encoding='utf-8') == 'original'
 
 
-def test_restore_refuses_an_executable_member(tmp_path, monkeypatch):
-    """A full-vault export never contains a .exe; one that does is not ours."""
+@pytest.mark.parametrize('member', ['tools/setup.exe', 'other.obj', 'tools/series_emblem.obj'])
+def test_restore_refuses_unexpected_member(tmp_path, monkeypatch, member):
+    """Only the series model at the root is a fighter asset."""
     root = tmp_path / 'vault'
     root.mkdir()
     monkeypatch.setattr(cc, 'CUSTOM_CHARACTERS_PATH', root)
@@ -235,7 +241,7 @@ def test_restore_refuses_an_executable_member(tmp_path, monkeypatch):
             'entry': {'slug': 'evil', 'name': 'Evil'},
         }))
         zf.writestr('fighter.json', json.dumps({'name': 'Evil', 'costumes': []}))
-        zf.writestr('tools/setup.exe', b'MZ')
+        zf.writestr(member, b'MZ')
 
     from core.safe_extract import UnsafeArchiveMember
     with pytest.raises(UnsafeArchiveMember, match='never writes'):

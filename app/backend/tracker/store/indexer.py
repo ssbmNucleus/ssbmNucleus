@@ -661,60 +661,58 @@ def _result_for(game, user_port):
     return None if res is None else ("win" if res else "loss")
 
 
-def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=None,
-                  start=None, end=None):
-    """Shared FROM + WHERE + params for the browser list and its month
-    buckets, so both honour identical filters. Returns (from_sql, where_sql,
-    params). `teams` (0/1) filters singles vs doubles; the win/loss `result`
-    filter is applied in Python (it depends on the final-state inference).
+# Start from the indexed blank codes, then rule out partially identified
+# games. Never assign this port to the user, even when filtering by character.
+_OFFLINE_PLAYER = """((me.code IS NULL OR me.code = '') AND NOT EXISTS (
+    SELECT 1 FROM game_players known
+    WHERE known.game_id = me.game_id AND known.code != ''))"""
+OFFLINE_GAME_IDS = f"SELECT me.game_id FROM game_players me WHERE {_OFFLINE_PLAYER}"
 
-    Codes are stored uppercase, so all code predicates hit idx_gp_code — the
-    identity CROSS JOIN drives the plan down to the user's own games instead
-    of scanning the whole corpus (the UPPER()-wrapped version took 80s+).
-    """
+
+def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=None,
+                  start=None, end=None, scope="personal"):
+    """Shared browser filters. Personal queries only see matching codes.
+    For browsing, either offline player can match the first character.
+    Select game IDs so multiple matching ports still produce one row."""
     where = ["g.parse_ok = 1", f"g.stage IN ({_STAGE_MARKS})", _NO_MODDED_CHARS]
     params = []
-    from_sql = "games g"
-    if codes:
+    slots = []
+    if scope == "offline":
+        slots.append(_OFFLINE_PLAYER)
+    elif codes:
         marks = ",".join("?" for _ in codes)
-        from_sql = "game_players me CROSS JOIN games g ON g.id = me.game_id"
-        where.insert(0, f"me.code IN ({marks})")
+        match = f"me.code IN ({marks})"
+        slots.append(f"({match} OR {_OFFLINE_PLAYER})" if scope == "browser" else match)
         params.extend(codes)
+    if my_char is not None:
+        slots.append("me.character = ?")
+        params.append(my_char)
+    if opp_char is not None or opponent:
+        other = ["op.game_id = me.game_id"]
         if my_char is not None:
-            where.append("me.character = ?")
-            params.append(my_char)
-        opp_conds = ["op.game_id = g.id", "op.port != me.port"]
-        opp_params = []
+            other.append("op.port != me.port")
+        elif codes and scope != "offline":
+            # With no first character selected even a solo offline port
+            # can match. Online, never match the user's own port as opponent.
+            other.append("(op.port != me.port OR NULLIF(me.code, '') IS NULL)")
         if opp_char is not None:
-            opp_conds.append("op.character = ?")
-            opp_params.append(opp_char)
+            other.append("op.character = ?")
+            params.append(opp_char)
         if opponent:
-            opp_conds.append("(op.code LIKE ? OR op.name LIKE ?)")
-            needle = f"%{opponent.upper()}%"
-            opp_params.extend([needle, f"%{opponent}%"])
-        if len(opp_conds) > 2:
-            where.append("EXISTS (SELECT 1 FROM game_players op WHERE "
-                         + " AND ".join(opp_conds) + ")")
-            params.extend(opp_params)
-    else:
-        # no identity: my_char/opp_char both match any slot
-        for ch in (my_char, opp_char):
-            if ch is not None:
-                where.append(
-                    "EXISTS (SELECT 1 FROM game_players x WHERE x.game_id=g.id AND x.character=?)")
-                params.append(ch)
-        if opponent:
-            where.append(
-                "EXISTS (SELECT 1 FROM game_players x WHERE x.game_id=g.id AND "
-                "(x.code LIKE ? OR x.name LIKE ?))")
+            other.append("(op.code LIKE ? OR op.name LIKE ?)")
             params.extend([f"%{opponent.upper()}%", f"%{opponent}%"])
+        slots.append("EXISTS (SELECT 1 FROM game_players op WHERE " + " AND ".join(other) + ")")
+    if slots:
+        where.append("g.id IN (SELECT me.game_id FROM game_players me WHERE " + " AND ".join(slots) + ")")
     if stage is not None:
         where.append("g.stage=?")
         params.append(stage)
     if teams is not None:
         where.append("g.is_teams=?")
         params.append(int(teams))
-    if month:
+    if month == "unknown":
+        where.append("NULLIF(g.start_at, '') IS NULL")
+    elif month:
         where.append("substr(g.start_at, 1, 7) = ?")
         params.append(month)
     # inclusive YYYY-MM-DD day bounds (aggregate._fetch_rows' idiom)
@@ -724,17 +722,16 @@ def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=N
     if end:
         where.append("substr(g.start_at, 1, 10) <= ?")
         params.append(end)
-    return from_sql, " AND ".join(where), params
+    return " AND ".join(where), params
 
 
-def _iter_results(conn, codes, from_sql, where_sql, params):
+def _iter_results(conn, codes, where_sql, params, limit=-1, offset=0):
     """Yield (game_row, players, user_port, result) for the filtered set,
-    newest first — the shared scan used when the win/loss filter is active
-    (result depends on final-state inference, so it can't live in SQL)."""
+    newest first. Win/loss filters need final-state inference before paging."""
     code_set = set(codes)
     rows = conn.execute(
-        f"SELECT g.* FROM {from_sql} WHERE {where_sql} "
-        f"ORDER BY g.start_at DESC, g.id DESC", params).fetchall()
+        f"SELECT g.* FROM games g WHERE {where_sql} "
+        f"ORDER BY g.start_at DESC, g.id DESC LIMIT ? OFFSET ?", params + [limit, offset])
     for g in rows:
         players = json.loads(g["players"]) if g["players"] else []
         user_port = next(
@@ -745,25 +742,27 @@ def _iter_results(conn, codes, from_sql, where_sql, params):
 
 
 def query_month_buckets(conn, user_codes, my_char=None, opp_char=None,
-                        stage=None, opponent=None, result=None, teams=None):
+                        stage=None, opponent=None, result=None, teams=None,
+                        start=None, end=None, scope="personal"):
     """[{ym: 'YYYY-MM', count: N}] newest first, honouring the same filters
     as query_games — the collapsible month sections in the browser."""
     codes = [c.upper() for c in user_codes if c]
-    from_sql, where_sql, params = _build_filter(
-        codes, my_char, opp_char, stage, opponent, teams=teams)
+    where_sql, params = _build_filter(
+        codes, my_char, opp_char, stage, opponent, teams=teams, start=start, end=end,
+        scope=scope)
     if result:
         # win/loss counts need per-game inference; group in Python
         counts = {}
-        for g, _players, _up, res in _iter_results(conn, codes, from_sql, where_sql, params):
-            if res == result and g["start_at"]:
-                ym = g["start_at"][:7]
+        for g, _players, _up, res in _iter_results(conn, codes, where_sql, params):
+            if res == result:
+                ym = (g["start_at"] or "")[:7]
                 counts[ym] = counts.get(ym, 0) + 1
-        return [{"ym": ym, "count": counts[ym]} for ym in sorted(counts, reverse=True)]
+        return [{"ym": ym or "unknown", "count": counts[ym]} for ym in sorted(counts, reverse=True)]
     rows = conn.execute(
-        f"SELECT substr(g.start_at, 1, 7) AS ym, COUNT(*) AS n "
-        f"FROM {from_sql} WHERE {where_sql} AND g.start_at IS NOT NULL "
+        f"SELECT substr(COALESCE(g.start_at, ''), 1, 7) AS ym, COUNT(*) AS n "
+        f"FROM games g WHERE {where_sql} "
         f"GROUP BY ym ORDER BY ym DESC", params).fetchall()
-    return [{"ym": r["ym"], "count": r["n"]} for r in rows]
+    return [{"ym": r["ym"] or "unknown", "count": r["n"]} for r in rows]
 
 
 def _game_dict(g, players, user_port, res):
@@ -784,42 +783,28 @@ def _game_dict(g, players, user_port, res):
 
 def query_games(conn, user_codes, my_char=None, opp_char=None, stage=None,
                 opponent=None, month=None, result=None, teams=None,
-                limit=50, offset=0, start=None, end=None):
+                limit=50, offset=0, start=None, end=None, scope="personal"):
     """Filterable game list, newest first. `user_codes` identifies "me".
     `month` ('YYYY-MM') restricts to one month's games, `start`/`end`
     (inclusive YYYY-MM-DD) to a period; `result` (win/loss) and `teams` (0/1)
     narrow further."""
     codes = [c.upper() for c in user_codes if c]
-    from_sql, where_sql, params = _build_filter(
-        codes, my_char, opp_char, stage, opponent, month, teams, start, end)
+    where_sql, params = _build_filter(
+        codes, my_char, opp_char, stage, opponent, month, teams, start, end, scope)
 
     if result:
         # win/loss can't be a SQL predicate (final-state inference) — filter
         # the month's rows in Python, then page. A month is bounded (hundreds).
-        matched = [(_game_dict(g, players, up, res))
+        matched = [_game_dict(g, players, up, res)
                    for g, players, up, res
-                   in _iter_results(conn, codes, from_sql, where_sql, params)
+                   in _iter_results(conn, codes, where_sql, params)
                    if res == result]
         return {"total": len(matched), "games": matched[offset:offset + limit]}
 
     total = conn.execute(
-        f"SELECT COUNT(*) AS n FROM {from_sql} WHERE {where_sql}",
+        f"SELECT COUNT(*) AS n FROM games g WHERE {where_sql}",
         params).fetchone()["n"]
-    rows = conn.execute(
-        f"SELECT g.* FROM {from_sql} WHERE {where_sql} "
-        f"ORDER BY g.start_at DESC, g.id DESC LIMIT ? OFFSET ?",
-        params + [limit, offset]).fetchall()
-
-    code_set = set(codes)
-    games = []
-    for g in rows:
-        players = json.loads(g["players"]) if g["players"] else []
-        user_port = next(
-            (p["port"] for p in players
-             if (p.get("code") or "").upper() in code_set), None)
-        games.append(_game_dict(
-            g, players, user_port,
-            _result_for(g, user_port) if len(players) == 2 else None))
+    games = [_game_dict(*row) for row in _iter_results(conn, codes, where_sql, params, limit, offset)]
     return {"total": total, "games": games}
 
 
@@ -859,7 +844,7 @@ def codes_for_account_names(conn, names, exclude_codes=()):
     return out
 
 
-def filter_facets(conn, user_codes):
+def filter_facets(conn, user_codes, include_offline=False):
     """Distinct characters/stages with counts, for the filter dropdowns."""
     codes = [c.upper() for c in user_codes if c]
     facets = {"my_characters": [], "opp_characters": [], "stages": []}
@@ -879,6 +864,19 @@ def filter_facets(conn, user_codes):
             f"SELECT character, COUNT(*) AS games FROM game_players "
             f"WHERE character IN ({_CHAR_MARKS}) GROUP BY character ORDER BY games DESC")]
         facets["opp_characters"] = facets["my_characters"]
+    if codes and include_offline:
+        # Both character menus can match any offline port. Count mirrors once.
+        offline = dict(conn.execute(
+            f"SELECT character, COUNT(DISTINCT game_id) FROM game_players "
+            f"WHERE game_id IN ({OFFLINE_GAME_IDS}) AND character IN ({_CHAR_MARKS}) "
+            "GROUP BY character"))
+        for side in ("my_characters", "opp_characters"):
+            counts = offline.copy()
+            for row in facets[side]:
+                char = row["character"]
+                counts[char] = counts.get(char, 0) + row["games"]
+            facets[side] = [{"character": c, "games": counts[c]}
+                            for c in sorted(counts, key=counts.get, reverse=True)]
     facets["stages"] = [dict(r) for r in conn.execute(
         f"SELECT stage, COUNT(*) AS games FROM games "
         f"WHERE parse_ok=1 AND stage IN ({_STAGE_MARKS}) "

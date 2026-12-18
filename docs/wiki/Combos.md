@@ -30,6 +30,10 @@ game by game.
 
 Open **Tracker → Combo Video** and click **Add combo**. Search your combos or choose a frame range from a replay, and point at a result to watch it in a light preview. Add it to the timeline or keep it in the bin. Drag clips into order, and select a clip to trim, duplicate, or remove it. Choose **Fade through black** if you want a fade between two clips.
 
+Both players’ combos from **Offline** games appear in Combo search. To use a moment
+without a detected combo, choose **Replay ranges**, filter by character, stage or month,
+then click **Set range** and enter the first and last frames.
+
 Pick a song in **Music**. The offset skips the start of the song, and **Fade out** sets how many seconds the song fades before the video ends. Preview the edit and click **Save project** to reopen it later.
 
 **Render this clip** records one clip, so the preview can show the real game for it. The clip's badge shows its progress and turns **Stale** when its recording settings change. Vault skins and stage skins are set for the project under **Project skins…**, and each clip can override them. A clip can also reframe the game's camera for its real render (**Fixed framing** or a **Move** from one framing to another), fly a free camera along a **Path** of keyframes you place on the clip (scrub, **Add keyframe**, set the camera; drag a keyframe's diamond to move it in time; the camera follows a smooth curve through every keyframe; a path your own AI set over MCP may frame or follow the fighters, and the editor keeps that), or use a tracked camera that follows the fighters (**Follow**, **Close on me**, **Sweep**, **Finisher**), optionally with **Freeze on the last hit** (80 frames longer); the light preview shows only the zoom and pan of a framing or a path. Clips without a camera of their own use the project's **Camera style** from **Render for real**. The light preview cannot show skins.

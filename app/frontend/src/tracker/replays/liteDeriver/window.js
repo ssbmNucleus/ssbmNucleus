@@ -35,6 +35,12 @@ export function sliceStageState(stage, lo, hi) {
   return out
 }
 
+// Keep the entire interaction, even when only one contact overlaps the clip.
+export function sliceConversions(conversions, start, end) {
+  return Object.fromEntries(Object.entries(conversions || {}).map(([actor, rows]) =>
+    [actor, rows.filter(c => c.end_frame >= start && c.start_frame <= end)]))
+}
+
 const sliceTrack = (v, lo, hi) =>
   v != null && typeof v.slice === 'function' ? v.slice(lo, hi + 1) : v
 
@@ -50,8 +56,7 @@ export function windowBundle(bundle, startFrame, endFrame, pad = 45) {
     } else frames[key] = Array.isArray(ports) ? ports.map(v => sliceTrack(v, lo, hi)) : ports
   }
   const start = meta.start_frame + lo, end = meta.start_frame + hi
-  const conversions = Object.fromEntries(Object.entries(bundle.conversions || {}).map(([actor, rows]) =>
-    [actor, rows.filter(c => c.end_frame >= start && c.start_frame <= end)]))
+  const conversions = sliceConversions(bundle.conversions, start, end)
   const out = { meta: { ...meta, start_frame: start, n: hi - lo + 1 }, frames, conversions }
   if (bundle.items) {
     out.items = []

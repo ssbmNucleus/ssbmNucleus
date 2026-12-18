@@ -494,7 +494,8 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                  killed=None, min_frames=None, max_frames=None):
     """Filterable combo list. `char`/`opp_char` are attacker/victim external
     ids. `mine` = 'me' (my combos) or 'vs' (combos done to me), resolved
-    through the user's claimed codes. `kind` = 'true' (hitstun/tech-chase
+    through the user's claimed codes. 'clips' adds both offline ports to
+    the editor's selection of my combos. `kind` = 'true' (hitstun/tech-chase
     the whole way) or 'string' (victim regained control between hits); rows
     extracted before the flag existed match neither until re-analyzed.
     `date_from`/`date_to` are ISO date prefixes compared against start_at
@@ -504,7 +505,14 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
     none of these; the user's AI may, tracker/mcp/data_tools.py)."""
     codes = [c.upper() for c in user_codes if c]
     where, params = [], []
-    if mine == "me" and codes:
+    if mine == "clips" and codes:
+        # The editor includes both sides of offline games without broadening
+        # the personal "me" or "vs" searches.
+        from ..store.indexer import OFFLINE_GAME_IDS
+        marks = ",".join("?" for _ in codes)
+        where.append(f"(c.code IN ({marks}) OR c.game_id IN ({OFFLINE_GAME_IDS}))")
+        params.extend(codes)
+    elif mine == "me" and codes:
         marks = ",".join("?" for _ in codes)
         where.append(f"c.code IN ({marks})")
         params.extend(codes)

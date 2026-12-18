@@ -1145,7 +1145,7 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
                                   ('rejected', 'Rejected fighter', 'PlRe.dat', 'other'),
                                   ('changed', 'Changed fighter', 'PlCh.dat', 'changed')):
         _json(workspace.project.parent / f'data/fighters/{key}.json',
-              {'name': name, 'files': {'fighterDataPath': ident},
+              {'name': name, 'files': {'fighterDataPath': ident}, 'seriesID': 17,
                'announcerCall': 510054 if key == 'custom' else 540000,
                'costumes': [{'file': {'fileName': 'PlCcGr.dat'}}]})
         sources = {'main.c': slug.encode()}
@@ -1222,6 +1222,8 @@ def test_fighter_source_matches_installed_slug_and_uses_game_roster_validation(w
     assert {'name': 'Same name', 'reason': "Built from the Vault's current source."} in result['changed']
     fighters = shelf.game_dir(shelf.get(result['entryId'])) / 'fighters'
     assert {path.name for path in fighters.iterdir()} == {'f003', 'f003.mufighter'}
+    # The loose roster carries no project series table or custom emblem.
+    assert json.loads((fighters / 'f003/fighter.json').read_text())['seriesID'] == 11
 
 def test_update_waits_during_client_pick_and_import(workspace, monkeypatch):
     import threading

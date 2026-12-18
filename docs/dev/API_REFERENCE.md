@@ -199,6 +199,13 @@ its database and gate. The cloud Vault uses a second gate. Replays, stats,
 combo scanning and watch sessions exchange local replay IDs. Share URLs and
 remote upload status are separate data.
 
+- `/replays` and `/replays/months` include games without connect codes. Use
+  `result=offline` for just those games, `date=YYYY-MM-DD` for the recorded day
+  or `month=unknown` for undated games. `/replays/facets` accepts `scope=browser`
+  to include offline characters or `scope=library` for the full range picker.
+  Personal stats still require a matching code. The editor uses `/combos?mine=clips`
+  for personal and offline clips. `/combo-video/replays` accepts `my_char`, `opp_char`,
+  `stage` and `month` across the whole index.
 - Watch Lite uses finalized replay frames and derives playback from the
   original replay where available. [Replay wire contract](raw-slp-vault.md)
   and [Watch Lite derivation](lite-deriver.md) describe the cross-client formats.

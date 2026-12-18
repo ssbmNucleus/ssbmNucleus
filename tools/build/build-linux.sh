@@ -34,6 +34,7 @@ if ! command -v python3 &> /dev/null; then
     exit 1
 fi
 
+python3 "$SCRIPT_DIR/generate_extra_types.py" --check
 # Create/activate virtual environment
 if [ -f "venv/bin/activate" ]; then
     echo "Activating existing Linux virtual environment..."
@@ -213,7 +214,6 @@ fi
 if "$VENV_PYTHON" "$SCRIPT_DIR/ship_guard.py" gate play --stable; then
     PLAY_STABLE=1
 fi
-"$VENV_PYTHON" "$SCRIPT_DIR/generate_extra_types.py"
 npm run build
 
 if [ -d "dist" ]; then

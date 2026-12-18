@@ -38,17 +38,6 @@ async function gunzipBytes(resp) {
   return new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer())
 }
 
-async function fetchConversions(id) {
-  try {
-    const r = await fetch(`${API}/_c/${id}`)
-    if (!r.ok) return null
-    const value = JSON.parse(new TextDecoder().decode(await gunzipBytes(r)))
-    return value && Array.isArray(value['0']) && Array.isArray(value['1']) ? value : null
-  } catch {
-    return null       // the timeline falls back to its percent heuristic
-  }
-}
-
 /** "Fox (FOXY#123) vs Marth (ABC#456)" — the matchup, which is what a person
  *  scanning a chat log is actually looking for. */
 function matchupOf(game) {
@@ -91,10 +80,9 @@ async function main() {
   let bundle
   try {
     say('loading replay…')
-    const conv = meta.has_conv ? fetchConversions(CFG.id) : Promise.resolve(null)
     const r = await fetch(`${API}/_b/${CFG.id}`)
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    bundle = await shareBundle(await gunzipBytes(r), await conv)
+    bundle = await shareBundle(await gunzipBytes(r))
   } catch (e) {
     return say(`could not load this replay: ${e.message}`)
   }

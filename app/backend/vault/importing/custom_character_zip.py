@@ -107,7 +107,8 @@ def _restore_full_vault_export(zf, payload, fallback_name, budget=None):
             continue
         parts = member_parts(member)  # raises UnsafeArchiveMember
         suffix = Path(parts[-1]).suffix.lower()
-        if suffix not in _RESTORE_ALLOWED_SUFFIXES:
+        # The ISO scanner writes exactly this model beside series_icon.png.
+        if suffix not in _RESTORE_ALLOWED_SUFFIXES and parts != ('series_emblem.obj',):
             raise UnsafeArchiveMember(
                 f"this export carries a file type Nucleus never writes: {parts[-1]}")
         wanted.append(member)

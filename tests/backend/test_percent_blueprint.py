@@ -64,7 +64,8 @@ def client(tmp_path, monkeypatch, open_project):
     files_dir.mkdir(parents=True)
     (project_dir / 'project.mexproj').write_text('', encoding='utf-8')
     if VANILLA_IFALL.exists():
-        shutil.copy(str(VANILLA_IFALL), str(files_dir / 'IfAll.usd'))
+        # Editable project files must not inherit the reference bank's read-only mode.
+        shutil.copyfile(str(VANILLA_IFALL), str(files_dir / 'IfAll.usd'))
     open_project(project_dir / 'project.mexproj')
 
     # A derived HUD set, away from the real one: the shipped slot manifests
@@ -163,7 +164,7 @@ def test_dat_import_diffs_against_vanilla(client, tmp_path):
     }, content_type='multipart/form-data')
     seed_id = res.get_json()['mods'][0]['id']
     modded = tmp_path / 'IfAll.usd'
-    shutil.copy(str(VANILLA_IFALL), str(modded))
+    shutil.copyfile(VANILLA_IFALL, modded)
     project_percent.apply_percent_mod(seed_id, modded)
 
     zip_buf = io.BytesIO()

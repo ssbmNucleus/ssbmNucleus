@@ -189,7 +189,7 @@ export default function SeriesPicker({
         className="series-pick series-pick--upload"
         onMouseEnter={playHoverSound}
         onClick={() => { playSound('boop'); seriesFileRef.current?.click() }}
-        title="Upload your own franchise icon (PNG, shown at 80x64)"
+        title="Replace the franchise icon (80×64 PNG). Without a results model, the game uses the Smash Bros. emblem."
       >
         <span className="series-pick-noicon">⬆</span>
         <span className="series-pick-name">Upload PNG…</span>

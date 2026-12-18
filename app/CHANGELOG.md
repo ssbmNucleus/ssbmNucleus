@@ -2,6 +2,15 @@
 
 All notable changes to SSBM Nucleus are documented here.
 
+## 0.11.1 — 2026-12-18
+
+- **Games** installs or updates **Nucleus Unlocked** to client 0.2.1.
+- **Tracker** and **Combo Video** list offline replays, including Wii and Unlocked offline matches, as **Offline**. They do not change your player stats.
+- Changing a custom character's emblem icon keeps the icon and the results-screen model together, which fixes a crash after import or install.
+- **Tracker** stats count a stock taken within a situation's three seconds as a gain, and count rollback replays once per frame.
+- **Watch Lite**, phones and share links work out punishes from the replay itself.
+- **Cloud Vault** no longer uploads every punish file again after a detector fix.
+
 ## 0.11.0 — 2026-12-13
 
 - **Tracker → Combo Video** edits clips from Slippi replays on a timeline. Trim by frame, add music or fades, save the project, and export with Watch Lite or Slippi playback Dolphin.

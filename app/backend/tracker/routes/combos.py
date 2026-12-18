@@ -38,7 +38,8 @@ def combos_status():
 @nucleome_bp.route("/combos", methods=["GET"])
 def list_combos():
     """Filterable combo browser. mine=me|vs picks direction (my combos vs
-    combos done to me); char/opp_char are attacker/victim external ids;
+    combos done to me); mine=clips also includes offline combos in the
+    editor. char/opp_char are attacker/victim external ids;
     min_moves, min_damage, kills=1, min_start/max_start (percent), and
     kind=true|string (true combo vs the victim escaping between hits) narrow;
     sort=recent|damage|moves|start_percent|duration, direction=asc|desc."""

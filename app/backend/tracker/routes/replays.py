@@ -20,7 +20,7 @@ from core.child_env import child_environment
 from core.path_safety import NotLocalPath
 from tracker.cloud import vault_client, vault_sync
 from tracker.routes import nucleome
-from tracker.routes.nucleome import _synced_game_ids, nucleome_bp
+from tracker.routes.nucleome import _day_arg, _synced_game_ids, nucleome_bp
 from tracker.store import identity, indexer
 from tracker.store.games import _validate_indexed_path
 
@@ -198,27 +198,27 @@ def _teams_arg():
     return {"singles": 0, "doubles": 1}.get(v)  # None if unset/other
 
 
+def _int_arg(name):
+    v = request.args.get(name)
+    return int(v) if v not in (None, "") else None
+
+
+def _browser_filters(conn):
+    day = _day_arg("date")
+    scope = "offline" if request.args.get("result") == "offline" else "browser"
+    return dict(user_codes=_user_codes(conn), scope=scope,
+                my_char=_int_arg("my_char"), opp_char=_int_arg("opp_char"),
+                stage=_int_arg("stage"), opponent=request.args.get("opponent") or None,
+                result=_result_arg(), teams=_teams_arg(), start=day, end=day)
+
+
 @nucleome_bp.route("/replays", methods=["GET"])
 def list_replays():
-    def _int_arg(name):
-        v = request.args.get(name)
-        return int(v) if v not in (None, "") else None
-
     conn = indexer.connect()
     try:
         result = indexer.query_games(
-            conn,
-            user_codes=_user_codes(conn),
-            my_char=_int_arg("my_char"),
-            opp_char=_int_arg("opp_char"),
-            stage=_int_arg("stage"),
-            opponent=request.args.get("opponent") or None,
-            month=request.args.get("month") or None,
-            result=_result_arg(),
-            teams=_teams_arg(),
-            limit=min(_int_arg("limit") or 50, 200),
-            offset=_int_arg("offset") or 0,
-        )
+            conn, **_browser_filters(conn), month=request.args.get("month") or None,
+            limit=min(_int_arg("limit") or 50, 200), offset=_int_arg("offset") or 0)
         # `synced` drives the row's share-link button: only a game already in
         # the cloud vault has a public page to link to.
         synced = _synced_game_ids(conn, [g["id"] for g in result["games"]])
@@ -244,7 +244,9 @@ def list_replays():
 def replay_facets():
     conn = indexer.connect()
     try:
-        return jsonify(indexer.filter_facets(conn, _user_codes(conn)))
+        scope = request.args.get("scope")
+        codes = [] if scope == "library" else _user_codes(conn)
+        return jsonify(indexer.filter_facets(conn, codes, include_offline=scope == "browser"))
     finally:
         conn.close()
 
@@ -253,22 +255,9 @@ def replay_facets():
 def replay_months():
     """[{ym, count}] month buckets for the collapsible list, honouring the
     active filters (same args as /replays minus paging)."""
-    def _int_arg(name):
-        v = request.args.get(name)
-        return int(v) if v not in (None, "") else None
-
     conn = indexer.connect()
     try:
-        return jsonify({"months": indexer.query_month_buckets(
-            conn,
-            user_codes=_user_codes(conn),
-            my_char=_int_arg("my_char"),
-            opp_char=_int_arg("opp_char"),
-            stage=_int_arg("stage"),
-            opponent=request.args.get("opponent") or None,
-            result=_result_arg(),
-            teams=_teams_arg(),
-        )})
+        return jsonify({"months": indexer.query_month_buckets(conn, **_browser_filters(conn))})
     except ValueError:
         return jsonify({"error": "bad numeric filter"}), 400
     finally:

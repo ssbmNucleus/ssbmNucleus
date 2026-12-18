@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveFromSlp } from './liteDeriver/index.js'
+import { deriveFromSlp, windowBundle } from './liteDeriver/index.js'
 
 // The existing transport reads Electron configuration at import time.
 const oldWindow = globalThis.window
@@ -9,7 +9,7 @@ const helpers = await import('./liteClipLoader.js')
 const { BACKEND_URL, BACKEND_TOKEN } = await import('../../shared/config/config.js')
 if (oldWindow === undefined) delete globalThis.window
 else globalThis.window = oldWindow
-const { narrowAnimations, mergeConversions, pythonDeriverEnabled } = helpers
+const { narrowAnimations, pythonDeriverEnabled } = helpers
 
 const cm = {
   actionNameById: ['Wait', 'AttackAirF', 'Fall', 'Missing'],
@@ -47,19 +47,17 @@ test('a star or screen KO keeps DamageFall, the pose it draws, though the replay
 })
 
 test('conversions overlap the actual padded window inclusively, keeping TRUE frames and evidence', () => {
-  const source = bundle()
   const before = { start_frame: 90, end_frame: 99 }
   const enter = { start_frame: 95, end_frame: 100, evidence: { hits: 2 } }
   const leave = { start_frame: 103, end_frame: 110 }
   const after = { start_frame: 104, end_frame: 120 }
   const conversions = { 0: [before, enter, leave, after], 1: [] }
-  const merged = mergeConversions(source, conversions)
-  assert.deepEqual(merged.conversions, { 0: [enter, leave], 1: [] })
-  assert.equal(merged.conversions[0][0], enter)
-  assert.deepEqual(source.conversions, {})
+  const source = { ...bundle(), meta: { ...bundle().meta, start_frame: 90, n: 31 }, conversions }
+  const clipped = windowBundle(source, 101, 102, 1)
+  assert.deepEqual(clipped.conversions, { 0: [enter, leave], 1: [] })
+  assert.equal(clipped.conversions[0][0], enter)
+  assert.equal(source.conversions, conversions)
   assert.equal(conversions[0].length, 4)
-  source.meta.players.push({})
-  assert.deepEqual(mergeConversions(source, conversions).conversions, {})
 })
 
 test('only the exact python override opts out, and unavailable storage is harmless', () => {
@@ -101,9 +99,6 @@ async function setup(t, { workerBundle = bundle(), override = null, workerError,
     if (custom) return custom
     if (u.pathname.includes('/slp/')) return new Response(slp)
     if (u.pathname.endsWith('/resolve')) return json({ game_id: 8, start_frame: 100, end_frame: 103 })
-    if (u.pathname.includes('/conversions/')) return json({ 0: [
-      { start_frame: 80, end_frame: 99 }, { start_frame: 99, end_frame: 101 },
-    ], 1: [] })
     if (u.pathname.endsWith('/charmaps')) return json(cm)
     if (u.pathname.includes('/pack/')) return json(full)
     if (/\/clip(?:\/|-ref\/|-share\/)/.test(u.pathname)) return json({ legacy: true })
@@ -125,7 +120,9 @@ async function setup(t, { workerBundle = bundle(), override = null, workerError,
 }
 
 test('local game uses authenticated raw bytes, a worker, both forms and follower packs', async t => {
-  const { loadLiteClip, calls, workers } = await setup(t)
+  const workerBundle = bundle()
+  workerBundle.conversions = { 0: [{ start_frame: 99, end_frame: 101 }], 1: [] }
+  const { loadLiteClip, calls, workers } = await setup(t, { workerBundle })
   const result = await loadLiteClip({ gameId: 8, start: 100, end: 103 })
   assert.equal(result.bundle.meta.finalized, true)
   assert.deepEqual(result.bundle.conversions, { 0: [{ start_frame: 99, end_frame: 101 }], 1: [] })
@@ -135,7 +132,7 @@ test('local game uses authenticated raw bytes, a worker, both forms and follower
   assert.equal(workers[0].message.bytes.byteLength, 3)
   assert.equal(workers[0].terminated, true)
   for (const cid of [1, 7, 11, 19]) assert.ok(calls.includes(`/api/nucleome/lite/pack/${cid}`))
-  assert.ok(calls.includes('/api/nucleome/lite/conversions/8?conversions=1'))
+  assert.equal(calls.some(path => path.includes('/conversions/')), false)
   assert.equal(calls.some(path => path.includes('/clip/')), false)
   await loadLiteClip({ gameId: 8 })
   assert.deepEqual(workers[1].message.options, {})
@@ -151,8 +148,9 @@ test('minted refs resolve before requesting raw bytes with the resolved window',
 })
 
 test('the video editor can load a frame window without computing conversions', async t => {
-  const { loadLiteClip, calls } = await setup(t)
+  const { loadLiteClip, calls, workers } = await setup(t)
   const result = await loadLiteClip({ gameId: 8, start: 100, end: 103, includeConversions: false })
+  assert.equal(workers[0].message.options.includeConversions, false)
   assert.deepEqual(result.bundle.conversions, {})
   assert.equal(result.available, true)
   assert.ok(calls.includes('/api/nucleome/lite/slp/8'))
@@ -174,12 +172,13 @@ test('the Python override preserves legacy game and ref routes', async t => {
   assert.equal(workers.length, 0)
 })
 
-test('missing packs and a failed conversions parse still permit dot playback', async t => {
-  const { loadLiteClip } = await setup(t, { respond: u => /\/(pack|conversions)\//.test(u.pathname)
+test('missing packs still permit dot playback with worker conversions', async t => {
+  const conversions = { 0: [], 1: [] }
+  const { loadLiteClip } = await setup(t, { workerBundle: { ...bundle(), conversions }, respond: u => u.pathname.includes('/pack/')
     ? json({ error: 'unavailable' }, 404) : null })
   const result = await loadLiteClip({ gameId: 8 })
   assert.equal(result.available, false)
-  assert.deepEqual(result.bundle.conversions, {})
+  assert.deepEqual(result.bundle.conversions, conversions)
 })
 
 test('a failed charmaps request is asked again', async t => {

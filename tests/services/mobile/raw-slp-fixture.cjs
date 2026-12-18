@@ -32,10 +32,11 @@ function replayBytes(fids = [-123, -122, -121, -122, -121, -120]) {
       post.writeInt32BE(fid, 1);
       post[5] = port;
       post[7] = port === 0 ? 1 : 18;
-      post.writeUInt16BE(port === 1 && fid > -123 ? 75 : 14, 8);
+      post.writeUInt16BE(port === 1 && fid > fids[0] ? 75 : 14, 8);
       post.writeFloatBE((port ? 1 : -1) * 15, 0xa);
       post.writeFloatBE(port ? -1 : 1, 0x12);
-      post.writeFloatBE(port ? Math.max(0, fid + 123) * 8 : 0, 0x16);
+      post.writeFloatBE(port ? Math.max(0, fid - fids[0]) * 8 : 0, 0x16);
+      if (!port && fid >= 0) post[0x1e] = 14;
       post.writeFloatBE(60, 0x1a);
       post[0x21] = 4;
       events.push(post);

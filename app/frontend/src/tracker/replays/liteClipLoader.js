@@ -60,13 +60,6 @@ export function narrowAnimations(bundle, charmaps, fullPacks) {
   return anim
 }
 
-export function mergeConversions(bundle, conversions) {
-  const start = bundle.meta.start_frame, end = start + bundle.meta.n - 1
-  return { ...bundle, conversions: bundle.meta.players.length !== 2 ? {} :
-    Object.fromEntries(Object.entries(conversions || {}).map(([port, rows]) =>
-      [port, rows.filter(c => c.end_frame >= start && c.start_frame <= end)])) }
-}
-
 /** The renderer's charmaps; a failed request is forgotten so the next call
  * asks again. */
 export function getCharmaps() {
@@ -147,21 +140,18 @@ async function loadClip({ gameId, start, end, clipRef, includeConversions, signa
   }
   if (!Number.isSafeInteger(Number(gameId)) || Number(gameId) < 1) throw new Error('Invalid game id')
 
-  const [derived, conversions, charmaps] = await Promise.all([
+  const [bundle, charmaps] = await Promise.all([
     (async () => {
       const response = await authenticatedFetch(api.url(`${API}/slp/${gameId}`), { signal })
       if (!response.ok) throw new Error(`Replay unavailable (HTTP ${response.status})`)
       // Match the old route: a clip requires both bounds, otherwise whole game.
-      return derive(await response.arrayBuffer(), start != null && end != null ? { start, end } : {}, signal)
+      const options = start != null && end != null ? { start, end } : {}
+      if (!includeConversions) options.includeConversions = false
+      return derive(await response.arrayBuffer(), options, signal)
     })(),
-    // A peppi parse failure must not prevent the JS parser playing a replay.
-    includeConversions
-      ? api.get(`${API}/conversions/${gameId}`, { query: { conversions: 1 } }).catch(() => ({}))
-      : {},
     getCharmaps().catch(() => null),
   ])
-  if (!derived?.meta || derived.meta.n < 2) throw new Error('Clip frames out of range for this game')
-  const bundle = mergeConversions(derived, conversions)
+  if (!bundle?.meta || bundle.meta.n < 2) throw new Error('Clip frames out of range for this game')
   if (!charmaps) return { bundle, anim: {}, available: false }
   const fullPacks = Object.fromEntries(await Promise.all(
     [...animationNeeds(bundle, charmaps).keys()].map(async cid => [cid, await getPack(cid).catch(() => ({}))]),

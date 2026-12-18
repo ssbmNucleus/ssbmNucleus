@@ -43,6 +43,14 @@ from ..store import indexer
 # v4: bundles carry `frames.lt` (analog trigger press depth) so shield bubbles
 # render at the true in-game size (hard press = half the size factor of a
 # light one). Every bundle's content changes — no relabel, full re-push.
+# Deliberately NOT bumped for the 2026-12-04 rollback fix: bundles derived
+# since carry conversions counted one row per frame (each interaction says
+# "detector" version 2) and item tracks without rolled-back items; older
+# frames-v4 blobs keep version-1 conversions. Same shape, so every viewer
+# reads both. A bump would re-derive and re-PUT every frames-synced game for
+# an overlay; raw uploads (the default) overlay the conversion sidecar, and
+# one built by the old detector is not pushed again either
+# (vault_raw.CONV_DERIVER).
 DERIVER = "frames-v4"
 
 

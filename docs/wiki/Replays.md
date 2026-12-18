@@ -2,9 +2,15 @@
 
 Open **Replays** in Tracker to browse every game Nucleus has indexed from your
 replay folders. Games are grouped by month, newest first. Use the
-character, opponent, stage, result, and singles/doubles filters to narrow the
+character, opponent, stage, replay date (UTC), result, and singles/doubles filters to narrow the
 list. When an online replay's metadata has no names, Tracker reads player names and
 connect codes from the start of the game.
+
+With a saved connect code, the list includes your games and **Offline** replays from consoles
+or local play. Choose **Any result → Offline** to see only games where no player has a code.
+Ports identify players, such as **P2 Falco vs P4 Marth**. Either character filter matches any
+offline port. Games without a timestamp appear under **Unknown date**. Offline games have
+no personal win or loss and do not affect stats or opponent history.
 
 ## Replay folders
 
