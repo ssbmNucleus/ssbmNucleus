@@ -7,6 +7,7 @@ import {
 } from './api'
 import { claimTokenFromHash } from './account-generation'
 import { el, esc, toast, num, sheet, sheetRow } from './ui'
+import { listedGames, shownGames, vanillaChar } from './listed-games'
 import { renderGames } from './games'
 import { renderCombos } from './combos'
 import { renderStats } from './stats'
@@ -67,40 +68,12 @@ const store = {
 
 function applyLibrary() {
   const games = applyIdentity(store.rawGames)
-  store.games = surfaceable(games)
+  store.games = listedGames(games, getCodes().length > 0)
   // Combos are scoped to the games that survived: a game not worth listing
   // (CPU practice, modded characters) has no combos worth showing either.
   store.combos = surfaceableCombos(store.rawCombos, store.games)
 }
 
-// Desktop parity (indexer.VANILLA_STAGE_IDS / VANILLA_CHAR_IDS): games on
-// modded stages or featuring modded characters ("Char 26") are synced but
-// never surfaced — no names, no icons, and the renderer can't dress them.
-const VANILLA_STAGES = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-  15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32])
-const vanillaChar = (c) => c != null && c >= 0 && c <= 25
-
-// The desktop's list is a JOIN on your connect codes (indexer._build_filter:
-// `me.code IN (...)`), so a game you are not in — CPU practice, offline VS,
-// anything pre-rollback with no codes at all — is indexed but never listed.
-// The phone synced all of them and showed them as unattributed rows with a
-// blank result. Matching the rule rather than blacklisting CPUs catches the
-// whole class, and it is why the desktop never needed a `type` check here.
-//
-// The exception is a phone with no codes claimed yet: filtering on an empty
-// set would show an empty app, so it falls back to showing everything.
-function surfaceable(games) {
-  const claimed = getCodes().length > 0
-  return games.filter((g) => VANILLA_STAGES.has(g.stage)
-    // solo training-mode replays (one port) aren't watchable games — the
-    // corpus has hundreds and they rendered as weird one-player rows
-    && (g.players || []).length >= 2
-    && (!claimed || g.user_port != null)
-    // the desktop's month buckets require a date (`g.start_at IS NOT NULL`),
-    // so an undated replay is unreachable there — no "Unknown date" section
-    && !!g.start_at
-    && (g.players || []).every((p) => vanillaChar(p.character)))
-}
 function surfaceableCombos(combos, games) {
   // Tag each combo with whose it is: the detector indexes BOTH directions, so
   // "my combos" vs "me getting comboed" is an attribution, not a query.
@@ -145,7 +118,7 @@ function openCombo(c) {
 // ── settings sheet: vault info + the disconnect that can't be fat-fingered ──
 function openSettings() {
   const sh = sheet('Vault')
-  const synced = num(store.games.length)
+  const synced = num(shownGames(store.games).length)
   const when = store.fetchedAt
     ? new Date(store.fetchedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
     : '—'
@@ -216,7 +189,7 @@ function renderTab(direction = null) {
     // character/stage options from the games list instead of a loaded page
     renderCombos(view, store, openCombo)
   } else if (store.tab === 'stats') {
-    renderStats(view, store.games)
+    renderStats(view, shownGames(store.games))
   } else if (store.tab === 'tourney') {
     renderTournaments(view, store.games, openGame)
   } else if (store.tab === 'randall') {

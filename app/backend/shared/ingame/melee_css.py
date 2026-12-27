@@ -4,6 +4,12 @@ live RAM (melee_mem) and driven over the pipe (melee_pipe). No timing guesswork:
 we read the cursor's actual position every step and steer toward the target, so
 positioning is deterministic regardless of cursor acceleration or grid layout.
 
+The hand is read through the pointer the game keeps to it (the entity's own X, Y
+and state). The fixed addresses below are a place in a pool: which object sits
+there depends on what the menus before allocated, and they read (0, 0) or a
+stranger's position on one start in two when the menus are left early (measured
+2026-12-24). They stay as the reading of last resort.
+
 Ported from tools/ingame/nucleus/melee_css.py (class identical; dev __main__ demo
 dropped). Addresses (Melee 1.02, found empirically by the harness's discover.py):
   port-1 cursor X  0x804A85FC  (float, ~ -30 left .. +30 right)
@@ -21,6 +27,16 @@ P1_LOCKED = 0x804AA162  # 0 = hovering, 1 = locked in (coin down)
 # Roy=24). The value libmelee's "Extract Menu Info" gecko code reads -- it lets
 # us CONFIRM which character the cursor is actually over (vs trusting coords).
 P1_HOVERED = 0x803F0E0A
+# Port 1's hand: *(this) is the entity; +0x05 state (0 empty, 1 the coin in hand
+# over a fighter, 2 the coin down: locked in), +0x0C/+0x10 the hand's X/Y. Its
+# finger, which is what picks a cell and what every coordinate here means, is
+# beside that by a fixed step.
+P1_HAND = 0x804A0BC0
+HAND_STATE, HAND_X, HAND_Y = 0x05, 0x0C, 0x10
+FINGER_DX, FINGER_DY = 1.58, -4.6
+
+
+NUDGE = 0.12       # the least deflection that moves the hand
 
 
 def clamp(v, lo, hi):
@@ -35,11 +51,19 @@ class Cursor:
     def pos(self):
         """Validated cursor read; returns (None, None) on an out-of-range or
         NaN value (the address occasionally returns a transient garbage read)."""
-        x = self.d.f32(P1_CURSOR_X)
-        y = self.d.f32(P1_CURSOR_Y)
+        hand = self._hand()
+        if hand is not None:
+            x, y = self.d.f32(hand + HAND_X), self.d.f32(hand + HAND_Y)
+            if x is not None and y is not None:
+                x, y = x + FINGER_DX, y + FINGER_DY
+        else:
+            x, y = self.d.f32(P1_CURSOR_X), self.d.f32(P1_CURSOR_Y)
         if x is None or y is None or x != x or y != y or abs(x) > 45 or abs(y) > 40:
             return (None, None)
         return (x, y)
+
+    def _hand(self):
+        return self.d.deref(P1_HAND)
 
     def read_pos(self, tries=5):
         for _ in range(tries):
@@ -59,6 +83,9 @@ class Cursor:
         return self.d.u8(P1_HOVERED)
 
     def locked(self):
+        hand = self._hand()
+        if hand is not None:
+            return self.d.u8(hand + HAND_STATE) == 2
         return self.d.u8(P1_LOCKED) == 1
 
     def unlock(self):
@@ -111,6 +138,14 @@ class Cursor:
         the cursor overshooting/oscillating, so it converges tight enough
         (tol ~1 unit) to land on the lockable centre of the cell. x=1.0 right,
         y=1.0 down."""
+        def push(error, moved):
+            stick = clamp(kp * error - kd * moved, -0.5, 0.5)
+            # Just outside `tol` that is less than the game takes notice of: the
+            # hand stood there until the 8 s ran out, on two picks in three.
+            if abs(error) >= tol and abs(moved) < 0.01 and abs(stick) < NUDGE:
+                return NUDGE if error > 0 else -NUDGE
+            return stick
+
         start = time.time()
         prev = None
         while time.time() - start < timeout:
@@ -127,9 +162,7 @@ class Cursor:
                 return True
             vx = (x - prev[0]) if prev else 0.0
             vy = (y - prev[1]) if prev else 0.0
-            sx = 0.5 + clamp(kp * ex - kd * vx, -0.5, 0.5)
-            sy = 0.5 + clamp(kp * ey - kd * vy, -0.5, 0.5)
-            self.p.main(sx, sy)
+            self.p.main(0.5 + push(ex, vx), 0.5 + push(ey, vy))
             prev = (x, y)
             time.sleep(0.03)
         self.p.center()

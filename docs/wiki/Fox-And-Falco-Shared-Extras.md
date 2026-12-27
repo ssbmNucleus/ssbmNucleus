@@ -43,6 +43,8 @@ Shared:
 - shine
 - up-B color
 - up-B fire texture
+- imported Fire Fox and Firebird models
+- Particle Effects
 - blaster flash (the streak burst on every blaster shot; formerly listed as "laser ring")
 
 Those are shared because they use `EfFxData.dat`.

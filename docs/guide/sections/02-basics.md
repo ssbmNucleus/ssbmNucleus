@@ -30,8 +30,17 @@ next game you open. If you change either setting again in a project game, its la
 over when you close the game.
 
 A project you export with **Add Unlocked Game** has its own card under **Unlocked → Games**.
-Click **Play** to start it and use the game's **Mods** menu to switch its installed skins. Open
-**Left out** shows omissions and **Changed** shows costume color differences on the card.
+Click **Play** to start it and use the game's **Mods** menu to switch its installed skins.
+
+To add one, click **Add a game** at the end of the page. Pick a project and it opens on
+[Export](06-export.md), where you click **Add Unlocked Game**. If you create a new project instead, it opens on
+its Install page so you can put mods in it first.
+
+To change what is in a game, open **⋯ → Edit mods** on its card. Its project opens on the Install page. When you are
+done, [export it](06-export.md) again and the same card gets the new mods. If Nucleus can't find the project, it asks
+for its `.mexproj` file. A game whose project you deleted still plays, but its mods can't be edited.
+
+**Left out** on the card shows omissions and **Changed** shows costume color differences.
 Old cards made from a modded ISO, Vault patch or bundle no longer appear in Games. Their files
 stay on disk. For patches and bundles, **Play** in the Vault still opens Slippi Dolphin.
 

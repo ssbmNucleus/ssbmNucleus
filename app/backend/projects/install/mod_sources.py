@@ -12,7 +12,7 @@ import zipfile
 
 import file_retry
 from core.costume_files import list_costume_archive_names
-from core.metadata import metadata_transaction
+from core.metadata import load_metadata, metadata_transaction
 from core.path_safety import resolve_under_root
 from vault.importing import skin_sounds
 
@@ -143,6 +143,11 @@ def card_key(project, legacy_id):
         if not re.fullmatch(r'[0-9a-f]{12}', str(data.get('cardId'))):
             data['cardId'] = legacy_id or secrets.token_hex(6)
     return data['cardId']
+
+
+def card_id(project):
+    """The shelf card this project exports to, or None. Unlike card_key it never writes one."""
+    return load_metadata(default={}, path=Path(project).parent / RECORD).get('cardId')
 
 
 def record_fighters(project, root, installs):

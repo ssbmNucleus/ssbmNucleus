@@ -132,7 +132,7 @@ def test_real_metadata_still_reads(slp):
 def test_crafted_metadata_is_dropped_quickly(slp, meta):
     got = quick(slp_meta.parse_slp, slp(build(meta=meta)))
     assert [p["name"] for p in got["players"]] == [None, None]
-    assert got["start_at"] is None and got["last_frame"] is None
+    assert got["start_at"] is None and got["last_frame"] == -120   # the events' own last frame
 
 
 @pytest.mark.parametrize("meta", [
@@ -145,7 +145,7 @@ def test_crafted_metadata_is_dropped_quickly(slp, meta):
 def test_metadata_of_the_wrong_shape_is_ignored_not_stored(slp, meta):
     got = slp_meta.parse_slp(slp(build(meta=meta)))
     assert [p["name"] for p in got["players"]] == [None, None]
-    assert got["last_frame"] is None and got["start_at"] is None
+    assert got["last_frame"] == -120 and got["start_at"] is None   # the events' own last frame
 
 
 def test_the_reader_has_its_own_depth_and_value_limits():

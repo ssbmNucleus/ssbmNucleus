@@ -108,15 +108,11 @@ try {
     env: {
       ...process.env, ...SHIP_ENV,
       NUCLEUS_USERDATA_DIR: PROFILE, NUCLEUS_STORAGE_DIR: STORAGE, NUCLEUS_NO_UPDATE_CHECK: "1",
-      // Cold imports on slower Windows disks can exceed the app's normal
-      // startup window; guide capture is unattended, so give it room to finish.
-      NUCLEUS_BACKEND_STARTUP_TIMEOUT_MS: "180000",
     },
   });
 
   let page;
   // The window is created only after the Python backend reports its port.
-  // Match the extended capture-only backend allowance above.
   for (const deadline = Date.now() + 180000; Date.now() < deadline && !page;) {
     page = app.windows().find((p) => p.url().startsWith(`http://localhost:${VITE_PORT}`));
     if (!page) await sleep(200);

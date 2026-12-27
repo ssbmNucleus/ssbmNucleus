@@ -7,7 +7,7 @@ packed as a one-member costume archive named for its costume code, imported as a
 fighter's own CSP camera and animation, then derives the stock icon from it)
 and a Slippi check. Nothing existing is renamed or replaced.
 
-`installable` is measured, not assumed: the vault archive is read back, and
+`installable` is measured, not assumed (None: it could not be): the vault archive is read back, and
 (by default) installed into a throwaway m-ex project with the same MexCLI
 `import-costume` the app's install uses. The project is deleted afterwards.
 
@@ -146,7 +146,8 @@ def save_to_vault(dat_bytes, character, code, name, *, slippi_fix=False, source=
 
 
 def check_archive(archive, dat_bytes, code, *, allow_changed=False):
-    """The vault archive holds exactly this DAT as its costume, plus CSP/stock."""
+    """What is wrong with the vault archive: it holds exactly this DAT as its costume. A missing portrait or stock icon is
+    not: the app installs such a costume with its own render or the slot's vanilla portrait (core/active_portrait.py), and ``finish`` notes it."""
     problems = []
     try:
         with zipfile.ZipFile(archive) as z:
@@ -161,9 +162,6 @@ def check_archive(archive, dat_bytes, code, *, allow_changed=False):
                 if stored != dat_bytes and not allow_changed:
                     problems.append('the stored costume differs from the DAT given '
                                     '(the importer changed its bytes)')
-            for asset in ('csp.png', 'stc.png'):
-                if asset not in names:
-                    problems.append(f'the archive has no {asset}')
     except (OSError, zipfile.BadZipFile) as exc:
         problems.append(f'the archive cannot be read: {exc}')
     return problems
@@ -268,12 +266,13 @@ def finish(dat_path, fighter, name, *, slot=None, out_dir, storage_root=None, ch
                 notes.append('The install check failed: ' + str(install.get('reason')))
             elif not install.get('checked'):
                 notes.append('The install check did not run: ' + str(install.get('reason')))
-        installable = not problems and (install.get('ok') is True or not check_install)
+        # None: the check was asked for and never ran (no game disc known yet), which is no failure of this costume's
+        installable = False if problems else True if not check_install else install.get('ok') if install.get('checked') else None
         vault = dict(character=character, skin_id=entry['id'], name=name, costume_code=code, slot=slot,
                      archive=str(archive), dat_sha256=sha256_bytes(data), stored_dat_changed=stored_changed, csp_source=entry.get('csp_source'),
                      stock_source=entry.get('stock_source'), slippi_safe=entry.get('slippi_safe'),
                      storage=str(config.STORAGE_PATH), project=str(project) if project else None)
     return dict(csp=str(csp) if csp else None, stock=str(stock) if stock else None, vault=vault,
-                installable=bool(installable), install=install, notes=notes,
+                installable=installable, install=install, notes=notes,
                 seconds=round(time.monotonic() - t0, 1))
 

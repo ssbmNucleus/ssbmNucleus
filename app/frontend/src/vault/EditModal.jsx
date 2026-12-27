@@ -21,7 +21,7 @@ import { API_URL, backendMediaUrl } from '../shared/config/config.js'
 import { heldPortraitSrc, resolveDisplayCspUrl, toAbsoluteMediaUrl } from './editModalUrls.js'
 import { editModalEscape, titleEscapeReverts } from './editModalKeys.js'
 import { VaultActiveContext } from './vaultActive.js'
-import { downloadImage, imageFilename } from './lib/imageDownload.js'
+import { exportPicture } from './lib/ExportPicture'
 import PortraitRetake from './PortraitRetake'
 import SkinSoundPack from './SkinSoundPack'
 import '../shared/ui/EditModal.css'
@@ -281,17 +281,8 @@ export default function EditModal({
     if (file) handler(file)
   }
 
-  // Save one image out to a file. These buttons sit at the TOP of each image so
-  // they never crowd the import / render buttons that live along the bottom.
-  const exportImage = async (src, parts) => {
-    playSound('boop')
-    try {
-      await downloadImage(src, imageFilename(parts, src))
-    } catch (err) {
-      playSound('error')
-      alert(`Export error: ${err.message}`)
-    }
-  }
+  // The Export buttons sit at the TOP of each image so they never crowd the
+  // import / render buttons that live along the bottom.
   const cspSrc = heldCspSrc || (displayCspUrl ? `${displayCspUrl}?t=${lastImageUpdate}` : null)
 
   const handleClose = () => { playSound('back'); onClose() }
@@ -345,7 +336,7 @@ export default function EditModal({
                     pendingGeneratedCsp={pendingGeneratedCsp} generatingCsp={generatingCsp}
                     posesOpen={posesOpen} setPosesOpen={setPosesOpen} anyBusy={anyBusy} locked={locked}
                     onOpenCspManager={onOpenCspManager} managerIcon={Icon.portraits}
-                    onExport={() => exportImage(cspSrc, [d.character, d.color, 'csp'])} exportIcon={Icon.download(18)} />
+                    onExport={() => exportPicture(cspSrc, [d.character, d.color, 'csp'])} exportIcon={Icon.download(18)} />
                 </div>
                 {/* Stock icon beside the portrait: hover for replace / generate */}
                 <div className="edit-modal-stock-side">
@@ -383,7 +374,7 @@ export default function EditModal({
                     {d.has_stock && (
                       <div className="edit-modal-hover-actions edit-modal-hover-actions--stock edit-modal-hover-actions--top">
                         <button className="edit-modal-icon-btn"
-                          onClick={() => exportImage(toAbsUrl(d.stockUrl), [d.character, d.color, 'stock'])}
+                          onClick={() => exportPicture(toAbsUrl(d.stockUrl), [d.character, d.color, 'stock'])}
                           title="Save this stock icon out as an image file">
                           {Icon.download(14)}
                         </button>
@@ -460,7 +451,7 @@ export default function EditModal({
                   {d.hasScreenshot && (
                     <div className="edit-modal-hover-actions edit-modal-hover-actions--top">
                       <button className="edit-modal-image-edit-btn"
-                        onClick={() => exportImage(toAbsUrl(d.screenshotUrl), [d.stageName, d.name])}
+                        onClick={() => exportPicture(toAbsUrl(d.screenshotUrl), [d.stageName, d.name])}
                         title="Save this screenshot out as an image file">
                         {Icon.download(20)}<span>Export Screenshot</span>
                       </button>

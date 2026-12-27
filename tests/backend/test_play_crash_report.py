@@ -789,6 +789,37 @@ def test_settings_report_sends_the_original_logs_and_diagnostics(
     assert 'kind' not in meta
 
 
+def test_settings_report_carries_the_startup_log_as_its_own_scrubbed_file(reports_web, report_server):
+    log = 'Start 1: blocked\n[stderr] C:\\Users\\Denzel\\x.dll token=abc123\n'
+    result = reports_web.post('/api/mex/bugreport', json={
+        'description': 'It took ages to open', 'app_version': '0.11.1',
+        'electron': {'backend': {'alive': True, 'startupLog': log}}})
+    assert result.status_code == 200, result.get_json()
+    (_, _, meta), (_, _, zip_bytes) = report_server
+    sent = _read(zip_bytes, 'backend-startup.log')
+    assert 'Start 1: blocked' in sent and 'Denzel' not in sent and 'abc123' not in sent
+    assert json.loads(_read(zip_bytes, 'electron-diagnostics.json')) == {'backend': {'alive': True}}
+    assert meta['electron'] == {'backend': {'alive': True}}
+
+
+def test_a_games_project_location_is_masked_in_every_part_of_a_settings_report(reports_web, report_server, tmp_path):
+    entry_id, _ = shelf.reserve()
+    folder = tmp_path / 'Büro & Co' / 'My build'
+    shelf.add({'id': entry_id, 'name': 'Game', 'projectKey': entry_id, 'projectPath': str(folder / 'project.mexproj')})
+    line = f'Running MexCLI command: mexcli.exe info {folder}\\project.mexproj'
+    tool_output = json.dumps({'projectPath': str(folder)}).replace('&', '\\u0026')
+    result = reports_web.post('/api/mex/bugreport', json={
+        'description': 'It broke', 'app_version': '0.11.1', 'renderer_errors': [{'message': f'Failed: {folder}'}],
+        'electron': {'backend': {'alive': True, 'output': [line], 'startupLog': tool_output}}})
+    assert result.status_code == 200, result.get_json()
+    (_, _, meta), (_, _, zip_bytes) = report_server
+    assert meta['electron']['backend'] == {
+        'alive': True, 'output': ['Running MexCLI command: mexcli.exe info <project folder>\\project.mexproj']}
+    assert meta['renderer_errors'] == [{'message': 'Failed: <project folder>'}]
+    for name in ('electron-diagnostics.json', 'renderer-errors.json', 'backend-startup.log'):
+        assert 'My build' not in _read(zip_bytes, name)
+
+
 def test_missing_card_refuses_to_build_a_preview(reports_web, report_server, monkeypatch):
     body = {'playReport': 'problem', 'description': 'Note', 'gameSession': {'entryId': 'retail'}}
 

@@ -110,6 +110,37 @@ pilot. Keep source fidelity, packed-byte playback, native state transitions,
 and rendered visibility as separate evidence; one passing layer does not
 establish the others.
 
+## A start presses nothing and sleeps for nothing
+
+From the boot menu to the running match the harness watches the game's scene
+bytes and frame counter every 5 ms and writes what each screen would leave with
+(`nav.nav_to_css`, `match_setup.warp_to_stage_select`,
+`StageCursor.force_select`). If the menu cannot be left that way within its time
+the log says "quick start did not get there" and the old button route takes over
+by itself. The character and stage screens are the game's own either way: what
+tests them (cursor, icons, grid, menu mods) steers them as before.
+
+**Dolphin's speed limit is off only inside the harness's own waits**
+(`speed.unlimited(d)`). Slippi Dolphin ignores `EmulationSpeed`, so the run's
+`Hotkeys.ini` binds "Disable Emulation Speed Limit" to a button of the second
+pipe of the same Dolphin, and the wait holds it down. Every one of these functions
+hands back a game at its normal speed; `force_select` sees that in the frame
+counter before it returns, at the head of the countdown. For a wait of your own
+that nobody films or presses buttons in, ask for it:
+
+```python
+wait_game_frames(d, 200, unlimited=True)     # past READY/GO!: the same frames in about 1.4 s for 3.3
+```
+
+`DolphinBoot(turbo=True)` keeps the limit off for the whole run. There is no
+second pipe with the memory input backend, nor where two stock Dolphins share
+their pipe names: those starts are as quick as normal speed lets them be.
+
+Never judge a scene by its bytes alone. They flip when the scene BEFORE ends; the
+new one loads with the counter standing at the old one's last value, and its loop
+then starts the counter from zero and wipes what was written meanwhile.
+`nav.scene_runs(d, major, minor, timeout, frames=0)` is the test.
+
 ## The solo flow (copy `backend/devtools/research/fsm_crash_probe.py`)
 
 `fsm_crash_probe.py` is the worked template.
@@ -143,7 +174,7 @@ sc = StageCursor(d, p); sc.wait_for_stage_select()
 match_setup.write_solo_player(d, CKIND, 0)    # re-assert after the warp
 sc.force_select(INTERNAL_STAGE_ID["battlefield"])   # direct stage-id write, no SSS cursor
 
-wait_in_game(d); wait_game_frames(d, 200)     # past READY/GO!
+wait_in_game(d); wait_game_frames(d, 200, unlimited=True)     # past READY/GO!
 # ... now drive inputs + sample state ...
 boot.cleanup()
 ```

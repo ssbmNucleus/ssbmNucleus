@@ -33,7 +33,8 @@ const CAUSE_META = [
   ['sd', 'SD', '#565f89'],
 ]
 
-export default function DeepStatsPanel({ character }) {
+// `source`: which games count, as on the page (statsSource.js).
+export default function DeepStatsPanel({ character, source = 'online' }) {
   const [pack, setPack] = useState(null)
   const [coverage, setCoverage] = useState(null)
   const record = useLatestJob('deep_stats')
@@ -45,7 +46,7 @@ export default function DeepStatsPanel({ character }) {
 
   const load = useCallback(async () => {
     try {
-      const d = await api.get('/api/nucleome/deep/pack', { query: { character } })
+      const d = await api.get('/api/nucleome/deep/pack', { query: { character, source } })
       setPack(d)
       setCoverage(d.coverage || null)
     } catch (err) {
@@ -56,17 +57,17 @@ export default function DeepStatsPanel({ character }) {
       }
       /* backend gone; leave as-is */
     }
-  }, [character])
+  }, [character, source])
 
   const status = useCallback(async () => {
     try {
-      const d = await api.get('/api/nucleome/deep/status', { query: { character } })
+      const d = await api.get('/api/nucleome/deep/status', { query: { character, source } })
       if (d.coverage) setCoverage(d.coverage)
       if (d.secs_per_game) setSecsPerGame(d.secs_per_game)
     } catch { /* backend gone; leave as-is */ }
-  }, [character])
+  }, [character, source])
 
-  // on mount / character change: fetch pack + coverage
+  // on mount / character or source change: fetch pack + coverage
   useEffect(() => {
     setPack(null)
     setCoverage(null)
@@ -81,7 +82,7 @@ export default function DeepStatsPanel({ character }) {
     playSound('boop')
     setStarting(true)
     try {
-      const { job_id: jobId } = await api.post('/api/nucleome/deep/start', { character })
+      const { job_id: jobId } = await api.post('/api/nucleome/deep/start', { character, source })
       await refreshJob(jobId)
     } catch (err) {
       // 409 = a job is already running; its record shows here anyway

@@ -72,6 +72,10 @@
    HEADER BAR
    ───────────────────────────────────────── */
 
+.mex-header:focus {
+  outline: none;    /* focused only so the keyboard starts here */
+}
+
 .mex-header {
   padding: var(--panel-block-padding) var(--page-inline-padding);
   background:

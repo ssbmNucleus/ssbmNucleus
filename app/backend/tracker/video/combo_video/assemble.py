@@ -66,6 +66,7 @@ from core.media_tools import get_ffmpeg
 from ...replays import dolphin_config, playback, recording, watch_mods
 from ...replays.watch_options import _resolve_skin_costume, _resolve_stage_selection
 from ...store.games import _fighter_name
+from ...store.slpz import playable
 from . import camera as cam
 from .avi import DumpSlots as _DumpSlots
 from . import clip_cache, effects, framing, hits, replay_positions, store, tracked, tracked_hook, transitions
@@ -511,7 +512,7 @@ def _record(job, dolphin, replay_path, max_end_frame, iso_path, span, extra_slot
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"mode": "queue", "replay": "", "isRealTimeMode": False,
                    "commandId": uuid.uuid4().hex,
-                   "queue": [{"path": replay_path,
+                   "queue": [{"path": playable(replay_path),
                               "startFrame": PLAYBACK_START_FRAME,
                               "endFrame": int(max_end_frame) + 60}]}, f)
     proc = subprocess.Popen([dolphin, "-i", comm, "-b", "-e", iso_path], env=child_environment())

@@ -11,6 +11,7 @@ not break:
     socket once, and still prove the write with the ETag;
   * a quota refusal from mint is waited out instead of failing every batch.
 """
+import gzip
 import hashlib
 import http.server
 import os
@@ -173,11 +174,13 @@ def test_non_quota_mint_failure_still_fails_the_batch_after_one_retry(tmp_path, 
 class _PutHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"          # keep-alive
     seen_ports = []
+    seen_types = []
     bad_etag = False
 
     def do_PUT(self):                      # noqa: N802
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).seen_ports.append(self.client_address[1])
+        type(self).seen_types.append(self.headers["Content-Type"])
         etag = "0" * 32 if type(self).bad_etag else hashlib.md5(body).hexdigest()
         self.send_response(200)
         self.send_header("ETag", f'"{etag}"')
@@ -208,6 +211,15 @@ def test_put_reuses_one_connection(put_server):
         vault_client._put(put_server, f"body{i}".encode())
     assert len(_PutHandler.seen_ports) == 5
     assert len(set(_PutHandler.seen_ports)) == 1        # one TCP connection
+
+
+def test_put_sends_the_type_the_server_signed_for(put_server):
+    # part of the signature: R2 refuses the PUT when it differs
+    _PutHandler.seen_types = []
+    for body in (gzip.compress(b"replay"), bytes(7) + b"\x18 the start of a .slpz"):
+        vault_client._put(put_server, body)
+        vault_client._put_urllib(put_server, body)
+    assert _PutHandler.seen_types == ["application/gzip"] * 2 + ["application/octet-stream"] * 2
 
 
 def test_put_retries_once_on_a_dead_kept_alive_socket(put_server):

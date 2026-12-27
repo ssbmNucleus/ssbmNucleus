@@ -35,10 +35,14 @@ class Game:
     def u8(self, address):
         if address == nav.SCENE_MAJOR:
             return nav.VS_MAJOR
+        if address == nav.PAUSE_BITS:
+            return 2                                          # paused at once
         assert address == nav.SCENE_MINOR
         return nav.CSS_MINOR if self.on_css() else 0x02
 
     def u32(self, address):
+        if address == nav.PAD_BUTTONS:
+            return 0
         assert address == FRAME_COUNTER
         if self.css_running():
             return int((self.now - QUIT - self.load) * self.fps)

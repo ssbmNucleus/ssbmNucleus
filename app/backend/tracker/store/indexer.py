@@ -17,8 +17,8 @@ from core import jobs
 from core.config import STORAGE_PATH
 from . import backup, identity
 from .pass_progress import PassProgress
-from .slp_meta import (GS_NAMES_VERSION, PLAYER_TYPE_HUMAN, SlpParseError,
-                       game_start_names, parse_slp, read_final_state)
+from .slp_meta import (GS_NAMES_VERSION, PLAYER_TYPE_CPU, PLAYER_TYPE_HUMAN, SlpParseError,
+                       UNFINISHED_ERROR, game_start_names, parse_slp, read_final_state)
 
 # Vanilla stage ids only — replays on modded stages ("Stage 326") are indexed
 # but never surfaced: supporting them isn't worth it (no names, no icons,
@@ -34,6 +34,13 @@ VANILLA_CHAR_IDS = tuple(range(26))
 _CHAR_MARKS = ",".join(str(c) for c in VANILLA_CHAR_IDS)
 _NO_MODDED_CHARS = ("g.id NOT IN (SELECT game_id FROM game_players "
                     f"WHERE character IS NULL OR character NOT IN ({_CHAR_MARKS}))")
+
+# Practice: a CPU in any port (Training has one, and Home-Run Contest's Sandbag
+# is one), or fewer than two people (Target Test). The lists leave these games
+# out unless asked for them (`practice`); the phone has the same rule (isPractice,
+# frontend/src/tracker/replays/replayLabel.js).
+PRACTICE_GAME_IDS = f"""SELECT game_id FROM game_players GROUP BY game_id
+    HAVING SUM(type = {PLAYER_TYPE_HUMAN}) < 2 OR SUM(type = {PLAYER_TYPE_CPU}) > 0"""
 
 DB_PATH = STORAGE_PATH / "nucleome.db"
 
@@ -51,7 +58,9 @@ jobs.register_kind(SCAN_KIND, label="Replay scan", keep=5)
 # select everything: a library is 30k games.
 #   gs-names-1  names and connect codes from GameStart when the metadata
 #               footer has none (slp_meta, 2026-11)
-PARSE_BASIS = "gs-names-1"
+#   length-1    the last frame from the events when the footer has none
+#               (2026-12, _retry_candidates)
+PARSE_BASIS = "length-1"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -243,6 +252,10 @@ def _init_schema(conn):
         # ADD COLUMN only, no rewrite: the scan does the re-parsing.
         conn.execute("ALTER TABLE games ADD COLUMN parse_basis TEXT")
         conn.commit()
+    if "me_port" not in cols:
+        # the port the user picked as theirs in a game with no connect codes
+        conn.execute("ALTER TABLE games ADD COLUMN me_port INTEGER")
+        conn.commit()
     combo_cols = {r[1] for r in conn.execute("PRAGMA table_info(combos)")}
     if "start_rf" not in combo_cols:
         # Row-frame basis (meta.start_frame + bundle row index) for the
@@ -260,6 +273,11 @@ def _init_schema(conn):
         # combos_at so the next combo scan re-extracts everything with it.
         conn.execute("ALTER TABLE combos ADD COLUMN true_combo INTEGER")
         conn.execute("UPDATE games SET combos_at = NULL")
+        conn.commit()
+    if "score" not in combo_cols:
+        # the "Best" sort's highlight score (tracker/combos/highlight.py); NULL
+        # until the combo_rank job scores the row from its other columns
+        conn.execute("ALTER TABLE combos ADD COLUMN score REAL")
         conn.commit()
 
 
@@ -323,7 +341,11 @@ def _upsert_game(conn, path, mtime, size, parsed, error=None):
                lras_initiator=excluded.lras_initiator,
                placements=excluded.placements,
                final_state=excluded.final_state, players=excluded.players,
-               parse_basis=excluded.parse_basis""",
+               parse_basis=excluded.parse_basis,
+               -- another game now sits at this path: the pick was for the old one
+               me_port=CASE WHEN games.start_at IS excluded.start_at
+                             AND games.players IS excluded.players
+                            THEN games.me_port END""",
         row)
     # SQLite leaves lastrowid unchanged when the conflict branch updates an
     # existing row, so it may identify an unrelated game inserted earlier on
@@ -401,6 +423,16 @@ def _reparse_candidates(conn):
     return [r["path"] for r in rows if _version(r["version"]) >= GS_NAMES_VERSION]
 
 
+def _retry_candidates(conn):
+    """Paths of unchanged files to parse again in full: recordings that looked
+    like they were still being written, and rows an older PARSE_BASIS left
+    without a last frame."""
+    return [r["path"] for r in conn.execute(
+        "SELECT path FROM games WHERE (parse_ok = 0 AND parse_error = ?) OR "
+        "(parse_ok = 1 AND last_frame IS NULL AND IFNULL(parse_basis, '') != ?)",
+        (UNFINISHED_ERROR, PARSE_BASIS))]
+
+
 def _store_reparse(conn, path, mtime, size, parsed):
     """Store the re-parse of an unchanged file (PARSE_BASIS); parsed None =
     nothing new, or it failed. Only when its players changed is the row
@@ -425,7 +457,7 @@ def _store_reparse(conn, path, mtime, size, parsed):
 
 
 def _replay_inventory(folder):
-    """Walk the same .slp tree without descending through links or junctions."""
+    """Walk the same .slp / .slpz tree without descending through links or junctions."""
     files = {}
     errors = []
     pending = [folder]
@@ -442,7 +474,7 @@ def _replay_inventory(folder):
                         errors.append(f"Skipped linked replay path or junction: {path}")
                     elif entry.is_dir(follow_symlinks=False):
                         pending.append(path)
-                    elif entry.name.lower().endswith(".slp"):
+                    elif entry.name.lower().endswith((".slp", ".slpz")):
                         try:
                             info = entry.stat(follow_symlinks=False)
                         except OSError as error:
@@ -459,6 +491,26 @@ def _replay_inventory(folder):
         except (OSError, ValueError) as error:
             errors.append(str(error))
     return files, errors, False
+
+
+def _twin(path_key):
+    """The key of the same replay in its other form: Game.slp <-> Game.slpz.
+    The slpz tool and Nucleus Unlocked write one beside the other."""
+    stem, ext = os.path.splitext(path_key)
+    return stem + (".slp" if ext.lower() == ".slpz" else ".slpz")
+
+
+def _follow_twins(conn, stored_paths, seen):
+    """Replays compressed or unpacked in place since the last scan: the same
+    game, so its row (and the combos, clips, links and uploads on its id)
+    moves to the new file. Returns {old path: new path}."""
+    moved = {}
+    for key, (path, _stamp) in seen.items():
+        old = stored_paths.get(_twin(key))
+        if old is not None and key not in stored_paths:
+            conn.execute("UPDATE games SET path=? WHERE path=?", (path, old))
+            moved[old] = path
+    return moved
 
 
 def _collect_replays(known_keys, folders):
@@ -498,6 +550,9 @@ def _collect_replays(known_keys, folders):
                 warnings.append(f"{folder} {reason}. Its indexed games were kept.")
         elif not errors and not missing:
             prunable[key] = indexed[key]
+    # The slpz tool keeps the .slp unless told not to: one game, not two.
+    for key in [k for k in seen if k.lower().endswith(".slpz") and _twin(k) in seen]:
+        del seen[key]
     absent = {root: [path for path in paths if known_keys[path] not in seen]
               for root, paths in prunable.items()}
     return seen, absent, empty, warnings
@@ -515,10 +570,15 @@ def _scan(job):
         stored_paths = {key: path for path, key in known_keys.items()}
         replay_dirs = [f["path"] for f in identity.replay_folders(conn, check_availability=False)]
         seen, absent, empty, warnings = _collect_replays(known_keys, replay_dirs)
+        moved = _follow_twins(conn, stored_paths, seen)
+        stored_paths.update((identity.replay_path_key(path), path) for path in moved.values())
+        absent = {root: [path for path in paths if path not in moved]
+                  for root, paths in absent.items()}
         todo = []
+        retry = set(_retry_candidates(conn))
         for key, (path, stamp) in seen.items():
             stored = stored_paths.get(key)
-            if known.get(stored) != stamp:
+            if known.get(stored) != stamp or stored in retry:
                 todo.append((path, stored, stamp, False))
         # Unchanged files whose rows an older parser wrote and this one can
         # improve. A row whose file this walk did not reach keeps its old
@@ -532,7 +592,8 @@ def _scan(job):
         progress.report(force=True, total=len(todo))
         read_errors = []
 
-        from . import scan_pool
+        from . import scan_pool, slpz
+        slpz.prune()
         for i, (path, stored, (mtime, size), reparse) in enumerate(todo):
             # parsing is the expensive part -- off-process, so indexing a big
             # replay folder cannot make the app unresponsive
@@ -566,7 +627,7 @@ def _scan(job):
                     progress.add(failed=1)
             else:
                 game_id = _upsert_game(conn, stored or path, mtime, size, parsed, error)
-                if stored is not None:
+                if stored in known:         # not one that moved: that is the same content
                     _forget_uploads(conn, game_id)
                 if error:
                     progress.add(failed=1)
@@ -661,6 +722,45 @@ def _result_for(game, user_port):
     return None if res is None else ("win" if res else "loss")
 
 
+def user_port_of(game, players, codes):
+    """The user's port in a game: the player under one of their connect codes
+    (`codes`, uppercase), else the port they picked (set_me_port), else None."""
+    port = next((p["port"] for p in players
+                 if (p.get("code") or "").upper() in codes), None)
+    if port is None and any(p["port"] == game["me_port"] for p in players):
+        return game["me_port"]
+    return port
+
+
+def set_me_port(conn, game_id, port):
+    """Record which port the user played in an offline game; None clears it.
+    ValueError unless it is a human player of a game without connect codes."""
+    players = conn.execute(
+        "SELECT port, type, code FROM game_players WHERE game_id=?", (game_id,)).fetchall()
+    if not players or any(p["code"] for p in players):
+        raise ValueError("Only a game with no connect codes can be marked.")
+    if port is not None and not any(
+            p["port"] == port and p["type"] == PLAYER_TYPE_HUMAN for p in players):
+        raise ValueError("Choose one of the game's players.")
+    conn.execute("UPDATE games SET me_port=? WHERE id=?", (port, game_id))
+
+
+def same_character_games(conn, game_id, port, practice=False):
+    """{game id: port} of the other listed offline games nobody is marked in
+    where exactly one human plays the character `port` played in `game_id`."""
+    played = "" if practice else f"AND g.id NOT IN ({PRACTICE_GAME_IDS})"
+    return {r["game_id"]: r["port"] for r in conn.execute(
+        f"""SELECT gp.game_id, MIN(gp.port) AS port
+              FROM game_players gp JOIN games g ON g.id = gp.game_id
+             WHERE gp.type = ? AND gp.game_id != ? AND g.me_port IS NULL
+               AND gp.character = (SELECT character FROM game_players
+                                    WHERE game_id = ? AND port = ?)
+               AND g.parse_ok = 1 AND g.stage IN ({_STAGE_MARKS}) AND {_NO_MODDED_CHARS}
+               AND gp.game_id IN ({OFFLINE_GAME_IDS}) {played}
+             GROUP BY gp.game_id HAVING COUNT(*) = 1""",
+        (PLAYER_TYPE_HUMAN, game_id, game_id, port))}
+
+
 # Start from the indexed blank codes, then rule out partially identified
 # games. Never assign this port to the user, even when filtering by character.
 _OFFLINE_PLAYER = """((me.code IS NULL OR me.code = '') AND NOT EXISTS (
@@ -668,13 +768,93 @@ _OFFLINE_PLAYER = """((me.code IS NULL OR me.code = '') AND NOT EXISTS (
     WHERE known.game_id = me.game_id AND known.code != ''))"""
 OFFLINE_GAME_IDS = f"SELECT me.game_id FROM game_players me WHERE {_OFFLINE_PLAYER}"
 
+# The games Stats counts: 1v1s between two people on a listed stage with listed
+# characters. `g` is the game.
+_SINGLES = f"""g.parse_ok = 1 AND g.is_teams = 0 AND g.stage IN ({_STAGE_MARKS}) AND {_NO_MODDED_CHARS}
+    AND (SELECT COUNT(*) FROM game_players x WHERE x.game_id = g.id) = 2"""
+
+# Which of them are the user's: "online" under one of their connect codes,
+# "offline" where nobody has a code and they marked their port (set_me_port).
+STATS_SOURCES = ("online", "offline", "all")
+# Who the user was in a row of my_singles: their code, or the port they marked.
+PERSPECTIVE = "COALESCE(NULLIF(me.code, ''), 'port:' || me.port)"
+
+# The offline games among them: the player on the marked port.
+_MARKED_FROM = "games g CROSS JOIN game_players me ON me.game_id = g.id AND me.port = g.me_port"
+_MARKED = f"g.me_port IS NOT NULL AND me.type = {PLAYER_TYPE_HUMAN} AND {_OFFLINE_PLAYER}"
+_VERSUS = "JOIN game_players op ON op.game_id = g.id AND op.port != me.port"
+
+
+def check_source(source):
+    if source not in STATS_SOURCES:
+        raise ValueError(f"source must be one of: {', '.join(STATS_SOURCES)}")
+
+
+def my_singles(conn, user_codes, columns, where=(), params=(), source="online"):
+    """The user's own 1v1s against people (_SINGLES), oldest first, one row a
+    game. `columns` and `where` read `g` (the game), `me` and `op` (its players)."""
+    check_source(source)
+    codes = [c.upper() for c in user_codes if c]
+    passes = []
+    # CROSS JOIN keeps the small side first: never let SQLite plan the online
+    # one from the games table (83s vs 0.2s on 20k games).
+    if source != "offline" and codes:
+        passes.append(("game_players me CROSS JOIN games g ON g.id = me.game_id",
+                       f"me.code IN ({','.join('?' for _ in codes)})", codes))
+    if source != "online":
+        passes.append((_MARKED_FROM, _MARKED, []))
+    # a game where BOTH codes are the user's (played yourself) matches twice:
+    # keep the first perspective only
+    found = {}
+    for tables, mine, mine_params in passes:
+        for row in conn.execute(
+                f"""SELECT g.id, g.start_at, {columns} FROM {tables} {_VERSUS}
+                     WHERE {' AND '.join([mine, _SINGLES, f'op.type = {PLAYER_TYPE_HUMAN}', *where])}
+                     ORDER BY g.start_at, g.id""", [*mine_params, *params]):
+            found.setdefault(row["id"], row)
+    rows = list(found.values())
+    if len(passes) > 1:
+        rows.sort(key=lambda r: (r["start_at"] or "", r["id"]))
+    return rows
+
+
+def my_combos_where(conn, user_codes, source="online", against=False):
+    """(SQL, params) for the `combos` rows where the user attacks, or with
+    `against` is hit: under one of their connect codes, and with `source`
+    offline or all on the port they marked in an offline game my_singles
+    counts (a combo keeps both ports, an offline one no codes)."""
+    check_source(source)
+    codes = list(user_codes) if source != "offline" else []
+    marks = ",".join("?" for _ in codes)
+    where, params = ((f"code NOT IN ({marks}) AND opp_code IN ({marks})", codes * 2) if against
+                     else (f"code IN ({marks})", codes))
+    if source == "online" or (source == "all" and not conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM games WHERE me_port IS NOT NULL)").fetchone()[0]):
+        return where, params
+    port = "opp_port" if against else "port"
+    marked = f"""(game_id, {port}) IN (SELECT g.id, g.me_port FROM {_MARKED_FROM} {_VERSUS}
+        WHERE {_MARKED} AND {_SINGLES} AND op.type = {PLAYER_TYPE_HUMAN})"""
+    return (f"({where} OR {marked})" if codes else marked), params
+
+
+def offline_single_counts(conn):
+    """{marked, unmarked}: the offline 1v1s Stats counts, and those it would
+    count once the user says which player they were."""
+    row = conn.execute(
+        f"""SELECT COUNT(g.me_port) AS marked, COUNT(*) AS total FROM games g
+             WHERE {_SINGLES} AND g.id IN ({OFFLINE_GAME_IDS})
+               AND g.id NOT IN ({PRACTICE_GAME_IDS})""").fetchone()
+    return {"marked": row["marked"], "unmarked": row["total"] - row["marked"]}
+
 
 def _build_filter(codes, my_char, opp_char, stage, opponent, month=None, teams=None,
-                  start=None, end=None, scope="personal"):
+                  start=None, end=None, scope="personal", practice=False):
     """Shared browser filters. Personal queries only see matching codes.
     For browsing, either offline player can match the first character.
     Select game IDs so multiple matching ports still produce one row."""
     where = ["g.parse_ok = 1", f"g.stage IN ({_STAGE_MARKS})", _NO_MODDED_CHARS]
+    if not practice:
+        where.append(f"g.id NOT IN ({PRACTICE_GAME_IDS})")
     params = []
     slots = []
     if scope == "offline":
@@ -734,22 +914,20 @@ def _iter_results(conn, codes, where_sql, params, limit=-1, offset=0):
         f"ORDER BY g.start_at DESC, g.id DESC LIMIT ? OFFSET ?", params + [limit, offset])
     for g in rows:
         players = json.loads(g["players"]) if g["players"] else []
-        user_port = next(
-            (p["port"] for p in players
-             if (p.get("code") or "").upper() in code_set), None)
+        user_port = user_port_of(g, players, code_set)
         res = _result_for(g, user_port) if len(players) == 2 else None
         yield g, players, user_port, res
 
 
 def query_month_buckets(conn, user_codes, my_char=None, opp_char=None,
                         stage=None, opponent=None, result=None, teams=None,
-                        start=None, end=None, scope="personal"):
+                        start=None, end=None, scope="personal", practice=False):
     """[{ym: 'YYYY-MM', count: N}] newest first, honouring the same filters
     as query_games — the collapsible month sections in the browser."""
     codes = [c.upper() for c in user_codes if c]
     where_sql, params = _build_filter(
         codes, my_char, opp_char, stage, opponent, teams=teams, start=start, end=end,
-        scope=scope)
+        scope=scope, practice=practice)
     if result:
         # win/loss counts need per-game inference; group in Python
         counts = {}
@@ -783,14 +961,15 @@ def _game_dict(g, players, user_port, res):
 
 def query_games(conn, user_codes, my_char=None, opp_char=None, stage=None,
                 opponent=None, month=None, result=None, teams=None,
-                limit=50, offset=0, start=None, end=None, scope="personal"):
+                limit=50, offset=0, start=None, end=None, scope="personal",
+                practice=False):
     """Filterable game list, newest first. `user_codes` identifies "me".
     `month` ('YYYY-MM') restricts to one month's games, `start`/`end`
     (inclusive YYYY-MM-DD) to a period; `result` (win/loss) and `teams` (0/1)
-    narrow further."""
+    narrow further. `practice` adds the PRACTICE_GAME_IDS."""
     codes = [c.upper() for c in user_codes if c]
     where_sql, params = _build_filter(
-        codes, my_char, opp_char, stage, opponent, month, teams, start, end, scope)
+        codes, my_char, opp_char, stage, opponent, month, teams, start, end, scope, practice)
 
     if result:
         # win/loss can't be a SQL predicate (final-state inference) — filter
@@ -844,32 +1023,43 @@ def codes_for_account_names(conn, names, exclude_codes=()):
     return out
 
 
-def filter_facets(conn, user_codes, include_offline=False):
-    """Distinct characters/stages with counts, for the filter dropdowns."""
+def filter_facets(conn, user_codes, include_offline=False, practice=False, source="online"):
+    """Distinct characters/stages with counts, for the filter dropdowns.
+    `source` (STATS_SOURCES) offline or all counts the user's character in the
+    offline games they marked, alone or on top of their online ones."""
+    if source != "online":
+        counts = {r["character"]: r["games"] for r in filter_facets(
+            conn, user_codes, practice=practice)["my_characters"]} if source == "all" and any(user_codes) else {}
+        for row in my_singles(conn, (), "me.character AS character", source="offline"):
+            counts[row["character"]] = counts.get(row["character"], 0) + 1
+        return {"my_characters": [{"character": c, "games": counts[c]}
+                                  for c in sorted(counts, key=counts.get, reverse=True)]}
+    played = "" if practice else f"AND {{}} NOT IN ({PRACTICE_GAME_IDS})"
     codes = [c.upper() for c in user_codes if c]
     facets = {"my_characters": [], "opp_characters": [], "stages": []}
     if codes:
         marks = ",".join("?" for _ in codes)
         facets["my_characters"] = [dict(r) for r in conn.execute(
             f"SELECT character, COUNT(*) AS games FROM game_players "
-            f"WHERE code IN ({marks}) AND character IN ({_CHAR_MARKS}) "
+            f"WHERE code IN ({marks}) AND character IN ({_CHAR_MARKS}) {played.format('game_id')} "
             f"GROUP BY character ORDER BY games DESC", codes)]
         facets["opp_characters"] = [dict(r) for r in conn.execute(
             f"SELECT gp.character, COUNT(*) AS games FROM game_players gp "
             f"JOIN game_players me ON me.game_id = gp.game_id AND me.code IN ({marks}) "
             f"WHERE gp.port != me.port AND gp.character IN ({_CHAR_MARKS}) "
-            f"GROUP BY gp.character ORDER BY games DESC", codes)]
+            f"{played.format('gp.game_id')} GROUP BY gp.character ORDER BY games DESC", codes)]
     else:
         facets["my_characters"] = [dict(r) for r in conn.execute(
             f"SELECT character, COUNT(*) AS games FROM game_players "
-            f"WHERE character IN ({_CHAR_MARKS}) GROUP BY character ORDER BY games DESC")]
+            f"WHERE character IN ({_CHAR_MARKS}) {played.format('game_id')} "
+            "GROUP BY character ORDER BY games DESC")]
         facets["opp_characters"] = facets["my_characters"]
     if codes and include_offline:
         # Both character menus can match any offline port. Count mirrors once.
         offline = dict(conn.execute(
             f"SELECT character, COUNT(DISTINCT game_id) FROM game_players "
             f"WHERE game_id IN ({OFFLINE_GAME_IDS}) AND character IN ({_CHAR_MARKS}) "
-            "GROUP BY character"))
+            f"{played.format('game_id')} GROUP BY character"))
         for side in ("my_characters", "opp_characters"):
             counts = offline.copy()
             for row in facets[side]:
@@ -879,6 +1069,6 @@ def filter_facets(conn, user_codes, include_offline=False):
                             for c in sorted(counts, key=counts.get, reverse=True)]
     facets["stages"] = [dict(r) for r in conn.execute(
         f"SELECT stage, COUNT(*) AS games FROM games "
-        f"WHERE parse_ok=1 AND stage IN ({_STAGE_MARKS}) "
+        f"WHERE parse_ok=1 AND stage IN ({_STAGE_MARKS}) {played.format('id')} "
         f"GROUP BY stage ORDER BY games DESC")]
     return facets

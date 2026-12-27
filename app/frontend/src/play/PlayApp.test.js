@@ -34,6 +34,8 @@ for (const [description, supported, entries, expected] of [
       '../shared/jobs/useJobs': { useActiveJob: () => null, useJobEnd: () => {} },
       './AccountLine': {},
       './AddingCard': {},
+      './AddGameCard': {},
+      './openInstall': {},
       './EntryActions': {},
       './InstalledSkins': {},
       './gameReportForm': {},

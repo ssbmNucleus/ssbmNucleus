@@ -3,6 +3,7 @@ import { playSound, playHoverSound } from '../../../shared/audio/sounds'
 import { appPrompt } from '../../../shared/ui/appDialogs'
 import { API_URL, backendMediaUrl } from '../../../shared/config/config.js'
 import { api } from '../../../shared/transport/api'
+import { exportPicture } from '../../lib/ExportPicture'
 
 /**
  * The franchise line under the character name: emblem + series name, a rename
@@ -151,6 +152,7 @@ export default function SeriesPicker({
   if (!show) return null
 
   const customSeriesActive = detail?.custom_series?.active
+  const currentIcon = customSeriesActive ? detail.custom_series.icon_url : detail?.series_icon_url
 
   return (
     <div className="series-picker">
@@ -194,6 +196,18 @@ export default function SeriesPicker({
         <span className="series-pick-noicon">⬆</span>
         <span className="series-pick-name">Upload PNG…</span>
       </button>
+      {currentIcon && (
+        <button
+          className="series-pick series-pick--upload"
+          onMouseEnter={playHoverSound}
+          onClick={() => exportPicture(backendMediaUrl(currentIcon, seriesIconBust || undefined),
+            [customSeriesActive ? detail.custom_series.name : detail.series_name, 'franchise_icon'])}
+          title="Save this franchise icon out as an image file"
+        >
+          <span className="series-pick-noicon">⬇</span>
+          <span className="series-pick-name">Export PNG</span>
+        </button>
+      )}
       <input
         ref={seriesFileRef}
         type="file"

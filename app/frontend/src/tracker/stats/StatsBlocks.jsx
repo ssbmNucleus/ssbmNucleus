@@ -13,7 +13,8 @@ function Stat({ value, label, cls = '' }) {
   )
 }
 
-export function StatLine({ o, sessions }) {
+// `opponents` off: offline games name nobody to count.
+export function StatLine({ o, sessions, opponents = true }) {
   const wrCls = o.winrate == null ? '' : o.winrate >= 0.5 ? 'is-up' : 'is-down'
   return (
     <div className="stats-statline">
@@ -23,8 +24,12 @@ export function StatLine({ o, sessions }) {
       <span className="stats-stat-div" />
       <Stat value={playtimeLabel(o.playtime_s)} label="played" />
       <span className="stats-stat-div" />
-      <Stat value={num(o.opponents)} label="opponents" />
-      <span className="stats-stat-div" />
+      {opponents && (
+        <>
+          <Stat value={num(o.opponents)} label="opponents" />
+          <span className="stats-stat-div" />
+        </>
+      )}
       <Stat value={num(sessions.count)} label="sessions" />
     </div>
   )

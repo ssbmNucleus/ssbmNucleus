@@ -22,7 +22,7 @@ from core.metadata import load_metadata, save_metadata
 from core.extra_lookup import get_extra_type, get_storage_character, get_unit_parts
 from vault.extras.unit_parts import apply_parts, own_modifications, part_modifications, restore_parts
 from vault.routes.extras import extras_bp
-from vault.extras import helpers, texture_region, effect_model, sideb_model
+from vault.extras import helpers, texture_region, effect_model, sideb_model, effect_slots
 from vault.extras.color_patch import (
     apply_hex_patches, ensure_laser_ring_anim_disabled, patch_shine_sparkle_color)
 from vault.extras.color_read import (
@@ -63,7 +63,7 @@ def get_current_extra(character, extra_type):
     if not parts or response.status_code != 200:
         return response
     payload = response.get_json()
-    if not payload.get('success'):
+    if not payload.get('success') or payload.get('effectModel'):
         return response
     payload['parts'] = {}
     statuses = [_reading_status(payload)]
@@ -126,6 +126,22 @@ def _current_extra_response(character, extra_type):
                 'success': False,
                 'error': f'Could not find {target_file} in MEX project'
             }), 404
+
+        if effect_slots.supports(type_config):
+            digest = effect_slots.installed(dat_path.read_bytes(), type_config)
+            if digest:
+                return jsonify({'success': True, 'colors': {}, 'isVanilla': False,
+                                'status': 'custom', 'effectModel': {'sha256': digest}, 'vanilla': vanilla})
+
+        if type_config.get('format') == 'effect_slots':
+            try:
+                _, changes = effect_slots.changed_slots(dat_path.read_bytes(), target_file, move=extra_type)
+                if extra_type not in changes:
+                    return jsonify(success=True, colors={}, isVanilla=True, status='vanilla', vanilla={})
+            except ValueError:
+                pass
+            return jsonify(success=True, colors={}, isVanilla=False, status='unknown', vanilla={},
+                           detail='Cannot verify this model against the original game.')
 
         if sideb_model.supports(type_config):
             try:
@@ -389,13 +405,6 @@ def install_extra():
         writes.enter_context(helpers.project_dat_lock(dat_path, files_dir))
         is_texture_recolor = type_config.get('format') == 'texture_recolor'
         is_texture_region = type_config.get('format') == 'texture_region'
-        offsets = {}
-        if not is_texture_recolor and not is_texture_region and not sideb_model.supports(type_config):
-            if extra_type in FIGHTER_EFFECT_NAMES:
-                offsets = fighter_effect_offsets(dat_path, extra_type)
-            else:
-                offsets = get_dynamic_offsets(dat_path, extra_type, type_config['offsets'])
-
         # Load metadata to find the mod (via the core.metadata DAL)
         metadata = load_metadata()
         if metadata is None:
@@ -420,6 +429,23 @@ def install_extra():
                 'success': False,
                 'error': f'Mod {mod_id} not found'
             }), 404
+
+        if effect_slots.supports(type_config):
+            try:
+                if (found_mod.get('modifications') or {}).get('effect_slots'):
+                    effect_slots.install(dat_path, helpers.STORAGE_PATH / storage_char, found_mod, type_config)
+                    return jsonify({'success': True})
+                if effect_slots.installed(dat_path.read_bytes(), type_config):
+                    return jsonify(success=False, error='Restore the installed model before applying colors or an image.'), 409
+            except (ValueError, OSError) as error:
+                return jsonify(success=False, error=str(error)), 409
+
+        offsets = {}
+        if not is_texture_recolor and not is_texture_region and not sideb_model.supports(type_config):
+            if extra_type in FIGHTER_EFFECT_NAMES:
+                offsets = fighter_effect_offsets(dat_path, extra_type)
+            else:
+                offsets = get_dynamic_offsets(dat_path, extra_type, type_config['offsets'])
 
         # texture_region: the mod IS its stored source (a full modded DAT
         # from the website effect import, or an encoded PNG region) -- no
@@ -673,7 +699,13 @@ def _restore_vanilla_model(character, extra_type, type_config, fighter_id):
     try:
         dat_path = helpers.project_extra_dat(files_dir, character, type_config, fighter_id)
         with helpers.project_dat_lock(dat_path, files_dir):
-            restore_vanilla_model(dat_path, type_config, directory=files_dir.parent)
+            raw = dat_path.read_bytes()
+            if effect_slots.installed(raw, type_config):
+                helpers.write_dat(dat_path, effect_slots.update(raw, type_config), files_dir.parent)
+            elif effect_slots.has_records(raw):
+                raise ValueError('Restore the other imported effects in this file first.')
+            else:
+                restore_vanilla_model(dat_path, type_config, directory=files_dir.parent)
     except FileNotFoundError as error:
         return jsonify({'success': False, 'error': str(error)}), 404
     except (ModelToolError, LockBusy, ValueError) as e:
@@ -723,7 +755,7 @@ def restore_vanilla_extra():
         vanilla = type_config.get('vanilla', {})
         # texture_region extras restore from the vanilla reference DAT, not
         # from config color values -- an empty vanilla map is expected there.
-        if not vanilla and type_config.get('format') != 'texture_region':
+        if not vanilla and type_config.get('format') not in ('texture_region', 'effect_slots'):
             return jsonify({
                 'success': False,
                 'error': f'No vanilla colors defined for {character}/{extra_type}'
@@ -748,6 +780,19 @@ def restore_vanilla_extra():
             }), 404
 
         writes.enter_context(helpers.project_dat_lock(dat_path, files_dir))
+
+        if effect_slots.supports(type_config):
+            try:
+                raw = dat_path.read_bytes()
+                if effect_slots.installed(raw, type_config):
+                    helpers.write_dat(dat_path, effect_slots.update(raw, type_config), files_dir.parent)
+                    restore_details['restored_components'].append('effect_model')
+                    return jsonify({'success': True, **restore_details})
+            except (ValueError, OSError) as error:
+                return jsonify(success=False, error=str(error)), 409
+
+        if type_config.get('format') == 'effect_slots':
+            return jsonify(success=False, error='No imported model to restore.'), 409
 
         # image_model extras: an installed image effect must come out before
         # (or instead of) restoring colors, otherwise "restore vanilla" would

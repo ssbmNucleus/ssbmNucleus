@@ -7,6 +7,8 @@ Methods: ``initialize``, ``ping``, ``tools/list``, ``tools/call``; a notificatio
   run in one call (the client's ask is the approval), plus ``undo_organization`` and ``attach_file``.
 * The model import (model_jobs.py): ``import_model``, ``fix_import`` start an app job; ``job_status`` polls it,
   ``answer_import`` answers its asks and ``cancel_import`` stops it.
+* An import put right by eye (port_tools.py): ``port_guide``, ``port_wears``, ``port_wear``, ``port_look``,
+  ``port_change``, ``port_build``.
 * Collection and builds (build_tools.py): import any mod file into the vault, put stage skins, custom characters,
   custom stages and extras into a build, its music playlists, and export it as an ISO (``export_build``, followed
   with ``job_status``, saved with ``save_build_iso``).
@@ -25,7 +27,7 @@ import logging
 
 from core.path_safety import is_network_path
 
-from . import build_tools, calls, content, model_jobs, randall_tools, report_tools, toolkit, tracker_tools
+from . import build_tools, calls, content, model_jobs, port_tools, randall_tools, report_tools, toolkit, tracker_tools
 
 SERVER_NAME = 'ssbm-nucleus'
 PROTOCOL = '2025-06-18'
@@ -58,7 +60,7 @@ def instructions():
 
 
 def tool_list():
-    return (randall_tools.listed() + model_jobs.TOOLS + build_tools.TOOLS + toolkit.TOOLS
+    return (randall_tools.listed() + model_jobs.TOOLS + port_tools.listed() + build_tools.TOOLS + toolkit.TOOLS
             + toolkit.GATEWAY_TOOLS + report_tools.TOOLS + tracker_tools.listed())
 
 
@@ -101,6 +103,8 @@ def call_tool(name, arguments, *, app):
         return tracker_tools.call(name, arguments, app=app)
     if name in model_jobs.NAMES:
         return model_jobs.call(name, arguments)          # quick: an import only starts its job here
+    if name in port_tools.NAMES:
+        return port_tools.call(name, arguments)
     if name in report_tools.NAMES:
         return report_tools.call(name, arguments)        # assembles or reads a report here; never sends one
     if name == 'creation_toolkit_status':

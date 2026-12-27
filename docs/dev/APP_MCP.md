@@ -17,6 +17,7 @@ with a clear JSON-RPC error.
 | Server | `app/backend/randall/mcp/server.py` | `initialize` (echoes 2024-11-05, 2025-03-26 or 2025-06-18, else 2025-06-18; serverInfo `ssbm-nucleus`; capabilities.tools; instructions), `ping`, `tools/list`, `tools/call`. A tool failure is an `isError` result, never a 500. |
 | Randall's tools | `randall/mcp/randall_tools.py` | `tools.REGISTRY` ∩ `tools.SCHEMAS`, same descriptions and parameters, through `tools.prepare` and `tools.execute`. |
 | Model import | `randall/mcp/model_jobs.py`, `randall/model_import/chat/ask_checks.py` | `import_model`, `fix_import`, `job_status`, `answer_import`, `cancel_import` over `core.jobs` jobs (kind `mcp_model_import`); the caller answers rigswap's AI asks. |
+| Import by eye | `randall/mcp/port_tools.py`, `import_job.bench`/`can_port`/`change(port=True, wear=...)` | `port_guide`, `port_wears`, `port_wear`, `port_look`, `port_change`, `port_build` over rigswap's porting bench (`rigswap/bench`, run as `python -m rigswap.bench.porter`). Listed only when the rigswap in use has it. |
 | Import chip | `app/frontend/src/randall/assistant/McpImportChip.jsx`, `mcpImport.js` | While an `mcp_model_import` job runs, a chip in the app header (and in the fullscreen skin editor's header, which hides it) says what the AI is importing, with Cancel (below). App.jsx reads the vault again when one ends with a costume saved. |
 | Collection and builds | `randall/mcp/build_tools.py`, `menu_grid.py` | The app's own Import, Install, music and Export buttons: each tool runs the route handler behind its button in-process, pinned to the build named (below). `menu_grid.py` is the window's select-screen re-fit, ported. |
 | Slow calls | `randall/mcp/calls.py` | A call not done within 45 s is answered with `{job_id: "call-...", status: "running"}`; `job_status` returns its result later (kept 1 h, newest 64). |
@@ -96,9 +97,9 @@ userData, stderr empty).
 
 ## Tools
 
-`tools/list` gives 77 tools with every feature on (annotations in brackets: RO read-only, D destructive, W open
+`tools/list` gives 78 tools with every feature on (annotations in brackets: RO read-only, D destructive, W open
 world). A checkout without the Tracker coach (the public source drop) has no `tracker_analysis`, so there
-`tools/list` gives 76 tools; a build with Combo Video or the Tracker switched off lists fewer ("Tracker" below).
+`tools/list` gives 77 tools; a build with Combo Video or the Tracker switched off lists fewer ("Tracker" below). Six more, the `port_*` tools, are listed where rigswap can put an import right by eye ("can_port").
 
 Randall's: `search_vault` [RO], `inspect_mod` [RO], `present_vault_skins` [RO], `search_docs` [RO],
 `search_website_mods` [RO W], `inspect_website_mod` [RO W], `download_website_mod` [W, approval],
@@ -106,7 +107,8 @@ Randall's: `search_vault` [RO], `inspect_mod` [RO], `present_vault_skins` [RO], 
 `install_project_mods` [D, approval], `preview_portrait`, `organize_skins` [D, approval], `generate_material` [W],
 `skin_material`, `skin_lab_open`, `skin_lab`, `stage_lab_open`, `stage_lab`, `hsdraw_capabilities` [RO],
 `open_vault_file`, `open_vanilla_file`, `inspect_mod_file` [RO], `unpack_mod_file`, `hsdraw`, `save_mod_copy`,
-`test_in_game`, `create_clone_character`, `deliver_to_game` [D, approval], `undo_delivery` [D].
+`test_in_game`, `create_clone_character`, `deliver_to_game` [D, approval], `undo_delivery` [D],
+`mark_my_games` (listed only while the Tracker is on; "Tracker" below).
 
 MCP-only: `undo_organization` [D] (the Undo button on an organize card), `attach_file` (an absolute file path
 becomes a chat file id, what dropping a file in the chat does), `import_model` [W], `fix_import` [W],
@@ -225,6 +227,20 @@ chosen action, as a click would.
   stopped. Answers are cached under the model name `client`, apart from OpenRouter's. In-app chat imports still
   ask on the turn's key: rigswap asks its model itself and re-asks it on such a fault, so no app code sees those
   answers.
+- **By eye** (`port_tools.py`). An import is a draft; the user's AI looks at it and puts it right part by part, as a
+  person porting by hand would. First what it wears: `port_wears {project}` lists the download's files and the model's
+  pieces, with the pictures that number them and what the draft left out, and `port_wear {project, on?, off?, file?,
+  fitted?, name?}` drafts it again with others (an `mcp_model_import` job, `costume.py --wear <out> <json>`; its asks are
+  answered as an import's; steps made before are put by with the old draft). `port_look {project, frames?, views?, show?, on?, tile?, where?}` answers with one picture (the
+  original, then the fighter and the import side by side in each pose) and the import's pieces, bones, frames and steps.
+  `where` tells what a click on the last picture, a part or a bone is.
+  `port_change {project, steps (first?) | undo | replace | try (at?), ...}` changes it and answers the same way; `port_guide` is rigswap's own
+  text on how to work and every step there is. A look or a change is one run of the bench: 5 to 10 s, numpy and Pillow
+  only, no Blender, no disc image, no AI asked and no key given. The steps are kept in `<project>/rigswap/port/port.json`,
+  on the first draft: a later `port_build` starts from that draft and every step, never from an earlier port.
+  `port_build {project, name?}` is an `mcp_model_import` job (`costume.py --port <out>`): built with Blender, saved to the
+  vault as a new costume. A `fix_import` after a port changes the draft's record, not the port, which still stands.
+  The bench draws hair, cloth and tails stiff, and has no lights or culling of the game's: the game is the last check.
 - **Cancel.** While an `mcp_model_import` job is queued or running, the window shows a chip in the app header,
   between the wordmark and the tabs (`McpImportChip.jsx`; in the fullscreen skin editor, which hides the app
   header, in that editor's header): "Your AI · Neos as Marth · putting it on the fighter · Cancel" (a `fix_import`:
@@ -323,7 +339,10 @@ rest.
 
 **Replay data** (`tracker/mcp/data_tools.py`, read-only). Each tool runs the code its Tracker page uses, with the
 same filters everywhere: `character` (the player's), `opponent_character`, `opponent` (part of a connect code or tag),
-`stage` (names, nicknames or ids), `since`/`until` (YYYY, YYYY-MM or YYYY-MM-DD).
+`stage` (names, nicknames or ids), `since`/`until` (YYYY, YYYY-MM or YYYY-MM-DD). `tracker_stats`, `tracker_games`
+and `tracker_deep_stats` also take `source`: `online` (default, games under the player's codes), `offline` (games
+without codes where the player marked who they were; `tracker_games` lists the unmarked ones too) or `all`. Offline
+needs no connect code.
 - `tracker_stats {group_by?}`: the Stats tab's `aggregate.compute_stats`, always the overview plus one breakdown
   (`character`, `matchup`, `stage`, `opponent`, `month`, `session`, `time_of_day`, `quits`), at most `limit` rows
   (says when it cut). `compute_stats` gained the opponent, opponent-character and stage filters for this.
@@ -335,7 +354,16 @@ same filters everywhere: `character` (the player's), `opponent_character`, `oppo
   tech, recovery, per matchup and stage. It never starts mining (the Stats tab does); unmined, it says how many
   games are waiting.
 - `tracker_combos {role?, ...}`: the Combos tab's `combo_index.query_combos` (which gained `killed` true/false and a
-  length range, `min_seconds`/`max_seconds`); `combo_id`s feed Combo Video.
+  length range, `min_seconds`/`max_seconds`); `combo_id`s feed Combo Video. `sort: best` is the tab's Best sort; each
+  combo then has `score` and `why`, and `note` says so while older ones are not ranked yet.
+- `mark_my_games {character?, color?, port?, stage?, date?, since?, until?, game_ids?, unmark?, replace?, dry_run?}`
+  (`tracker/mcp/mark_games.py`, registered with Randall's tools so the chat has it too): marks which player the user
+  was in many offline games at once, through `indexer.set_me_port`, the Replays rows' own. "Mark all the blue Falco
+  games today as me" is `{character: "Falco", color: "blue", date: "today"}`. Every filter given must fit; a game
+  where nobody or more than one player fits, or marked as another player (without `replace`), is left alone and
+  listed under `left_alone`. Online and CPU games are never touched. Days are this computer's calendar (the
+  `tracker_*` filters compare the recorded date). `dry_run` changes nothing; `unmark` clears. The window hears
+  `tracker_games_marked` and reloads (`tests/backend/test_offline_stats.py`).
 - `tracker_moments {character, kinds, ...}`: filler that is not a combo, for montages (owner, 12-03: "little cute
   like pichu taunting or doing stuff idk to fill space"): runs of the player's action states, kinds `taunt` (the
   common Appeal states plus the character's own, `gamestate.attack_states('taunt', kind)`), `respawn`, `entrance`,
@@ -356,7 +384,9 @@ tools say where to set them.
 **The coach's analyses** (`randall/coach/mcp_tools.py`): the Tracker AI already has a query layer, the coach's
 tools (`coach_tools_v2.TOOLS`), so it is exposed instead of written again: `tracker_analysis {query, arguments,
 help?}` runs one of them with its own schema (unknown or missing parameters are refused with the schema's names;
-`help` answers the full description). Read-only ones only: `start_deep_analysis` and `queue_clips` are left out. No
+`help` answers the full description). Read-only ones only: `start_deep_analysis` and `queue_clips` are left out.
+Queries over the player's own games take `source` too, but default to `all` (online plus the marked offline games);
+`offline_included` in an answer says how much of it was offline. Rivals, sets and rank are online only. No
 AI is called. The file is under `randall/coach/`, so the public drop leaves it out with the coach.
 
 **Combo Video** (`tracker/video/combo_video/mcp_tools.py`):

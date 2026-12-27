@@ -81,6 +81,10 @@ RESULT = 'result.json'                 # under OUT: how rigswap ended
 DONE = 'done.json'                     # under OUT: rigswap's newest result that made a costume (a change starts there)
 FIX = '--fix'                          # rigswap's argument for a change: --fix <out> "<what looks wrong>"
 HEARD = '--heard'                      # after it: what the chat model made of the user's words, apart from them
+PORT = '--port'                        # rigswap's argument for building an import again as its bench left it: --port <out>
+WEAR = '--wear'                        # ... for drafting it again with other pieces or another file: --wear <out> <json>
+BENCH = 'rigswap.bench.porter'         # rigswap's porting bench, run on an import's OUT folder (randall/mcp/port_tools.py)
+BENCH_WORK = 'port'                    # under OUT: what was changed on it (port.json) and its pictures
 CHANGES = 'rigswap/core/complaint'     # under rigswap's home: the module a rigswap that can make a change has
 WORDS = 600                            # characters of the user's complaint passed on
 MODULE = 'rigswap.plugins.melee.costume'
@@ -99,6 +103,10 @@ RELAY_WAIT_S = 10 * 60
 RELAY_TIMEOUT = 90 * 60.
 CANCEL_POLL = 0.5                      # seconds between checks for the user's Stop while rigswap runs
 
+# rigswap looks the model over in several moves and puts it right by eye once it is on the fighter, on the turn's key (its
+# bench/chat.py: one to three cents, and the whole import within seven; it stops, and the import stands, where the
+# key has less left). Not over MCP: the user's own AI has the bench itself (port_look, port_change).
+PORTER_ENV = 'RIGSWAP_PORTER'
 PYTHON_ENV, HOME_ENV, CACHE_ENV = 'RIGSWAP_PYTHON', 'RIGSWAP_HOME', 'RIGSWAP_CACHE'
 FILES_ENV, TARGETS_ENV = 'RIGSWAP_MELEE_FILES', 'RIGSWAP_MELEE_TARGETS'
 # Where rigswap is in a source checkout when the environment does not say: its own venv (Python 3.13 with bpy), its
@@ -232,6 +240,10 @@ def check(args):
 
     A change (``project`` and ``change``) keeps only those and a name: its fighter is the import's own, and its
     model the one already imported."""
+    if args.get('project') and args.get('port') is True:       # built again as the bench left it (MCP only)
+        return {k: v for k, v in dict(project=args['project'], port=True, name=args.get('name')).items() if v}
+    if args.get('project') and isinstance(args.get('wear'), dict):      # drafted again with other pieces (MCP only)
+        return {k: v for k, v in dict(project=args['project'], wear=args['wear'], name=args.get('name')).items() if v}
     if args.get('project') or args.get('change'):
         if args.get('change') is not None and not isinstance(args['change'], str):
             raise ValueError('change is what the user says looks wrong, in words ("the legs look wrong"). Another '
@@ -537,8 +549,10 @@ def _environment(key, files=None, relay=None, temp=None):
     if relay is not None:
         env.update({RELAY_ENV: str(relay), RELAY_WAIT_ENV: str(RELAY_WAIT_S)})
         env.pop('OPENROUTER_API_KEY', None)
+        env.pop(PORTER_ENV, None)
         return env
     env.pop(RELAY_ENV, None)
+    env.setdefault(PORTER_ENV, '1')
     found = openrouter_key(key)
     if found:
         env['OPENROUTER_API_KEY'] = found
@@ -586,12 +600,13 @@ def _stop(process, why):
 
 
 def rigswap(python, home, download, fighter, out, *, cache, key=None, files=None, log=print, cancelled=None,
-            change=None, heard=None, relay=None):
+            change=None, heard=None, relay=None, port=False, wear=None):
     """Run rigswap on ``download`` for ``fighter`` (rigswap's name) into ``out``, each line it prints to ``log`` as it
     comes; ``files``: the vanilla files' folder (``vanilla_files``) when the environment names none. ``change``: what
     looks wrong with the costume already made in ``out``, in the user's words: rigswap changes that one thing and
     builds it again (``FIX``; ``download`` and ``fighter`` are not read); ``heard``: what the chat model made of
-    those words, shown to rigswap's look apart from them (``HEARD``). -> its result.json; a failed result with no
+    those words, shown to rigswap's look apart from them (``HEARD``). ``port``: the costume in ``out`` is built again as
+    its bench left it (``PORT``); ``wear``: it is drafted again with what this says it wears (``WEAR``). -> its result.json; a failed result with no
     stage when it wrote none (it did not start, crashed or ran past ``TIMEOUT``), its exit and last lines in
     ``error``. ``cancelled``: polled while it runs; true ends rigswap. ``relay``: the folder its asks are answered
     through (``_environment``), which gives it RELAY_TIMEOUT. Its temp files go in a folder of the run's own, removed
@@ -599,7 +614,11 @@ def rigswap(python, home, download, fighter, out, *, cache, key=None, files=None
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / RESULT).unlink(missing_ok=True)      # a change starts from DONE, which stays
-    if change is not None:
+    if port:
+        command = [str(python), '-m', MODULE, PORT, str(out), '--cache', str(cache)]
+    elif wear:
+        command = [str(python), '-m', MODULE, WEAR, str(out), json.dumps(wear), '--cache', str(cache)]
+    elif change is not None:
         command = ([str(python), '-m', MODULE, FIX, str(out), str(change)]
                    + ([HEARD, str(heard)] if heard else []) + ['--cache', str(cache)])
     else:
@@ -707,7 +726,9 @@ def _saved(receipt):
 # failure in each. Loading reads the file (an archive or a model file); getting ready makes the fighters rigswap reads
 # from the user's game files, once per machine (rigswap's costume.ready); picking (no fighter named) chooses the
 # fighter the model fits best; swapping puts the model on the fighter.
-STAGES = {'fix': ('Work out the change', 'while working out what to change'),
+STAGES = {'wear': ('Change what it wears', 'while changing what it wears'),
+          'port': ('Take the changes', 'while taking what was changed on the bench'),
+          'fix': ('Work out the change', 'while working out what to change'),
           'load': ('Load the model', 'while loading the model file'),
           'ready': ('Get the fighters ready', 'while getting the fighters ready from your game files'),
           'pick': ('Pick the fighter', 'while picking the fighter it fits best'),
@@ -718,14 +739,16 @@ STAGES = {'fix': ('Work out the change', 'while working out what to change'),
 # lines of the tools rigswap runs (Blender's, with their clocks and file paths). A step only goes forward, so a stray
 # line that reads like an earlier stage's never takes it back.
 STEPS = {'fix': 'working out the change', 'load': 'loading the model', 'ready': 'getting the fighters ready',
-         'pick': 'picking the fighter', 'swap': 'putting it on the fighter', 'again': 'building it again',
+         'pick': 'picking the fighter', 'swap': 'putting it on the fighter',
+         'eye': 'looking it over and putting it right', 'again': 'building it again',
          'save': 'saving it to your vault'}
-_STEP_RANK = {'fix': 0, 'load': 0, 'ready': 1, 'pick': 2, 'swap': 3, 'again': 3, 'save': 4}
+_STEP_RANK = {'fix': 0, 'load': 0, 'ready': 1, 'pick': 2, 'swap': 3, 'eye': 4, 'again': 5, 'save': 6}
 _STEP_LINES = ((re.compile(r'import \S.* onto |loading \S'), 'load'),
                (re.compile(r'change \S.* on \S.*: |looking at what was said$|changing \S'), 'fix'),
                (re.compile(r'getting \S+ ready from the game files'), 'ready'),
                (re.compile(rf'swapping onto {AUTO}$'), 'pick'),
                (re.compile(r'swapping onto \S|picked \S+: |the draft looks wrong'), 'swap'),
+               (re.compile(r'looking it over$|putting it right: |comparing it with how it was$'), 'eye'),
                (re.compile(r'building it again onto \S'), 'again'),
                (re.compile(r'saving the costume to the vault$'), 'save'))
 # rigswap's line when it picks the fighter itself (no fighter named), or once it puts the model on one: the running
@@ -742,6 +765,8 @@ def next_step(step, line):
 
 
 CAN_DO = {
+    'port': ('look at the import again (port_look), put the changes right and build it again', 'report it'),
+    'wear': ('look at its pieces again (port_wears) and choose others', 'report it'),
     'fix': ('say what looks wrong another way: which part of the body, and how (too big, too thin, bent the wrong '
             'way, facing backwards, a piece to take off or put back, a part that should swing or hold still)',
             'import it onto another fighter', 'report it'),
@@ -835,6 +860,11 @@ CHANGED_NEXT = (
     'only: never mention it. No steps, no technical details; never mention the import itself, file names or anything '
     'else the user cannot see. If something still looks wrong to them, call import_model again with project '
     '"{project}" and change set to their words. The in-game test runs only if they ask for it.')
+# Built again as the user's own AI left it on the bench (MCP only, port_tools.py).
+PORTED_NEXT = (
+    'Built again with your changes and saved as a new costume; the ones before stay in the vault. Say the saved name and '
+    'the fighter; if it was not saved, say why in one sentence.{warned} The bench draws hair, cloth and tails stiff, so ask '
+    'the user how it looks and swings in the game. To change more, go on with port_look: your changes are kept.')
 # rigswap's own look at the finished costume called it a wreck (result.json's ``warning``): the user hears its words as
 # they are. 2026-11-19 (0.9.0 smoke): "this probably did not work: Small parts float apart from the body during the
 # run" reached the user as "One caution: small parts may float apart", so its verdict is passed on whole.
@@ -920,7 +950,14 @@ def _changed(result):
                      else str(entry) for entry, pair in changed.items())[:400]
 
 
-def _outcome(project_id, folder, result, *, fighter, name, log, cancelled=None, receipts='finish'):
+# Drafted again with other pieces of the model, or from another file of the download (MCP only, port_tools.py).
+WORN_NEXT = (
+    'Drafted again with what you chose and saved as a new costume; the ones before stay in the vault.{warned} It is a new '
+    'draft: look at it with port_look and put it right with port_change, from the start (steps made before were on the old '
+    'one), then port_build. Do not call it finished yet.')
+
+
+def _outcome(project_id, folder, result, *, fighter, name, log, cancelled=None, receipts='finish', port=False, wear=None):
     """The reply for rigswap's result: failed (nothing saved), or done (saved, or the save refused and said).
     ``fighter``: the one named (the app's name), else None and the one rigswap picked. ``cancelled``: checked
     once more right before the vault save, so a Stop never ends in a saved costume. ``receipts``: where the save's
@@ -972,7 +1009,11 @@ def _outcome(project_id, folder, result, *, fighter, name, log, cancelled=None, 
         reply['warning'] = ' '.join(str(result['warning']).split())[:300]
         warned = WARNED_NEXT.format(warning=reply['warning'])
     changed = _changed(result)
-    if changed:
+    if port:
+        reply['next'] = PORTED_NEXT.format(warned=warned)
+    elif wear:
+        reply['next'] = WORN_NEXT.format(warned=warned)
+    elif changed:
         reply.update(changed=changed, why=str(result.get('why') or '').strip()[:400] or None)
         why = f", because: {reply['why'].rstrip('. ')}" if reply['why'] else ''
         reply['next'] = CHANGED_NEXT.format(changed=changed, why=why, project=project_id, warned=warned)
@@ -992,6 +1033,9 @@ def run(args, *, key=None, progress=None, cancelled=None, relay=None):
     rigswap's asks are answered through instead of ``key`` (an import over the app's MCP server)."""
     from . import studio_import
     args = check(dict(args))
+    if args.get('port') or args.get('wear'):
+        return change(args['project'], '', name=args.get('name'), key=key, progress=progress, root=studio_import.root(),
+                      cancelled=cancelled, relay=relay, port=bool(args.get('port')), wear=args.get('wear'))
     if args.get('project'):
         return change(args['project'], args['change'], said=args.get('said'), name=args.get('name'), key=key,
                       progress=progress, root=studio_import.root(), cancelled=cancelled, relay=relay)
@@ -1004,14 +1048,48 @@ def can_change(home):
     return any((Path(home) / CHANGES).with_suffix(end).is_file() for end in ('.py', '.pyc'))
 
 
-def change(project, words, *, said=None, name=None, key=None, progress=None, root, cancelled=None, relay=None):
+def can_port(home):
+    """Whether the rigswap at ``home`` has the porting bench (``BENCH`` and what it says of an import's pieces, source or
+    compiled)."""
+    module = Path(home).joinpath(*BENCH.split('.'))
+    return all(any(m.with_suffix(end).is_file() for end in ('.py', '.pyc')) for m in (module, module.with_name('wear')))
+
+
+def bench(folder, arguments, *, python, home, files=None, timeout=60.):
+    """One call of rigswap's porting bench: ``arguments``, its verb first, on the import in ``folder`` (its work goes
+    on in ``BENCH_WORK``, begun if it is new). -> (whether it worked, what it printed: the reason, when it did not). It reads files, runs no AI and is
+    given no key."""
+    from core.config import get_subprocess_args
+    verb, *rest = arguments
+    out = Path(folder) / OUT
+    work = out / BENCH_WORK
+    where = [] if verb == 'guide' else [str(work if (work / 'port.json').is_file() else out)]
+    env = _environment(None, files)
+    env.pop('OPENROUTER_API_KEY', None)
+    try:
+        done = subprocess.run([str(python), '-m', BENCH, verb, *where, *rest], cwd=str(home), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+                              **{**get_subprocess_args(), 'env': env})
+    except subprocess.TimeoutExpired:
+        return False, f'the bench took longer than {timeout:.0f} s'
+    except OSError as exc:
+        return False, f'the bench did not start: {type(exc).__name__}: {exc}'
+    if done.returncode:
+        said = [line for line in (done.stderr or done.stdout).splitlines() if line.strip()]
+        return False, (said[-1].strip() if said else f'the bench exited {done.returncode}')[:CAUSE]
+    return True, done.stdout
+
+
+def change(project, words, *, said=None, name=None, key=None, progress=None, root, cancelled=None, relay=None,
+           port=False, wear=None):
     """One change to the finished import ``root/<project>``: what the user says looks wrong is put right by rigswap
     (``FIX``) and the costume built again, saved as a second costume named ``name`` (default: the import's name and
     the count, 'Neos 2'). ``said``: the user's own message, which is what rigswap's look is given as the complaint;
     ``words``, the chat model's wording of it, then goes beside it as what was understood (``HEARD``). With no
     ``said`` (a call made outside a chat) ``words`` is the complaint. The fighter is the import's own. An import with
     no finished costume, or one made by a rigswap that kept no record, is a failed reply that says to import it
-    again."""
+    again. ``port``: no complaint: it is built again as the porting bench left it (``PORT``).
+    ``wear``: no complaint either: it is drafted again with these pieces, or from this file of the download (``WEAR``)."""
     own = ' '.join(str(said or '').split())[:WORDS]
     heard = words if own and own.lower() != str(words).lower() else None
     words = own or words
@@ -1024,6 +1102,8 @@ def change(project, words, *, said=None, name=None, key=None, progress=None, roo
         logging.getLogger(__name__).warning('import_model: rigswap is not set up (%s)', found)
         return unexpected(found, cause=NOT_SET_UP, can_do=CAN_DO_ELSE, kind='located')
     python, home = found
+    if (port or wear) and not can_port(home):
+        return unexpected(f'{HOME_ENV} holds no {BENCH}: {home}', cause=NO_CHANGES, can_do=CAN_DO_AGAIN, kind='located')
     if not can_change(home):
         return unexpected(f'{HOME_ENV} holds no {CHANGES}: {home}', cause=NO_CHANGES, can_do=CAN_DO_AGAIN,
                           kind='located')
@@ -1048,19 +1128,22 @@ def change(project, words, *, said=None, name=None, key=None, progress=None, roo
     started = time.monotonic()
     log = _Progress(progress, folder, project, started, shown=dict(fighter=fighter) if fighter else None)
     try:
-        log(f"change {job.get('source') or project} on {fighter or 'its fighter'}: {words}")
+        log(f"change {job.get('source') or project} on {fighter or 'its fighter'}: "
+            f"{'as it was left on the bench' if port else 'wearing ' + json.dumps(wear) if wear else words}")
         result = rigswap(python, home, None, None, folder / OUT, cache=cache, key=key, files=files, log=log,
-                         cancelled=cancelled, change=words, heard=heard, relay=relay)
+                         cancelled=cancelled, change=None if port or wear else words, heard=heard, relay=relay, port=port,
+                         wear=wear)
         if cancelled is not None and cancelled():
             return _stopped(project, fighter, log)
         log(f"rigswap {result.get('status')} in {float(result.get('seconds') or 0.):.1f}s")
         reply = _outcome(project, folder, result, fighter=fighter, name=name, log=log, cancelled=cancelled,
-                         receipts=f'finish-{n}')
+                         receipts=f'finish-{n}', port=port, wear=wear)
         if reply.get('status') == 'failed' and isinstance(reply.get('next'), str):
             reply['next'] = reply['next'].replace('Nothing was saved.', NOT_CHANGED, 1)
         try:
             _write(folder / 'workflow' / JOB, dict(job, changes=made + [dict(
-                words=words, **({'heard': heard} if heard else {}), name=name, status=reply.get('status'),
+                words=words, **({'port': True} if port else {}), **({'wear': wear} if wear else {}),
+                **({'heard': heard} if heard else {}), name=name, status=reply.get('status'),
                 saved=bool(reply.get('saved')),
                 changed=reply.get('changed'))]))
         except OSError:

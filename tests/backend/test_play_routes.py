@@ -1063,6 +1063,7 @@ WINDOW_ONLY = [
     ('patch', '/api/play/shelf/retail', {'name': 'x'}),
     ('delete', '/api/play/shelf/retail', None),
     ('post', '/api/play/shelf/retail/cover', None),
+    ('post', '/api/play/shelf/retail/project', {'known': []}),
     ('post', '/api/play/client/managed/check', {'force': True}),
     ('post', '/api/play/client/managed/install', {}),
     ('post', '/api/play/client/managed/update', {}),
@@ -1404,6 +1405,38 @@ def test_only_an_indexed_local_replay_is_watched(web, monkeypatch, tmp_path, ind
     monkeypatch.setattr(slp_meta, 'peppi_refusal', lambda path: 'the raw event length is negative')
     assert refused({'path': str(replay)}) == (400, 'That replay cannot be played: the raw event length is negative.')
     assert started == []
+
+
+def test_a_compressed_replay_plays_as_the_slp_it_holds(web, monkeypatch, tmp_path, indexed):
+    """The viewer gets a .slp in the app's folder; the watch keeps the replay's own name."""
+    from tests.backend.slpz_encoder import encode
+    from tests.backend.test_slp_bounds import build
+    from tracker.store import scan_pool
+    monkeypatch.setattr(scan_pool, 'QUARANTINE_PATH', tmp_path / 'data' / 'scan_quarantine.json')
+    folder = fake_client(tmp_path / 'MU').resolve()
+    use_installed_client(monkeypatch, folder)
+    (folder / client.SYS_PLAYBACK_DIR).mkdir()
+    iso = tmp_path / 'melee.iso'
+    iso.write_bytes(b'')
+    monkeypatch.setattr(launch, 'retail_iso', lambda: iso)
+    commands = []
+    monkeypatch.setattr(launch, 'run_session', lambda job, command, **_kw: commands.append(command) or {})
+    replay = _replay(tmp_path, 'Game.slpz')
+    replay.write_bytes(encode(build()))
+    indexed.paths.add(str(replay))
+    job_id = launch.watch_replay(str(replay))
+    deadline = time.time() + 10
+    while jobs.get(job_id)['status'] not in ('done', 'failed') and time.time() < deadline:
+        time.sleep(0.05)
+    assert jobs.get(job_id)['params']['file'] == 'Game.slpz'
+    played = Path(commands[0].args[commands[0].args.index('--replay') + 1])
+    assert played.parent == tmp_path / 'data' / 'slpz_cache' and played.read_bytes() == build()
+    assert indexed.checked == [str(replay)]
+
+    replay.write_bytes(encode(build())[:-5])
+    with pytest.raises(launch.PlayError, match='cannot be played'):
+        launch.watch_replay(str(replay))
+    assert len(commands) == 1
 
 
 def test_replay_shape_checks_are_slp_metas(tmp_path):

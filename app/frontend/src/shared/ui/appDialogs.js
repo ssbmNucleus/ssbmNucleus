@@ -36,6 +36,7 @@ export function appConfirm(message, options = {}) {
     confirmText: options.confirmText || 'Confirm',
     cancelText: options.cancelText || 'Cancel',
     confirmStyle: options.confirmStyle || 'danger',
+    focusConfirm: options.focusConfirm === true,
   })
 }
 

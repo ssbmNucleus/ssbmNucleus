@@ -375,6 +375,18 @@ def _import_single_archive(temp_zip_path, filename, *, slippi_action=None,
         if container is not None:
             return container
 
+    # A fighter's animation pack is not a costume, even though the two
+    # letters after PlXX can look like a costume code.
+    if is_zip and Path(filename).stem.lower().endswith('aj'):
+        from core.extra_types import CHAR_DAT_PREFIX
+        from shared.vanilla_extract.vanilla_refs import ensure_vanilla_ref
+        name = Path(filename).name
+        if name.lower() in {f'{prefix}aj.dat'.lower() for prefix in CHAR_DAT_PREFIX.values()}:
+            ref = ensure_vanilla_ref(name)
+            if ref and _read_member(temp_zip_path, name) == Path(ref).read_bytes():
+                return {'success': False, 'type': 'effect',
+                        'error': 'This animation file is identical to the original game. There is nothing to import.'}, 400
+
     # PHASE 1: Try character detection first
     logger.info("Phase 1: Attempting character detection...")
     character_infos = detect_character_from_zip(temp_zip_path)

@@ -36,6 +36,16 @@ as more games finish uploading.
 If your membership ends, the phone stays paired and keeps what it already has.
 It says so, with a link to renew; after renewing, syncing picks up again.
 
+## Wii and other offline replays
+
+Copy the replays from the Wii's SD card or USB drive into one of your replay folders. They sync like any other
+game and appear in **Games** as **Offline**, with each player's port and character. Choose **Filters → Offline**
+to see only those. To give them a win or loss, mark which player you were in desktop **Tracker → Replays**.
+Marked games count in the phone's **Stats** too: open its filters and choose **Offline** or **All**.
+
+Games against a CPU and practice sessions are not synced, so they do not use your cloud storage; share one from the desktop if you want it on the phone. Any synced before this change are hidden: turn on **Filters → Show CPU and practice games** to see them. The
+phone remembers its own choice, separate from the desktop's.
+
 ## Related Pages
 
 - [First-Run Setup](First-Run-Setup.md)

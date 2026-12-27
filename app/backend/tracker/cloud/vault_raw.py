@@ -1,4 +1,4 @@
-"""Upload deterministic gzipped replays through caller-supplied transports.
+"""Upload deterministic compressed replays through caller-supplied transports.
 
 The server chooses object keys. Only acknowledged uploads enter the local
 ledger; a missing drive never schedules remote deletion. See raw-slp-vault.md.
@@ -16,14 +16,27 @@ import threading
 import time
 
 from ..store.scan_pool import WorkerUnavailable
-from ..store.slp_meta import parse_slp
+from ..store.slp_meta import SlpParseError, parse_slp
+from ..store.slpz import open_slp, pack
 from .vault_sync import (
     QUOTA_SLICE_S, QUOTA_WAIT_S, SyncCancelled, _is_quota_error,
-    content_hash, ensure_schema,
+    content_hash, ensure_schema, played_only,
 )
 
 logger = logging.getLogger(__name__)
-RAW_CODEC = "gz1"
+GZ_CODEC = "gz1"            # gzip level 6, what every upload was until slpz
+SLPZ_CODEC = "slpz0"        # slpz version 0 (store/slpz.py), about half the size
+# What new uploads are written as. SLPZ_CODEC turns .slpz uploads on; do that
+# only once the phone site, the share pages and the vault-sync function that
+# read and accept it are live (raw-slp-vault.md, "Storing .slpz").
+RAW_CODEC = GZ_CODEC
+# A game stored in either is up: changing RAW_CODEC uploads nothing again.
+STORED_CODECS = (GZ_CODEC, SLPZ_CODEC)
+_STORED = f"IN {STORED_CODECS}"      # for SQL
+# .slpz has a fixed cost that a very short game does not earn back. Of 1,494
+# real replays every one over 0.3 MB came out smaller than gzip; most under
+# that did not. Below this size both are tried and the smaller is stored.
+SLPZ_ALWAYS_WINS = 512 * 1024
 CONV_CODEC = "json-gz1"
 # What computed a sidecar: interactions._DETECTOR's version (each interaction
 # carries it too, "detector": {"name": "conversions", "version": 2}). conv-v2
@@ -105,13 +118,33 @@ def ensure_raw_schema(conn):
 
 
 def compress_slp(path):
-    """gz1: gzip level 6, zero mtime and no filename, independent of path."""
+    """gz1: gzip level 6, zero mtime and no filename, independent of path.
+    A .slpz uploads as the .slp it holds, which is what every viewer reads."""
     out = io.BytesIO()
-    with open(path, "rb") as source:
+    with open_slp(path) as source:
         with gzip.GzipFile(filename="", mode="wb", fileobj=out,
                            compresslevel=6, mtime=0) as dest:
             shutil.copyfileobj(source, dest, length=1 << 20)
     return out.getvalue()
+
+
+def encode_slp(path, codec):
+    """(codec, body) of a replay to store. One the .slpz format cannot hold (a
+    cut-off recording), or does not make smaller, is stored gzipped instead."""
+    packed = None
+    if codec == SLPZ_CODEC:
+        try:
+            with open_slp(path) as source:
+                data = source.read()
+            packed = pack(data)
+            if len(data) >= SLPZ_ALWAYS_WINS:
+                return SLPZ_CODEC, packed
+        except SlpParseError as e:
+            logger.info("vault raw: %s stays gzip: %s", os.path.basename(path), e)
+    body = compress_slp(path)
+    if packed is not None and len(packed) < len(body):
+        return SLPZ_CODEC, packed
+    return GZ_CODEC, body
 
 
 def gzip_json(value):
@@ -152,15 +185,15 @@ def plan_conversions(conn, limit=None, newest_first=True, game_ids=None):
     """Raw-uploaded 1v1 games whose sidecar is missing or was built for
     other content. One from an older CONV_DERIVER stays as it is."""
     ensure_raw_schema(conn)
-    sql = """
+    sql = f"""
         SELECT v.game_id, v.content_hash, g.path
           FROM vault_raw v JOIN games g ON g.id=v.game_id
           LEFT JOIN vault_raw_conv c ON c.game_id=v.game_id
-         WHERE v.codec=? AND v.pushed_at IS NOT NULL
+         WHERE v.codec {_STORED} AND v.pushed_at IS NOT NULL
            AND (SELECT COUNT(*) FROM game_players p WHERE p.game_id=g.id)=2
            AND (c.game_id IS NULL OR c.content_hash!=v.content_hash OR c.codec!=?)
     """
-    params = [RAW_CODEC, CONV_CODEC]
+    params = [CONV_CODEC]
     if game_ids:
         ids = [int(g) for g in game_ids]
         sql += f" AND g.id IN ({','.join('?' * len(ids))})"
@@ -270,7 +303,8 @@ def push_conversions(conn, items, mint_urls, put, commit, on_progress=None,
 
 
 def plan_raw(conn, limit=None, newest_first=True, game_ids=None):
-    """Mirror plan()'s indexed-game selection, using the raw codec ledger.
+    """Mirror plan()'s indexed-game selection, using the raw codec ledger
+    (a game stored in any of STORED_CODECS is done).
 
     Frame uploads/refusals do not settle raw uploads. As in vault_sync.plan,
     parse_ok is the eligibility filter, and undated games sort last in DESC.
@@ -281,17 +315,19 @@ def plan_raw(conn, limit=None, newest_first=True, game_ids=None):
     sql = f"""
         SELECT g.id, g.path, g.mtime, g.size, g.duration_s
           FROM games g
-          LEFT JOIN vault_raw v ON v.game_id = g.id AND v.codec = ?
+          LEFT JOIN vault_raw v ON v.game_id = g.id AND v.codec {_STORED}
          WHERE g.parse_ok = 1 AND v.game_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM vault_raw_skips s
-                            WHERE s.game_id = g.id AND s.codec = ?
+                            WHERE s.game_id = g.id AND s.codec {_STORED}
                               AND s.mtime IS g.mtime AND s.size IS g.size)
     """
-    params = [RAW_CODEC, RAW_CODEC]
+    params = []
     if game_ids:
         ids = [int(g) for g in game_ids]
         sql += f" AND g.id IN ({','.join('?' * len(ids))})"
         params.extend(ids)
+    else:           # as vault_sync.plan: practice games stay on this PC
+        sql += f" AND {played_only(conn)}"
     sql += f" ORDER BY g.start_at {order}"
     if limit:
         sql += " LIMIT ?"
@@ -302,6 +338,7 @@ def plan_raw(conn, limit=None, newest_first=True, game_ids=None):
 
 @dataclass
 class _Compressed:
+    codec: str | None = None
     body: bytes | None = None
     stat: os.stat_result | None = None
     refusal: str | None = None
@@ -309,8 +346,8 @@ class _Compressed:
     seconds: float = 0.0
 
 
-def _compress_checked(path, check_cancelled):
-    """No database access in workers; the cheap header reader gates gzip."""
+def _compress_checked(path, codec, check_cancelled):
+    """No database access in workers; the cheap header reader gates compression."""
     result = _Compressed()
     started = time.perf_counter()
     try:
@@ -326,7 +363,7 @@ def _compress_checked(path, check_cancelled):
             result.refusal = f"header refused: {e}"
         check_cancelled()
         if result.refusal is None:
-            result.body = compress_slp(path)
+            result.codec, result.body = encode_slp(path, codec)
     except SyncCancelled:
         raise
     except Exception as e:
@@ -336,7 +373,7 @@ def _compress_checked(path, check_cancelled):
     return result
 
 
-def _compress_ahead(items, workers, window, check_cancelled):
+def _compress_ahead(items, codec, workers, window, check_cancelled):
     """Bounded look-ahead in plan order; closing cancels queued compression."""
     pool = ThreadPoolExecutor(max_workers=workers,
                               thread_name_prefix="vault-raw-compress")
@@ -355,7 +392,7 @@ def _compress_ahead(items, workers, window, check_cancelled):
                     exhausted = True
                     break
                 pending.append((i, item, pool.submit(
-                    _compress_checked, item["path"], check_cancelled)))
+                    _compress_checked, item["path"], codec, check_cancelled)))
             if not pending:
                 return
             i, item, job = pending.popleft()
@@ -374,8 +411,11 @@ def _same_file(left, right):
 
 def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
              batch=100, should_cancel=None, compress_workers=4, put_workers=6,
-             *, sleep=None):
+             *, codec=None, sleep=None):
     """Compress, mint, PUT, commit, then ledger only acknowledged hashes.
+
+    codec is what to store the games as (RAW_CODEC); each row says what its
+    own body is, since a cut-off recording is always gzip.
 
     mint_urls and commit receive {game_id, content_hash, bytes, codec} rows;
     neither receives an object key. The transport adapter adds kind="slp"
@@ -387,7 +427,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
     wait at most QUOTA_WAIT_S per phase, in cancellable slices. sleep(seconds)
     is injectable. Progress uses (done, total, pushed, skipped).
 
-    Timings are seconds: compress sums header/gzip worker time (which can
+    Timings are seconds: compress sums header/compression worker time (which can
     overlap); the other phases measure elapsed time on the calling thread.
     All SQLite access stays on that thread.
     """
@@ -398,6 +438,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
     batch_timings = dict(timings)
     batch_items = 0
     batch = max(1, int(batch))
+    codec = codec or RAW_CODEC
     sleep = sleep or time.sleep
 
     def check_cancelled():
@@ -451,19 +492,19 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
             if not queue:
                 return
             twins, unique = {}, []
-            for game_id, sha, body in queue:
+            for game_id, sha, kind, body in queue:
                 if sha in twins:
                     twins[sha].append(game_id)
                 else:
                     twins[sha] = []
-                    unique.append((game_id, sha, body))
+                    unique.append((game_id, sha, kind, body))
 
             def fail(game_id, sha, reason):
                 failed.extend((g, reason) for g in (game_id, *twins[sha]))
 
-            def row(game_id, sha, body):
+            def row(game_id, sha, kind, body):
                 return {"game_id": game_id, "content_hash": sha,
-                        "bytes": len(body), "codec": RAW_CODEC}
+                        "bytes": len(body), "codec": kind}
 
             payload = [row(*u) for u in unique]
             try:
@@ -473,21 +514,21 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
             except RawUploadError:
                 raise
             except Exception as e:
-                failed.extend((g, f"mint failed: {e}") for g, _h, _b in queue)
+                failed.extend((g, f"mint failed: {e}") for g, _h, _k, _b in queue)
                 return
             check_cancelled()
             pending = []
-            for game_id, sha, body in unique:
+            for game_id, sha, kind, body in unique:
                 url = urls.get(sha)
                 if not url:
                     fail(game_id, sha, "no url minted")
                 else:
-                    pending.append((game_id, sha, body, url))
+                    pending.append((game_id, sha, kind, body, url))
 
             def put_one(job):
                 check_cancelled()
                 try:
-                    put(job[3], job[2])
+                    put(job[4], job[3])
                 except SyncCancelled:
                     raise
                 except Exception as e:
@@ -504,9 +545,9 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
                 pending = []
                 errors.clear()
                 for job, err in outcomes:
-                    game_id, sha, body, _url = job
+                    game_id, sha, kind, body, _url = job
                     if err is None:
-                        uploaded[sha] = row(game_id, sha, body)
+                        uploaded[sha] = row(game_id, sha, kind, body)
                     else:
                         pending.append(job)
                         errors[sha] = err
@@ -522,11 +563,11 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
                 except SyncCancelled:
                     raise
                 except Exception:
-                    for game_id, sha, _body, _url in pending:
+                    for game_id, sha, _kind, _body, _url in pending:
                         fail(game_id, sha, f"put failed: {errors[sha]}")
             check_cancelled()
             # Preserve plan order even when some PUTs needed a retry.
-            uploaded = [uploaded[h] for _g, h, _b in unique if h in uploaded]
+            uploaded = [uploaded[h] for _g, h, _k, _b in unique if h in uploaded]
             acknowledged = {u["content_hash"] for u in uploaded}
             if commit and uploaded:
                 try:
@@ -551,7 +592,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
                         "ON CONFLICT(game_id) DO UPDATE SET "
                         "content_hash=excluded.content_hash, codec=excluded.codec, "
                         "bytes=excluded.bytes, pushed_at=excluded.pushed_at",
-                        (game_id, sha, RAW_CODEC, u["bytes"],
+                        (game_id, sha, u["codec"], u["bytes"],
                          time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
                     pushed += 1
             conn.commit()
@@ -568,7 +609,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
     ensure_raw_schema(conn)
     put_pool = ThreadPoolExecutor(max_workers=max(1, int(put_workers or 1)),
                                   thread_name_prefix="vault-raw-put")
-    compressed = _compress_ahead(items, max(1, int(compress_workers or 1)),
+    compressed = _compress_ahead(items, codec, max(1, int(compress_workers or 1)),
                                  batch, check_cancelled)
     try:
         for i, item, result in compressed:
@@ -590,7 +631,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
                             "ON CONFLICT(game_id) DO UPDATE SET codec=excluded.codec, "
                             "mtime=excluded.mtime, size=excluded.size, "
                             "reason=excluded.reason, at=excluded.at",
-                            (item["id"], RAW_CODEC, result.stat.st_mtime,
+                            (item["id"], codec, result.stat.st_mtime,
                              result.stat.st_size, result.refusal,
                              time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
                         conn.commit()  # preserve refusals even if a later batch is cancelled
@@ -606,7 +647,7 @@ def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
                         if not _same_file(result.stat, os.stat(item["path"])):
                             raise OSError("file changed during hashing")
                         check_cancelled()
-                        queue.append((item["id"], sha, result.body))
+                        queue.append((item["id"], sha, result.codec, result.body))
                 except FileNotFoundError:
                     skipped += 1
                 except OSError as e:

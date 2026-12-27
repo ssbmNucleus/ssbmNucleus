@@ -9,6 +9,21 @@ Set your replay folders and connect codes in Settings, then let Nucleus index
 your games. Stats summarizes eligible singles games from that local history.
 Character and date filters change the scope of the summary.
 
+**Online | Offline | All** picks which games count, once you have offline ones:
+
+- **Online**: games under your connect codes. This is where Stats opens.
+- **Offline**: Wii and local games where you marked which player you were in [Replays](Replays.md). Stats opens
+  here by itself when you have no online games. Rating, rivals and the salt report need connect codes, so they
+  are hidden.
+- **All**: both together.
+
+Tracker remembers your choice. Offline games nobody is marked in are not counted; the page says how many are
+waiting. Games against a CPU and doubles never count.
+
+Tracker's AI coach always counts both, and can say how much of an answer came from offline games. Ask for "online
+only" or "offline only" to narrow it. Rivals, sets and rank stay online only, because an offline opponent has no
+connect code.
+
 The summary appears before rating history and other secondary information finish
 loading. When you change a filter, the previous results stay visible with an
 updating message until the new results arrive. If loading fails, use **Retry**;

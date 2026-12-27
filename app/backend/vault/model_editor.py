@@ -16,11 +16,11 @@ from core.metadata import load_metadata
 from core.viewer_tools import VIEWER_CHAR_PREFIXES, find_fighter_data_file, find_vanilla_costume_file
 from shared.rendering import part_identity
 from shared.rendering.datprobe import DatFile, HEADER_SIZE, gx_image_size
-from shared.rendering.lowpoly import hidden_objects, _texture_users
+from shared.rendering.lowpoly import hidden_objects
 from shared.rendering.lowpoly_promote import _iter_dobjs, _share_joint_root, costume_slot_for_code
 from shared.rendering.paint_pair import find_paint_partner
 from vault.catalog.bundles import read_member
-from vault.model_polygons import finish_model
+from vault.model_polygons import finish_model, texture_animations
 from vault.importing.unified.characters import import_character_costume
 
 
@@ -64,14 +64,33 @@ def _skins(character):
             if not s.get('is_nana') and s.get('costume_code', '').startswith(VIEWER_CHAR_PREFIXES[character])]
 
 
-def _labels(path, character, code):
+def _part_textures(path, character, code):
+    """Each part's texture as (width, height, name), or None, in the model's order."""
     # The recolor map counts animated textures too. Resolve through native
     # image descriptors, never by using a mesh number as a texture index.
     mapping = part_identity.build_map(path, dict(character=character, costume_code=code))
     names = {tid: name.capitalize() for name, part in part_identity.label_parts(mapping).items()
              for tid in part['texture_ids']}
-    return {row['descriptor']['image_offset']: names[row['texture_id']]
-            for row in mapping['textures'] if row['texture_id'] in names}
+    images = {row['descriptor']['image_offset']: (row['width'], row['height'], names.get(row['texture_id']))
+              for row in mapping['textures']}
+    dat = DatFile(str(path))
+    rows = []
+    for _, at in _iter_dobjs(dat, _share_joint_root(dat)[1]):
+        for field in (8, 8, 0x4C):      # material, texture, image
+            at = dat.ptr(at + field) if at is not None else None
+        rows.append(images.get(at))
+    return rows
+
+
+def _labels(path, character, code):
+    parts = _part_textures(path, character, code)
+    if not any(part and part[2] for part in parts) and (vanilla := find_vanilla_costume_file(character, code)):
+        # A part's own copy of a texture changes the texture list, but not the
+        # parts. The vanilla names fit while every part's texture size does.
+        known = _part_textures(vanilla, character, code)
+        if [part and part[:2] for part in known] == [part and part[:2] for part in parts]:
+            parts = known
+    return [part and part[2] for part in parts]
 
 
 def _name_unmapped(parts):
@@ -164,6 +183,7 @@ class Costume:
         if root is None:
             raise ValueError('This costume has no standard model.')
         self.objects = dict(_iter_dobjs(self.native, root))
+        self.animations = texture_animations(self.native, root)
         self.dae = folder / 'model.dae'
         _run([config.HSDRAW_EXE, '--model', 'export', self.dat, self.symbol, self.dae], folder)
         self.scene = ET.parse(self.dae)
@@ -216,8 +236,9 @@ class Costume:
             texture = self.textures[i]
             wrap = [self.native.u32(texture + n) for n in (0x34, 0x38)] if texture is not None else [0, 0]
             image = self.native.ptr(texture + 0x4C) if texture is not None else None
-            label = labels.get(image)
-            parts.append(dict(index=i, name=mesh.get('name'), label=label, positions=corners('VERTEX', 3), wrap=wrap,
+            parts.append(dict(index=i, name=mesh.get('name'), label=labels[i],
+                              texture=self.native.ptr(image) if image is not None else None,
+                              positions=corners('VERTEX', 3), wrap=wrap,
                               uv=corners('TEXCOORD', 2), normals=corners('NORMAL', 3),
                               image=effects.get(tri.get('material')),
                               variant=(self.hidden or {}).get(i), copies=self.copies.get(i)))
@@ -227,18 +248,27 @@ class Costume:
                     donors=[dict(id=s['id'], name=s['color']) for s in _skins(character)
                             if s['id'] != self.skin['id']])
 
-    def texture(self, index):
+    def pictures(self, index):
+        """Each texture the part draws, then each frame of its blink, as ((format, width, height), where)."""
         d = self.native
-        m = d.ptr(self.objects[index] + 8)
-        t = d.ptr(m + 8) if m is not None else None
-        if t is None:
-            return None, slice(0, 0)
-        if d.ptr(t + 4) is not None or d.ptr(t + 0x50) is not None:
-            raise ValueError('Swap needs one texture without a palette.')
-        img = d.ptr(t + 0x4C)
-        shape = d.u32(img + 8), d.u16(img + 4), d.u16(img + 6)
-        start = HEADER_SIZE + d.u32(img)
-        return shape, slice(start, start + gx_image_size(*shape))
+        images = []
+        texture = self.textures[index]
+        while texture is not None:
+            images.append(d.ptr(texture + 0x4C))
+            texture = d.ptr(texture + 4)
+        for animation in self.animations.get(self.objects[index], ()):
+            images += [d.ptr(d.ptr(animation + 0xC) + 4 * i) for i in range(d.u16(animation + 0x14))]
+        found = []
+        for image in images:
+            if image is not None:
+                shape = d.u32(image + 8), d.u16(image + 4), d.u16(image + 6)
+                start = HEADER_SIZE + d.u32(image)
+                found.append((shape, slice(start, start + gx_image_size(*shape))))
+        return found
+
+    def layered(self, index):
+        texture = self.textures[index]
+        return texture is not None and any(self.native.ptr(texture + at) is not None for at in (4, 0x50))
 
     def swap(self, donor, indices):
         def skeleton(scene):
@@ -264,22 +294,23 @@ class Costume:
             raise ValueError('These costumes have different skeletons.')
         targets, sources = controllers(self.scene), controllers(donor.scene)
         data = bytearray(self.native.raw)
-        users = _texture_users(self.dat)[1]
+        textures = {}
         for i in indices:
             if i not in donor.objects or self.meshes[i].get('id') != donor.meshes[i].get('id'):
                 raise ValueError('These objects occupy different slots.')
-            for group in users.values():
-                if i in group and not group <= indices:
-                    others = ', '.join(map(str, sorted(group - indices)))
-                    raise ValueError(f'Part {i} shares its texture. Also swap parts {others}, or undo this swap.')
-            shape, dest = self.texture(i)
-            other, src = donor.texture(i)
-            if shape != other:
-                raise ValueError('These textures have different sizes or formats.')
-            pixels = donor.native.raw[src]
-            if len(pixels) != dest.stop - dest.start or dest.stop > len(data):
+            if self.layered(i) or donor.layered(i):
+                raise ValueError('Swap needs one texture without a palette.')
+            old = [(shape, self.native.raw[at]) for shape, at in self.pictures(i)]
+            new = [(shape, donor.native.raw[at]) for shape, at in donor.pictures(i)]
+            if bool(old) != bool(new):
+                raise ValueError('Only one of these parts has a texture.')
+            if any(len(pixels) != gx_image_size(*shape) for shape, pixels in old + new):
                 raise ValueError('Incomplete texture data. Choose another skin.')
-            data[dest] = pixels
+            if len(old) != len(new):
+                # A blink of another length. Keep this one, with the new open eye.
+                new = [new[0] if picture == old[0] else picture for picture in old]
+            if old != new:
+                textures[i] = [b if a != b else None for a, b in zip(old, new)]
             # Substitute the whole geometry AND its weights. Preserve the target material
             # binding so --preserve-materials reads the transplanted native texture.
             replacement = donor.meshes[i]
@@ -293,9 +324,22 @@ class Costume:
             replacement.find('.//{*}triangles').set('material', self.meshes[i].find('.//{*}triangles').get('material'))
             self.scene.find('.//{*}library_geometries')[i] = replacement
             self.scene.find('.//{*}library_controllers')[slot] = controller
+        # An image that every part drawing it replaces alike is replaced where it is.
+        # finish_model gives any other swapped part its own, so the rest keep theirs.
+        uses = {}
+        for i in self.objects:
+            for k, (shape, at) in enumerate(self.pictures(i)):
+                uses.setdefault(at.start, []).append((i, k, shape, at, textures[i][k] if i in textures else None))
+        for users in uses.values():
+            _, _, shape, at, picture = users[0]
+            if picture and picture[0] == shape and all(user[2:] == users[0][2:] for user in users):
+                data[at] = picture[1]
+                for i, k, *_ in users:
+                    textures[i][k] = None
         self.dat.write_bytes(data)
         ET.register_namespace('', 'http://www.collada.org/2005/11/COLLADASchema')
         self.scene.write(self.dae, encoding='utf-8', xml_declaration=True)
+        return {i: pictures for i, pictures in textures.items() if any(pictures)}
 
 
 def _validate(edits, count):
@@ -336,16 +380,17 @@ def edit(body, save=False):
         if not 1 <= len(name) <= 64:
             raise ValueError('Name the new skin.')
         swaps = {e['index'] for e in edits if e.get('swap')}
+        textures = {}
         if swaps:
             if body['donorId'] == body['skinId'] or not body.get('donorRevision'):
                 raise ValueError('Choose another Vault skin for the swap.')
             donor = Costume(folder / 'donor', character, body['donorId'], body['donorRevision'], nana=nana)
-            base.swap(donor, swaps)
+            textures = base.swap(donor, swaps)
         _transform(folder, edits)
         out = folder / 'copy.dat'
         _run([config.HSDRAW_EXE, '--model', 'import', base.dat, base.symbol, folder / 'edited.dae', out,
               '--preserve-materials'], folder)
-        data = finish_model(base.dat, out, edits)
+        data = finish_model(base.dat, out, edits, textures)
         member = base.code + base.extension
         archive = folder / 'copy.zip'
         with zipfile.ZipFile(archive, 'w') as z:

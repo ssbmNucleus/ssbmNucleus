@@ -4,9 +4,10 @@ const { stableExecutable } = require('../shell/stable-executable');
 
 // Diagnostics for bug reports (backend state, system snapshot), the image
 // clipboard, and the command that connects the user's own AI (MCP).
-function registerSystemIpc({ handleTrustedIpc, app, backend, clipboard, nativeImage, ClipboardItem, appRoot }) {
+function registerSystemIpc({ handleTrustedIpc, app, backend, backendStartup, clipboard, nativeImage, ClipboardItem, appRoot }) {
   handleTrustedIpc('backend-diagnostics', async () => {
-    return backend.diagnostics();
+    // startupLog: the last start that failed or was slow, or the last crash, even from an earlier run.
+    return { ...backend.diagnostics(), startupLog: await backendStartup.readLog() };
   });
 
   // System snapshot for bug reports (the renderer bundles it into the zip).

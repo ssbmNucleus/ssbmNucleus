@@ -39,7 +39,10 @@ const OPEN_PLAY_EVENT = 'nucleus:open-play';
 
 // playEnabled: Play is on in this build (App.jsx passes PLAY_ENABLED down through MexPanel; this
 // file does not import shared/config/features.js, so it also bundles without Vite's import.meta.env).
-const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, onReloadRoster, playEnabled = false, unlockedFighters = false }) => {
+// forUnlocked: opened by Games' "Add a game", so Add Unlocked Game has the focus.
+// busyRef: true while closing this panel would lose something: a run, a save, or a built ISO not saved yet.
+const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, onReloadRoster, playEnabled = false,
+  unlockedFighters = false, forUnlocked = false, busyRef }) => {
   const getDefaultName = () => {
     const now = new Date();
     const date = now.toISOString().slice(0, 10);
@@ -62,8 +65,8 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
   const [patchCompression, setPatchCompression] = useState(1.0);
   const [patchColorSmash, setPatchColorSmash] = useState(false);
   const [patchAdvancedOpen, setPatchAdvancedOpen] = useState(false);
-  // Name, description and optional cover for the Unlocked game on the shelf.
-  const [shelfName, setShelfName] = useState(projectName === 'game' ? '' : projectName);
+  // A new name, description or cover for the Unlocked game on the shelf. Blank keeps what it has.
+  const [shelfName, setShelfName] = useState('');
   const [shelfDescription, setShelfDescription] = useState('');
   const [shelfCover, setShelfCover] = useState(null);
   const [shelfOpen, setShelfOpen] = useState(false);
@@ -157,6 +160,12 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
     }
   }, [job]);
 
+  useEffect(() => {
+    busyRef.current = phase === 'working' || saveState === 'saving'
+      || (phase === 'done' && run?.action === 'iso' && saveState !== 'saved');
+    return () => { busyRef.current = false; };
+  }, [phase, saveState, run?.action]);
+
   // A closed panel stops following: its jobs finish on their own.
   useEffect(() => () => { runRef.current = null; }, []);
 
@@ -201,8 +210,9 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
     setCurrentRun(next);
     setPhase('working');
     const fields = projectShelfFields({
-      name: shelfName.trim() || filename.replace(/\.iso$/i, ''),
-      description: shelfDescription.trim(),
+      name: shelfName,
+      defaultName: projectName === 'game' ? filename.replace(/\.iso$/i, '') : projectName,
+      description: shelfDescription,
       kitPath: unlockedFighters ? localStorage.getItem(KIT_PATH_KEY) : undefined,
       gccBin: unlockedFighters ? localStorage.getItem(GCC_BIN_KEY) : undefined,
     });
@@ -430,10 +440,11 @@ const IsoBuilder = ({ onClose, projectName = 'game', fighters, fightersStatus, o
               onExportPatch={onExportPatch}
               onAddBundle={onAddBundle}
               shelf={playEnabled ? {
-                name: shelfName, setName: setShelfName,
+                name: shelfName, setName: setShelfName, defaultName: projectName === 'game' ? '' : projectName,
                 description: shelfDescription, setDescription: setShelfDescription,
                 cover: shelfCover, setCover: setShelfCover,
                 open: shelfOpen, setOpen: setShelfOpen,
+                focus: forUnlocked,
               } : null}
               onAddUnlockedProject={onAddUnlockedProject}
             />

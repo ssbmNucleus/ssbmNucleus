@@ -1,4 +1,3 @@
-import { SlpError } from './slpParse.js'
 import { sliceConversions, sliceStageState } from './window.js'
 import { conversions, isCaptured } from './conversions.js'
 import { ATTACK_NAMES, CHAR_NAMES, CHAR_STATE_MIN, GUARD, SHIELDSTUN, STAGE_EDGE, STAGE_NAMES,
@@ -74,7 +73,6 @@ const FOLLOWER = { x: 'x', y: 'y', state: 'state', cid: 'cid', age: 'age', dir: 
   seed: 'seed', pre_state: 'preState', seed_order: 'seedOrder' }
 
 export function deriveBundle(parsed, { lo = 0, hi = parsed.n - 1, includeConversions = true } = {}) {
-  if (parsed.version[0] < 2) throw new SlpError('unsupported: pre-2.0')
   // A valid header with no events still has a useful, empty bundle. Clamping
   // also keeps reversed/outside windows from allocating negative-size arrays.
   lo = parsed.n ? Math.max(0, Math.min(parsed.n - 1, Math.trunc(lo))) : 0

@@ -42,10 +42,14 @@ menu install records to detect edits to menu graphics that m-ex rebuilds when yo
 export may take a few minutes while Nucleus prepares a clean project for comparison. **Changed** shows
 costumes that move to a different color slot.
 
-Export the project again to refresh the same card, even after moving or renaming it. Nucleus swaps
+You can also start from **Unlocked → Games**. **Add a game** opens the project you pick on this screen, and
+**⋯ → Edit mods** on a card opens its project on the Install page.
+
+Export the project again to refresh the same card, even after moving or renaming it. The card takes the name and
+description you give in that export. Nucleus swaps
 in the new Mods catalog after a completed export. You can cancel until the final shelf save starts.
 A canceled export, an interruption before the save, or a failed save preserves the current card and
-catalog. The card keeps its saves and replays. Each launch uses the latest shared game settings, and
+catalog. The card keeps its name, description, cover, saves and replays. Each launch uses the latest shared game settings, and
 preferences the game saves during play are merged back when it closes. Choices in the game's **Mods**
 folder stay with that card.
 

@@ -29,8 +29,8 @@ function fakeChild() {
 function runtime(ctx, exits) {
   let child;
   const backend = createBackendRuntime({
-    app: {}, dialog: {}, clipboard: {}, ctx, isDev: true, appRoot, resourcesPath: appRoot,
-    environment: () => ({}), secrets: [],
+    app: {}, ctx, isDev: true, appRoot, resourcesPath: appRoot,
+    environment: () => ({}), answers: async () => true,
     onExit: (exit) => exits.push(exit),
     spawnProcess: () => { child = fakeChild(); return child; },
   });
@@ -70,7 +70,7 @@ test('a backend that dies before reporting its port is a startup failure, not an
   const { backend, child } = runtime({ isQuitting: false }, exits);
   const started = backend.start();
   child().emit('close', 1, null);
-  await assert.rejects(started, /before reporting port/);
+  await assert.rejects(started, /stopped before it was ready \(1\)/);
   assert.deepEqual(exits, []);
 });
 

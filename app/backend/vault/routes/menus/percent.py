@@ -268,22 +268,26 @@ def list_percent_words(mod_id):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _shown_glyph(mod_id, mod, key):
+    """The picture the editor shows for a glyph: the mod's own, else vanilla's."""
+    slot = _mod_glyph_state(mod).get(key) if mod else None
+    if slot:
+        tex_path = PERCENT_PATH / mod_id / 'textures' / slot['file']
+        if tex_path.exists():
+            return tex_path
+    vanilla_glyph = VANILLA_MANIFEST_DIR() / f'glyph_{key}.png'
+    return vanilla_glyph if vanilla_glyph.exists() else None
+
+
 @menus_bp.route('/api/mex/menus/percent/glyph/<mod_id>/<key>', methods=['GET'])
 def get_percent_glyph(mod_id, key):
     try:
         if key not in ALL_EDIT_KEYS:
             return jsonify({'success': False, 'error': 'Unknown glyph'}), 404
-        mod = load_mod_json(PERCENT_PATH, mod_id)
-        if mod:
-            slot = _mod_glyph_state(mod).get(key)
-            if slot:
-                tex_path = PERCENT_PATH / mod_id / 'textures' / slot['file']
-                if tex_path.exists():
-                    return send_file(str(tex_path), mimetype='image/png', max_age=0)
-        vanilla_glyph = VANILLA_MANIFEST_DIR() / f'glyph_{key}.png'
-        if vanilla_glyph.exists():
-            return send_file(str(vanilla_glyph), mimetype='image/png', max_age=0)
-        return jsonify({'success': False, 'error': 'Glyph not found'}), 404
+        shown = _shown_glyph(mod_id, load_mod_json(PERCENT_PATH, mod_id), key)
+        if shown is None:
+            return jsonify({'success': False, 'error': 'Glyph not found'}), 404
+        return send_file(str(shown), mimetype='image/png', max_age=0)
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -311,6 +315,10 @@ def replace_percent_glyph(mod_id):
             return jsonify({'success': False, 'error': 'Vanilla HUD manifest unavailable'}), 500
 
         upload = request.files['file'].read()
+        done = {'success': True, 'key': key, 'url': f'/api/mex/menus/percent/glyph/{mod_id}/{key}'}
+        shown = _shown_glyph(mod_id, mod, key)
+        if shown is not None and shown.read_bytes() == upload:
+            return jsonify(done)   # exported and put straight back: keep the slot and its texture format
         mod_dir = PERCENT_PATH / mod_id
         tex_dir = mod_dir / 'textures'
         tex_dir.mkdir(parents=True, exist_ok=True)
@@ -347,8 +355,7 @@ def replace_percent_glyph(mod_id):
         _update_catalog_categories(mod)
         _compose_preview(mod_dir, slots)
         logger.info(f'[OK] Replaced percent glyph "{key}" on mod {mod_id} ({len(entries)} slots)')
-        return jsonify({'success': True, 'key': key,
-                        'url': f'/api/mex/menus/percent/glyph/{mod_id}/{key}'})
+        return jsonify(done)
     except Exception as e:
         logger.error(f'Replace percent glyph error: {e}', exc_info=True)
         return jsonify({'success': False, 'error': str(e)}), 500

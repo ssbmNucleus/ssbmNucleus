@@ -29,6 +29,7 @@ import uuid
 
 import file_retry
 
+from ..store.slpz import playable
 from .playback import FIRST_SLIPPI_FRAME as FIRST_FRAME
 # A seek Dolphin has not taken within this long (it never loaded the replay
 # again) is dropped, and the bar follows Dolphin's frames again.
@@ -55,7 +56,7 @@ def write_comm(path, replay_path, start_frame=FIRST_FRAME, after=None):
     may compare whole seconds, so the time is always past ``after`` (the one
     this wrote last). Written beside and swapped in whole, so Dolphin never
     parses half a file."""
-    body = {"mode": "normal", "replay": replay_path, "startFrame": int(start_frame),
+    body = {"mode": "normal", "replay": playable(replay_path), "startFrame": int(start_frame),
             "isRealTimeMode": False, "commandId": uuid.uuid4().hex}
     stamp = math.floor(time.time())
     if after is not None:

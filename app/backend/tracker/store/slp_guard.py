@@ -39,7 +39,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import scan_pool, slp_meta
+from . import scan_pool, slp_meta, slpz
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,8 @@ def _read(path, **kwargs):
     pass and process, and raised as UnsafeReplay."""
     import peppi_py             # looked up per call, so a test's stand-in is used
     try:
-        return peppi_py.read_slippi(path, **kwargs)
+        with slpz.plain_file(path) as slp:
+            return peppi_py.read_slippi(slp, **kwargs)
     except BaseException as e:
         # pyo3_runtime is not importable, so the panic is matched by name
         if type(e).__name__ != "PanicException":

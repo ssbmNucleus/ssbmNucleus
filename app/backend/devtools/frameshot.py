@@ -152,12 +152,11 @@ CAPTURE_WIDTH = 1280
 # here and old cached controls stop matching -- by design: they would otherwise
 # be paired against mon shots taken at a different animation phase, which is the
 # silent-mis-pairing failure the cache is built to be incapable of.
-# Ridden out after the stage load (READY / GO!). This is the single largest
-# per-target cost -- 3.3-4.1s of every target, measured -- and it CANNOT be made
-# faster by running the emulator harder: Slippi Dolphin ignores EmulationSpeed
-# (it locks speed for netplay fairness), which is why --turbo measured as an
-# exact no-op across every phase. A game-frame wait can therefore only be made
-# SHORTER, not faster. MEX_READY_FRAMES exists to sweep it empirically; it is
+# Ridden out after the stage load (READY / GO!), with the speed limit off for all
+# but the last 30 (observe.wait_game_frames(unlimited=True)): the same frames,
+# ending on the same one, in about 1.4 s for 3.3. (Slippi Dolphin ignores
+# EmulationSpeed, so until shared/ingame/speed.py held its hotkey this could only
+# be made shorter, not faster.) MEX_READY_FRAMES exists to sweep it empirically; it is
 # part of pipeline_id() so a different value correctly invalidates cached
 # controls rather than pairing images taken at different settle depths.
 READY_FRAMES = int(os.environ.get("MEX_READY_FRAMES", "200"))
@@ -1115,7 +1114,7 @@ class SessionError(RuntimeError):
 
 
 # Settle after the offline CSS scene flag flips, on the CURSOR-FREE path only.
-# nav.wait_css_ready's 1.5 s default protects cursor input; frameshot never
+# nav.wait_css_ready's 0.5 s default protects cursor input; frameshot never
 # moves the cursor here.
 CSS_SETTLE = 0.3
 
@@ -1230,7 +1229,7 @@ def recover_to_css(sess, log=log, tries=3):
             log(f"recover: game is {v} ({why}) -- it cannot be driven back to the CSS")
             return False
         if nav.at_offline_css(d):
-            # settle=0.3, not the 1.5 s default: that settle exists so CURSOR
+            # settle=0.3, not the default: that settle exists so CURSOR
             # inputs land on a freshly-flipped CSS, and this path drives no
             # cursor at all -- it memory-writes the player block, warps to the
             # SSS and re-asserts the block after the warp. Measured 1.2 s per
@@ -1288,7 +1287,7 @@ def start_match(sess, args, tgt, bag_kind, log=log):
     # ("in-game after 0.0s") on a build that hangs during the stage load. Riding
     # out READY/GO is counted in real GAME FRAMES, so a stalled counter fails it
     # -- and that is the only signal that separates "loaded" from "hung".
-    if not wait_game_frames(d, READY_FRAMES, log=log):
+    if not wait_game_frames(d, READY_FRAMES, log=log, unlimited=True):
         v, why = liveness(d) if sess.alive() else ("crashed", "process exited")
         return False, f"{v} on load: the required startup frame interval did not complete ({why})"
     # Route each fighter to its own controller pad. The CSS->SSS warp skips
@@ -2055,10 +2054,10 @@ def build_parser():
                          "capture -- use this to re-validate the cache)")
     ap.add_argument("--turbo", action="store_true",
                     help="uncap Dolphin's emulation speed and mute audio in the "
-                         "throwaway config. Only affects REAL-TIME waits (boot, "
-                         "menu nav, the post-load READY/GO gate); every capture "
-                         "is taken with the game debug-frozen, so frame "
-                         "exactness is unchanged")
+                         "throwaway config for the WHOLE session. The start is "
+                         "uncapped without it too; this also uncaps what runs "
+                         "between the shots. Every capture is taken with the "
+                         "game debug-frozen, so frame exactness is unchanged")
     ap.add_argument("--allow-focus-fallback", action="store_true",
                     help="allow the focus-stealing screenshot fallback when the "
                          "occlusion-safe PrintWindow capture fails (off by "

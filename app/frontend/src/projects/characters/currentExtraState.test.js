@@ -346,3 +346,13 @@ test('unit parts must match too', () => {
   const flamesUnknown = { charge_flames: { status: 'unknown', colors: {} } }
   assert.equal(matchInstalledMod(read(flamesUnknown), [withFlames]), null)
 })
+
+test('native effect matches only the installed source and offers restore without color swatches', () => {
+  const current = currentFromResponse(FOX_SHINE, { status: 'custom', effectModel: { sha256: 'abc' } })
+  const mod = { modifications: { effect_slots: { sha256: 'abc' } } }
+  assert.equal(currentLabel(current), 'Imported model')
+  assert.equal(currentPreviewColors(current), null)
+  assert.equal(canRestoreCurrent(current), true)
+  assert.equal(matchInstalledMod(current, [mod, { modifications: {} }]), mod)
+  assert.equal(matchInstalledMod(current, [mod, mod]), null)
+})

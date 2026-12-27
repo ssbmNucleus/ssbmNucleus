@@ -5,6 +5,7 @@
 // rendering on top. Now the card IS the header, everywhere, built here so the
 // two pages cannot drift.
 import { esc, stockSrc, stageSrc, rankSrc, shortDate } from './ui'
+import { isOffline, portName } from '../../../app/frontend/src/tracker/replays/replayLabel.js'
 import { stageName, formatDuration, slippiProfileUrl } from '../../../app/frontend/src/shared/data/meleeNames'
 
 function timeOf(iso) {
@@ -28,6 +29,7 @@ export function matchCard(g, rankOf) {
     ? (g.players || []).find((p) => p.port !== g.user_port)
     : (g.players || [])[1]
 
+  const offline = isOffline(g.players || [])
   const st = g.end_stocks || {}
   const pips = (p) => {
     const c = st[String(p?.port)]
@@ -54,7 +56,7 @@ export function matchCard(g, rankOf) {
   // the name is the player's front door: their slippi.gg profile
   const nameEl = (p) => {
     const url = slippiProfileUrl(p?.code)
-    const label = esc(p?.name || 'Player')
+    const label = esc(p?.name || (p && offline ? portName(p) : 'Player'))
     return url
       ? `<a class="dsum-name" href="${url}" target="_blank" rel="noopener">${label}</a>`
       : `<span class="dsum-name">${label}</span>`
@@ -77,7 +79,7 @@ export function matchCard(g, rankOf) {
     <div class="row-meta" style="margin-top:8px">
       <img class="stage-ico" src="${stageSrc(g.stage)}" alt="" onerror="this.style.display='none'">
       <span class="stg">${esc(stageName(g.stage))}</span>
-      <span class="dot">·</span><span>${shortDate(g.start_at)}${timeOf(g.start_at)}</span>
+      <span class="dot">·</span><span>${offline ? 'Offline · ' : ''}${g.start_at ? shortDate(g.start_at) : 'Unknown date'}${timeOf(g.start_at)}</span>
       <span class="grow"></span>
       <span class="dur">${formatDuration(g.duration_s)}</span>
     </div>`

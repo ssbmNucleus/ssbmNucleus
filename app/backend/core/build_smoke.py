@@ -178,6 +178,12 @@ def run_build_smoke_test():
             raise RuntimeError("encrypted 7z round-trip failed")
     print(f"7z runtime: py7zr {py7zr.__version__}, Zstandard, AES")
 
+    # .slpz replays unpack with the codec in peppi_py's pyarrow.
+    pyarrow = importlib.import_module("pyarrow")
+    packed = pyarrow.compress(sample, codec="zstd", asbytes=True)
+    if pyarrow.decompress(packed, len(sample), codec="zstd", asbytes=True) != sample:
+        raise RuntimeError("pyarrow Zstandard round-trip failed")
+
     for filename in _BUILD_SMOKE_DATA_FILES:
         data_file = core_config.BACKEND_DATA_DIR / filename
         if not data_file.is_file():

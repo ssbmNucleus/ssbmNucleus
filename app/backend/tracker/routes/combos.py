@@ -6,7 +6,7 @@ from flask import jsonify, request
 from core import jobs
 from tracker.cloud import vault_client
 from tracker.combos import combo_index
-from tracker.routes.nucleome import _day_arg, _synced_game_ids, nucleome_bp
+from tracker.routes.nucleome import _day_arg, _practice_arg, _synced_game_ids, nucleome_bp
 from tracker.store import indexer
 from tracker.store.identity import user_codes as _user_codes
 
@@ -27,10 +27,12 @@ def scan_combos():
 
 @nucleome_bp.route("/combos/status", methods=["GET"])
 def combos_status():
-    """Combo counts; a running pass is its job's record."""
+    """Combo counts; a running pass is its job's record. Opening the tab asks
+    this, so it also starts the ranking of older combos for the Best sort."""
     conn = indexer.connect()
     try:
-        return jsonify({"counts": combo_index.counts(conn)})
+        combo_index.ensure_ranked(conn)
+        return jsonify({"counts": combo_index.counts(conn, practice=_practice_arg())})
     finally:
         conn.close()
 
@@ -42,7 +44,10 @@ def list_combos():
     editor. char/opp_char are attacker/victim external ids;
     min_moves, min_damage, kills=1, min_start/max_start (percent), and
     kind=true|string (true combo vs the victim escaping between hits) narrow;
-    sort=recent|damage|moves|start_percent|duration, direction=asc|desc."""
+    practice=1 adds games against a CPU;
+    sort=recent|damage|moves|start_percent|duration|best, direction=asc|desc.
+    best is the highlight score (tracker/combos/highlight.py); each combo then
+    has `score` and `score_why`."""
     def _int_arg(name):
         v = request.args.get(name)
         return int(v) if v not in (None, "") else None
@@ -53,6 +58,8 @@ def list_combos():
 
     conn = indexer.connect()
     try:
+        if request.args.get("sort") == "best":
+            combo_index.ensure_ranked(conn)
         result = combo_index.query_combos(
             conn,
             user_codes=_user_codes(conn),
@@ -69,6 +76,7 @@ def list_combos():
             kind=request.args.get("kind") or None,
             date_from=_day_arg("date_from"),
             date_to=_day_arg("date_to"),
+            practice=_practice_arg(),
             sort=request.args.get("sort") or "recent",
             direction=request.args.get("direction") or None,
             # cap generously: the pager asks for 50, "Play [N]" marathons can

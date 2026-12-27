@@ -259,7 +259,7 @@ def import_texture_region_mod():
                 with zipfile.ZipFile(archive, 'w') as zf:
                     zf.writestr(Path(file.filename).name, file.read())
                 result = _import_effect_mod(archive, f'{character}_Default.zip', extra_type,
-                                            custom_title=name or Path(file.filename).stem)
+                                            custom_title=name or Path(file.filename).stem, editor=True)
             if not result or not result.get('success'):
                 return jsonify(result or {'success': False, 'error': 'No supported effect DAT found'}), 400
             metadata = load_metadata(default={'characters': {}})

@@ -33,6 +33,7 @@ export const ACTIVITY = {
   create_project: { working: 'Starting a new build', done: 'Started a new build' },
   install_project_mods: { working: 'Adding costumes to a build', done: 'Added costumes to a build' },
   deliver_to_game: { working: 'Putting it into the game you play', done: 'Put into the game you play' },
+  mark_my_games: { working: 'Marking your games', done: 'Went through your offline games' },
   undo_delivery: { working: 'Taking it back out of your game', done: 'Taken back out of your game' },
   // -- help and pictures
   search_docs: { working: 'Reading Nucleus help', done: 'Read Nucleus help' },

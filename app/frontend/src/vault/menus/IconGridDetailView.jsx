@@ -10,6 +10,7 @@ import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { appConfirm } from '../../shared/ui/appDialogs'
 import { backendMediaUrl } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 
 export default function IconGridDetailView({ modId, onBack, onModUpdated }) {
   const [mod, setMod] = useState(null)
@@ -400,6 +401,22 @@ export default function IconGridDetailView({ modId, onBack, onModUpdated }) {
                   >
                     ↻
                   </button>
+                  <ExportPicture
+                    src={c.iconUrl && backendMediaUrl(c.iconUrl, bustCache || undefined)}
+                    parts={[c.character, 'css_icon']}
+                    what="icon"
+                    className=""
+                    style={{
+                      background: 'rgba(255,255,255,0.1)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: '3px',
+                      color: 'var(--color-text-muted)',
+                      cursor: 'pointer',
+                      fontSize: '0.7rem',
+                      padding: '1px 4px',
+                      lineHeight: '1.2'
+                    }}
+                  />
                   <button
                     onClick={() => handleDeleteIcon(c.character)}
                     title="Delete icon"

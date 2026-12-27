@@ -28,6 +28,8 @@ changes one entry of the import's record and builds the costume again, also a se
    - **An attached model in an ordinary chat.** A model-like file the chat has not imported yet, attached and
      asked about ("import this") (`chat/attached_model.attached_model_waiting`; a zip that holds costume DATs and
      no 3D model is a costume pack, not a model). Words alone never start an import.
+     Words the file rule does not read as asking ("I want her as sheik") leave it an ordinary turn, which is offered
+     `import_model` too while the model waits, in a chat that is no other task (`engine.py`, `models_waiting`).
    - Out: an import turn. Its roster is `import_model` plus `search_docs` and `test_in_game` (`studio_import.offer`,
      `IMPORT_APP_TOOLS`) instead of the app's whole roster; its card is `studio_import.IMPORT_CARD` plus the picked
      fighter (`studio_import.chosen_fighter`, `studio_import.card`) and each attached model that came without its
@@ -90,6 +92,13 @@ changes one entry of the import's record and builds the costume again, also a se
    cost_usd, asks, failed: {stage, cause}, fighter_pick?}`); with `auto`, `fighter` is its pick and `fighter_pick`
    `{fighter, why, picked}` says why.
 
+   **Put right by eye.** With the turn's key (never over MCP, whose user's AI has the bench itself), `import_job._environment` sets
+   `RIGSWAP_PORTER=1`: once the model is on the fighter, rigswap has a chat model (`rigswap/bench/chat.py`, GPT-6.2 Sol)
+   look at it beside the original in idle, a smash and the run, change what is wrong step by step on the porting bench, and at the end say
+   how much of that is better than the draft; the costume is then built again with it. It takes about a minute and one to three and a half cents (a draft that is fine is left
+   alone), and never more than leaves the whole import within seven (`costume.IN_ALL`; the free allowance is ten). With under two and a half cents left it is not begun; where it breaks off, or its
+   result is no better or builds into a wreck, the draft is the costume. `result.json`'s `by_eye` says what it did.
+
 4. **Done: the save (code).** `import_job._save` calls `studio/finish.finish` directly on rigswap's costume file and
    the app's name for its fighter (`import_job.app_fighter`), the Slippi fix applied and the vault record's
    `model_import` `{source: 'model_import_rigswap', project}`. `finish/finished.json` keeps the receipt: a retry with
@@ -138,7 +147,9 @@ changes one entry of the import's record and builds the costume again, also a se
    saved as a second costume named `<name> 2` (`finish-2/finished.json`), the reply carries `changed` and `why`, and
    its `next` is `CHANGED_NEXT`: say what was changed, that the first costume stays, and ask the user to look
    (nothing has seen the result, so it is never called fixed). Failed: nothing new is saved and the first costume
-   stays (`NOT_CHANGED`); stage `fix` is a complaint the record cannot hold, in the look's words (`Unfixable`). A
+   stays (`NOT_CHANGED`); stage `fix` is a complaint the record cannot hold, in the look's words (`Unfixable`).
+   An import that was put right by eye is changed by eye too (its record is no longer what the costume is made of): the same chat
+   model is given the user's words, adds steps for that one thing, and keeps them only if they are better than how it was. A
    rigswap that has no `core/complaint` (`import_job.can_change`) or an import with no record is a failed reply that
    says to import it again. `job.json` keeps each change (`changes`: words, name, status, saved, changed).
 

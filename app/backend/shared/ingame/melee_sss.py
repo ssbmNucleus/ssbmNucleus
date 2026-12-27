@@ -20,6 +20,9 @@ dropped).
 
 import time
 
+from . import nav, speed
+from .memory_input import BUTTON_BITS
+
 SSS_CURSOR_PTR = 0x804D7820
 # Hovered stage = icon-table index, read at 0x804D6CAE (see module docstring).
 SSS_HOVERED_STAGE = 0x804D6CAE
@@ -37,6 +40,7 @@ SCENE_MAJOR = 0x80479D30
 SCENE_MINOR = 0x80479D33
 VS_MAJOR = 0x02
 SSS_MINOR = 0x01
+MATCH_LOAD_SECONDS = 15.0        # for a stage's load, before force_select answers without having seen its end
 
 # Hovered ICON-TABLE INDEX per stage (the value at 0x804D6CAE == the get-sss-
 # layout order), used to CONFIRM the cursor is over the intended stage. These are
@@ -150,7 +154,7 @@ class StageCursor:
         while time.time() - start < timeout:
             if self.on_stage_select():
                 return True
-            time.sleep(0.05)
+            time.sleep(0.005)
         return False
 
     def ensure_stage_select(self):
@@ -244,10 +248,11 @@ class StageCursor:
                 self.p.center()   # only re-centers the stick; keeps `hold` down
                 time.sleep(0.12)
                 self.p.tap("A", 0.08)
-                time.sleep(0.4)
+                end = time.time() + 0.4
+                while self.on_stage_select() and time.time() < end:
+                    time.sleep(0.005)
                 if not self.on_stage_select():
-                    if hold:
-                        time.sleep(0.7)  # keep holding so DAS reads it at load
+                    self._match_loaded()    # (holding on, so DAS reads it at load)
                     return True
                 self.move_to(tx, ty, timeout=2.0)
             return False
@@ -321,6 +326,32 @@ class StageCursor:
             return self.hovered_stage() == target_id
         return self._confirm(pos[0], pos[1], hold=hold)
 
+    def _match_loaded(self):
+        """Wait, with the speed limit off, until the match that was just started
+        counts its first frames, and give the caller a game at its normal speed.
+        The scene bytes say "in game" while the stage still loads. False when it
+        did not come: a load that hangs is the caller's to judge, by the frame
+        counter that stands still."""
+        with speed.unlimited(self.d, proven=True):
+            return nav.scene_runs(self.d, VS_MAJOR, nav.MATCH_MINOR, MATCH_LOAD_SECONDS)
+
+    def _held(self, button, timeout):
+        """Wait until the game has had `button` down for a few of its frames, at
+        most `timeout`: a load that starts before that reads no button, or the
+        last one."""
+        end, since = time.time() + timeout, None
+        while time.time() < end:
+            down = (self.d.u32(nav.PAD_BUTTONS) or 0) & BUTTON_BITS.get(button, 0)
+            now = self.d.u32(nav.FRAME_COUNTER)
+            if not down or now is None:
+                since = None
+            elif since is None or now < since:
+                since = now
+            elif now - since >= 4:
+                return True
+            time.sleep(0.005)
+        return False
+
     # --- direct force-select (no cursor, layout/page independent) -------------
     def force_select(self, internal_id, hold=None, timeout=4.0, hold_settle=0.5):
         """Select + start a stage by writing the engine's own force_stage_id field
@@ -333,12 +364,14 @@ class StageCursor:
         `internal_id` is Melee's INTERNAL stage id (0..0x7F, the signed-byte
         field; from get-sss-layout 'stageID' / INTERNAL_STAGE_ID). `hold` (e.g.
         'X') is held through the load to trigger a DAS alternate; `hold_settle` is
-        how long to keep it held on the live stage-select screen BEFORE triggering
-        the load, so the engine actually polls the button (without this, the
-        memory-fast load fires before the press registers and DAS reads no/stale
-        button -- loading the wrong alternate). Requires a Dolphin handle opened
-        for writing (melee_mem PROCESS_VM_WRITE). Returns whether the match
-        started."""
+        how long at most to keep it held on the live stage-select screen BEFORE
+        triggering the load, so the engine actually polls the button (without
+        this, the memory-fast load fires before the press registers and DAS reads
+        no/stale button -- loading the wrong alternate); the game's own reading of
+        the pad ends it sooner. Requires a Dolphin handle opened for writing
+        (melee_mem PROCESS_VM_WRITE). Returns whether the match started, once its
+        first frames have run (_match_loaded): it is at the head of its countdown
+        and at the game's normal speed."""
         if internal_id is None or not (0 <= int(internal_id) <= 0x7F):
             return False
         if not self.ensure_stage_select():
@@ -346,18 +379,18 @@ class StageCursor:
         if hold:
             self.p.press(hold)
             if hold_settle > 0:
-                time.sleep(hold_settle)   # let the held button register before the load fires
+                self._held(hold, hold_settle)   # let the held button register before the load fires
         try:
             start = time.time()
-            while time.time() - start < timeout:
-                s = self.d.u32(SSSDATA_PTR)
-                if s and 0x80000000 <= s < 0x81800000:
-                    self.d.write_s8(s + FORCE_STAGE_OFFSET, int(internal_id))
-                time.sleep(0.1)
-                if not self.on_stage_select():
-                    if hold:
-                        time.sleep(0.7)  # keep holding so DAS reads it at load
-                    return True
+            with speed.unlimited(self.d):
+                while time.time() - start < timeout:
+                    s = self.d.u32(SSSDATA_PTR)
+                    if s and 0x80000000 <= s < 0x81800000:
+                        self.d.write_s8(s + FORCE_STAGE_OFFSET, int(internal_id))
+                    time.sleep(0.01)
+                    if not self.on_stage_select():
+                        self._match_loaded()    # (holding on, so DAS reads it at load)
+                        return True
             return not self.on_stage_select()
         finally:
             if hold:

@@ -116,6 +116,7 @@ export default function AppDialogHost() {
           )}
           <button
             className={current.confirmStyle === 'danger' ? 'btn-danger' : 'btn-save'}
+            autoFocus={current.focusConfirm}
             onClick={handleConfirm}
           >
             {current.confirmText || 'OK'}

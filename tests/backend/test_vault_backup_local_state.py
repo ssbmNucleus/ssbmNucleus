@@ -484,7 +484,7 @@ def test_the_left_out_keys_and_tables_are_the_ones_their_owners_name():
     assert set(tracker_backup.ACCOUNT_KV_KEYS) == {vault_jobs.PLEDGE_KEY, vault_jobs.PAID_DEFAULTS_KEY}
     from tracker.cloud import vault_client
     assert set(tracker_backup.SYNC_KV_KEYS) == set(vault_jobs._ACCOUNT_STATE_KEYS) | {
-        vault_client.CODES_REMOVED_KEY, vault_client.RAW_RETRY_AFTER_KEY}
+        vault_client.CODES_REMOVED_KEY, vault_client.RAW_RETRY_AFTER_KEY, vault_client.SLPZ_RETRY_AFTER_KEY}
     # The tables are the ones the app empties itself when the sign-in changes.
     with closing(sqlite3.connect(':memory:')) as conn:
         conn.executescript(indexer.SCHEMA)
@@ -498,8 +498,9 @@ def test_the_left_out_keys_and_tables_are_the_ones_their_owners_name():
 
 # The kv keys a backup carries and a restore takes: Tracker settings and caches with no path or account in them.
 # (``stocks:<game id>`` is built at run time; the merge keeps this computer's, see tracker/store/backup.py.)
-TRAVELS = {'auto_scan_on_launch', 'auto_sync_on_launch', 'coach_profile', 'combos_frame_basis', 'deep_mine_secs_per_game',
-           'rank:', 'rank_history:', 'seen_login_codes', 'user_codes', 'vault_raw_upload'}
+TRAVELS = {'auto_scan_on_launch', 'auto_sync_on_launch', 'coach_profile', 'combos_frame_basis',
+           'combos_score_version', 'deep_mine_secs_per_game', 'rank:', 'rank_history:', 'seen_login_codes', 'user_codes',
+           'vault_raw_upload'}
 
 
 def test_every_kv_key_the_app_uses_has_a_restore_rule():

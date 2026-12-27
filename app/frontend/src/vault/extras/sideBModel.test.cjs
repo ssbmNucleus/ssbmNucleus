@@ -62,3 +62,14 @@ test('ordinary Side-B color mods keep the color editor', () => {
   const tree = editor().render({ ...base, editingMod: { id: 'blue', name: 'Blue', modifications: { primary: { color: '0099FFFF' } } } })
   assert.ok(nodes(tree).some(node => node.type === 'color-workspace'))
 })
+
+test('a named effect model keeps the source hash when saved', async () => {
+  const harness = editor()
+  const recipe = { effect_slots: { sha256: 'source-hash' } }
+  const tree = harness.render({ ...base, extraType: { id: 'upb', name: 'Up-B', properties: [] },
+    editingMod: { id: 'fire', name: 'Fire', modifications: recipe } })
+  assert.equal(nodes(tree).some(node => node.type === 'color-workspace'), false)
+  await nodes(tree).find(node => node.props?.className === 'laser-editor-save').props.onClick()
+  assert.equal(harness.requests[0].body.modifications, recipe)
+  assert.equal(harness.requests[0].body.extraType, 'upb')
+})

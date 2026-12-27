@@ -5,20 +5,22 @@
  * Games: the shelf (the built-in Nucleus and Vanilla, then every game added from an export,
  * and one being added), the Slippi account the games sign in with (a dropdown that switches between
  * the accounts Play remembers: AccountLine), and a shortcut to game settings.
- * Each card has its Play button and its menu. A game that cannot
+ * Each card has its Play button and its menu, and the last card adds another project
+ * (openInstall: both that and a card's Edit mods go to the Install page). A game that cannot
  * start yet because of setup has that step on its button instead of a disabled Play: Install (the
  * client, from the signed client feed: usePlayClient), Choose ISO and Set up Dolphin (usePlaySetup,
  * which also looks for the ISO by itself the first time the page shows). A game
  * that crashed can be reported from its card (usePlayCrashReport).
  * Game settings shows the selected client version.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { playHoverSound, playSound } from '../shared/audio/sounds'
 import { api } from '../shared/transport/api'
 import { useActiveJob, useJobEnd } from '../shared/jobs/useJobs'
 import AccountLine from './AccountLine'
 import AddingCard from './AddingCard'
+import AddGameCard from './AddGameCard'
 import { EntryMenu } from './EntryActions'
 import InstalledSkins from './InstalledSkins'
 import { PLAY_REPORT_TITLE } from './gameReportForm'
@@ -26,6 +28,7 @@ import PlayReportDialog from './PlayReportDialog'
 import PlaySettings, { GameSettingsButton } from './PlaySettings'
 import ShelfGrid from './ShelfGrid'
 import { NUCLEUS_ID, UNSUPPORTED_PLATFORM, clientDetails, installJob, pickTarget, replacedEntry, targetChoices } from './playCards'
+import { openInstall } from './openInstall'
 import { SHELF_ADD_KIND, usePlayShelf } from './usePlayShelf'
 import { SETTINGS_KEY, usePlayLaunch } from './usePlayLaunch'
 import { usePlayClient } from './usePlayClient'
@@ -65,6 +68,17 @@ export default function PlayApp({ visible = true, settingsHost, settingsActive }
       playSound('back')
       setRevealError(err.message || 'The data folder could not be opened.')
     }
+  }
+  // Focus goes back to the control that opened the Install page, unless something else took it.
+  const leftFrom = useRef(null)
+  useEffect(() => {
+    if (!visible || !leftFrom.current) return
+    if (document.activeElement === document.body) leftFrom.current.focus()
+    leftFrom.current = null
+  }, [visible])
+  const goInstall = (detail, button) => {
+    leftFrom.current = button
+    openInstall(detail)
   }
   const coverChanged = (id) => setCoverVersions((current) => ({ ...current, [id]: Date.now() }))
   // A replaced game keeps its id, so its cover's address: ask for the picture again.
@@ -119,7 +133,10 @@ export default function PlayApp({ visible = true, settingsHost, settingsActive }
         client={client}
         crash={crash}
         setup={{ iso: setup.chooseIso, slippi: setup.chooseSlippi }}
-        adding={<AddingCard job={adding} />}
+        adding={<>
+          <AddingCard job={adding} />
+          {shelf.loaded && !unsupported && <AddGameCard onAdd={(button) => goInstall({ addGame: true }, button)} />}
+        </>}
         coverVersions={coverVersions}
         renderActions={(entry, { target, updateRequired }) => {
           const running = launcher.active?.params?.entryId === entry.id
@@ -127,6 +144,7 @@ export default function PlayApp({ visible = true, settingsHost, settingsActive }
             <EntryMenu entry={entry} running={running} onChanged={shelf.reload} onError={launcher.setError}
               onInstalledSkins={entry.id === NUCLEUS_ID || entry.origin?.kind === 'project'
                 ? () => setSkinEntry(entry) : null}
+              onEditMods={(projectPath, button) => goInstall({ projectPath }, button)}
               onCoverChanged={coverChanged}
               clientDetails={entry.id === NUCLEUS_ID ? details : null}
               onCheckForUpdates={entry.id === NUCLEUS_ID && canCheck ? () => client.check(true) : null}

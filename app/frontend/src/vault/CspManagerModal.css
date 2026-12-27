@@ -264,6 +264,15 @@
   padding: 0 8px;
 }
 
+/* under the corner button (Replace, or the alternate's remove) */
+.csp-manager-card-action--export {
+  top: calc(var(--space-1) + 26px);
+  right: var(--space-1);
+  height: 22px;
+  padding: 0 8px;
+}
+
+.csp-manager-card-action--export:hover,
 .csp-manager-card-action--replace:hover { background: var(--color-cyan); color: var(--color-bg-deep); }
 
 /* add / empty tiles */

@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 const { gzipSync } = require('node:zlib');
-const { replayBytes } = require('./raw-slp-fixture.cjs');
+const { replayBytes, slpzBytes } = require('./raw-slp-fixture.cjs');
 
 const root = path.resolve(__dirname, '../../..');
 const src = path.join(root, 'services/mobile/src');
@@ -14,20 +14,24 @@ const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).t
 const accountUrl = dataUrl(fs.readFileSync(path.join(src, 'account-generation.js'), 'utf8'));
 const deriverUrl = pathToFileURL(path.join(root, 'app/frontend/src/tracker/replays/liteDeriver/index.js')).href;
 const workerSource = fs.readFileSync(path.join(src, 'derive-worker.js'), 'utf8')
-  .replace('../../../app/frontend/src/tracker/replays/liteDeriver/index.js', deriverUrl);
+  .replace('../../../app/frontend/src/tracker/replays/liteDeriver/index.js', deriverUrl)
+  .replace('../../../app/frontend/src/tracker/replays/slpz.js',
+    pathToFileURL(path.join(root, 'app/frontend/src/tracker/replays/slpz.js')).href);
 const workerUrl = dataUrl(workerSource);
 const apiSource = fs.readFileSync(path.join(src, 'api.js'), 'utf8')
   .replace("'./account-generation'", JSON.stringify(accountUrl))
   .replace("'./derive-worker'", JSON.stringify(workerUrl));
 let nextModule = 0;
-let deriveClip;
+let deriveClip, deriveStored;
 
 const json = (value) => Response.json(value);
 const gz = (value) => new Response(gzipSync(typeof value === 'string' || value instanceof Uint8Array
   ? value : JSON.stringify(value)));
 const frames = () => ({ meta: { v: 4, start_frame: -123, n: 4 }, frames: {}, conversions: {} });
 
-test.before(async () => { ({ deriveClip } = await import(workerUrl)); });
+test.before(async () => { ({ deriveClip, deriveStored } = await import(workerUrl)); });
+
+const realFetch = globalThis.fetch;
 
 async function freshApi(t, fetcher, Worker) {
   const values = new Map([['nucleus.vault.token', 'local-test-token'], ['nucleus.vault.generation', 'local']]);
@@ -39,7 +43,12 @@ async function freshApi(t, fetcher, Worker) {
       removeItem: (key) => values.delete(key),
     },
     // Never let a missing stub fall through to the real network.
-    fetch: fetcher || (() => { throw new Error('unexpected network request'); }),
+    // The zstd decoder loads its own wasm from a data: URL; that is no request.
+    fetch: (url, options) => {
+      if (String(url).startsWith('data:application/wasm')) return realFetch(url);
+      if (!fetcher) throw new Error('unexpected network request');
+      return fetcher(url, options);
+    },
     Worker,
   };
   for (const [key, value] of Object.entries(overrides)) {
@@ -154,6 +163,58 @@ for (const mode of ['absent', 'constructor', 'post', 'error', 'messageerror', 'r
     assert.ok(workers.every((worker) => worker.terminated));
   });
 }
+
+// --- games stored as .slpz -------------------------------------------------
+// The store holds both kinds, and the server never says which one a URL is.
+
+test('a .slpz game plays exactly like the same game gzipped, unpacked in the Worker', async (t) => {
+  const posted = [];
+  class Worker {
+    postMessage(bytes, transfer) {
+      posted.push(bytes.slice());
+      const copy = structuredClone(bytes, { transfer });
+      deriveStored(copy).then((data) => this.onmessage({ data: structuredClone(data) }));
+    }
+    terminate() {}
+  }
+  const store = { 'local:gz': gz(replayBytes()), 'local:slpz': new Response(slpzBytes()) };
+  const api = await freshApi(t, async (url, options) => (options
+    ? json({ urls: { [JSON.parse(options.body).content_hashes[0]]: { slp: `local:${JSON.parse(options.body).content_hashes[0]}` } } })
+    : store[url]), Worker);
+  const [old, packed] = [await api.fetchClip('gz'), await api.fetchClip('slpz')];
+  assert.deepEqual(packed, old);
+  assert.equal(packed.bundle.meta.n, 4);
+  assert.deepEqual(posted[1], slpzBytes());   // off the UI thread, not before it
+});
+
+test('a .slpz game plays without a Worker', async (t) => {
+  const api = await freshApi(t, async (_url, options) => (options
+    ? json({ urls: { hash: { slp: 'local:slp' } } }) : new Response(slpzBytes())));
+  assert.deepEqual([...(await api.fetchClip('hash')).rowFids], [-123, -122, -121, -122, -121, -120]);
+});
+
+for (const [name, bytes] of [['cut off', () => slpzBytes().slice(0, -9)], ['with a bad event list', () => {
+  const b = slpzBytes(); b[b.length - 20] ^= 0xff; b[b.length - 21] ^= 0xff; b[23] ^= 1; return b;
+}]]) test(`a .slpz ${name} falls back to frames, and says so when there are none`, async (t) => {
+  let entry = { slp: 'local:slp', frames: 'local:frames' };
+  const api = await freshApi(t, async (url, options) => {
+    if (options) return json({ urls: { [JSON.parse(options.body).content_hashes[0]]: entry } });
+    return url === 'local:frames' ? gz(frames()) : new Response(bytes());
+  });
+  assert.equal((await api.fetchClip('both')).source, 'frames');
+  entry = { slp: 'local:slp' };
+  await assert.rejects(api.fetchClip('only'), /damaged replay/);
+});
+
+test('a share link plays a .slpz, a gzipped .slp and an old frames file', async (t) => {
+  const api = await freshApi(t);
+  const share = async (response) => api.shareBundle(await api.storedBytes(response));
+  const [packed, raw] = [await share(new Response(slpzBytes())), await share(gz(replayBytes()))];
+  assert.deepEqual(packed, raw);
+  assert.deepEqual([...packed.meta.row_fids], [-123, -122, -121, -122, -121, -120]);
+  assert.deepEqual(await share(gz({ bundle: frames() })), frames());
+  await assert.rejects(share(new Response(slpzBytes().slice(0, 200))), /damaged replay/);
+});
 
 for (const mode of ['http', 'gzip', 'parse', 'empty']) {
   test(`raw ${mode} failure falls back to available frames`, async (t) => {

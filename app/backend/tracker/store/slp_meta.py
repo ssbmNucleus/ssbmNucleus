@@ -28,6 +28,7 @@ import json
 import os
 import re
 import struct
+import time
 import unicodedata
 
 HEADER = b"{U\x03raw[$U#l"
@@ -73,6 +74,13 @@ GS_CODE_OFF, GS_CODE_LEN = 0x221, 0x0A
 # A connect code as Slippi issues it: tag, '#', digits (8 ASCII chars at most,
 # which the 10-byte field enforces).
 _CODE_SHAPE = re.compile(r"[0-9A-Za-z]+#[0-9]+")
+
+
+# A raw length of 0 and no footer: still being recorded, or never finished (a
+# console switched off mid-game). A file nobody has written to for this long is
+# the second; until then the scan refuses it with this error and tries again.
+UNFINISHED_ERROR = "raw length 0 and no metadata footer (unfinished file)"
+UNFINISHED_QUIET_S = 10 * 60
 
 
 class SlpParseError(Exception):
@@ -193,6 +201,19 @@ def read_metadata(data):
 # Parsing
 # ---------------------------------------------------------------------------
 
+def _open(path, head_only=False):
+    """A replay's .slp bytes as a binary file, whether it is a .slp or a
+    .slpz (slpz.py). A damaged .slpz raises SlpParseError."""
+    from . import slpz              # which reads with this module's constants
+    return slpz.open_slp(path, head_only)
+
+
+def _size(f):
+    size = f.seek(0, os.SEEK_END)
+    f.seek(0)
+    return size
+
+
 def _parse_payload_sizes(head):
     """Event Payloads is the first raw event; returns {cmd: payload_size}."""
     if len(head) < RAW_START + 2:
@@ -227,7 +248,7 @@ def slp_version(path):
     """The Slippi replay format version in GameStart as (major, minor, build),
     or None when the file has none to read. Reads the first 4 KB."""
     try:
-        with open(path, "rb") as f:
+        with _open(path, head_only=True) as f:
             head = f.read(4096)
         if not head.startswith(HEADER):
             return None
@@ -324,6 +345,26 @@ def _parse_game_end(ev, version_tuple):
     return out
 
 
+def raw_block_end(f, head, size):
+    """Offset just past the raw events of an open replay whose first 4 KB are
+    `head`. The raw length is backfilled on a clean close; a killed session
+    leaves it 0. Then the block ends at the metadata footer, or with no footer
+    either (a console switched off mid-game) where the events themselves stop.
+    May lie past `size`: a file cut short after a clean close."""
+    raw_len = struct.unpack(">i", head[len(HEADER):RAW_START])[0]
+    if raw_len > 0:
+        return RAW_START + raw_len
+    tail_start = max(0, size - 65536)
+    f.seek(tail_start)
+    idx = f.read().rfind(b"U\x08metadata{")
+    end, why = (tail_start + idx, None) if idx >= 0 else _events_end(f, head, size)[:2]
+    if why:
+        raise SlpParseError(why)
+    if end <= RAW_START:
+        raise SlpParseError("metadata marker before raw start (corrupt)")
+    return end
+
+
 def _dict(value):
     return value if isinstance(value, dict) else {}
 
@@ -339,31 +380,17 @@ def _text(value):
 def parse_slp(path):
     """Parse one .slp file's cheap metadata. Raises SlpParseError on files
     that are corrupt, truncated, or still being written."""
-    size = os.path.getsize(path)
-    if size < RAW_START + 2:
-        raise SlpParseError("file too small")
-    if size > MAX_SLP_BYTES:
-        raise SlpParseError("file too large for a replay")
-
-    with open(path, "rb") as f:
+    with _open(path) as f:
+        size = _size(f)
+        if size < RAW_START + 2:
+            raise SlpParseError("file too small")
+        if size > MAX_SLP_BYTES:
+            raise SlpParseError("file too large for a replay")
         head = f.read(4096)
         if not head.startswith(HEADER):
             raise SlpParseError("not a slp file (bad header)")
-        raw_len = struct.unpack(">i", head[len(HEADER):len(HEADER) + 4])[0]
-        if raw_len <= 0:
-            # Dolphin backfills the raw length on clean close; killed sessions
-            # leave it 0. Fall back to locating the metadata marker from the
-            # file tail — raw then spans [RAW_START, metadata marker).
-            with open(path, "rb") as tf:
-                tf.seek(max(0, size - 65536))
-                tail_chunk = tf.read()
-            idx = tail_chunk.rfind(b"U\x08metadata{")
-            if idx < 0:
-                raise SlpParseError("raw length 0 and no metadata footer (unfinished file)")
-            raw_len = (max(0, size - 65536) + idx) - RAW_START
-            if raw_len <= 0:
-                raise SlpParseError("metadata marker before raw start (corrupt)")
-        if RAW_START + raw_len > size:
+        meta_off = raw_block_end(f, head, size)
+        if meta_off > size:
             raise SlpParseError("raw block extends past EOF (truncated)")
 
         sizes, gs_off, gs_bytes = _game_start_bytes(f, head)
@@ -374,7 +401,7 @@ def parse_slp(path):
         end = {}
         ge_size = sizes.get(CMD_GAME_END)
         if ge_size:
-            ge_off = RAW_START + raw_len - (1 + ge_size)
+            ge_off = meta_off - (1 + ge_size)
             if ge_off > gs_off:
                 f.seek(ge_off)
                 ge_bytes = f.read(1 + ge_size)
@@ -383,14 +410,23 @@ def parse_slp(path):
 
         # UBJSON metadata footer
         meta = {}
-        meta_off = RAW_START + raw_len
         f.seek(meta_off)
         tail = f.read(MAX_METADATA_BYTES)
-        if tail.startswith(b"U\x08metadata"):
+        footer = tail.startswith(b"U\x08metadata")
+        if footer:
             try:
                 meta = read_metadata(tail[10:])
             except SlpParseError:
                 meta = {}
+        unfinished = not footer and head[len(HEADER):RAW_START] == bytes(4)
+        if unfinished and abs(time.time() - os.path.getmtime(path)) < UNFINISHED_QUIET_S:
+            raise SlpParseError(UNFINISHED_ERROR)
+
+        last_frame = _dict(meta).get("lastFrame")
+        if isinstance(last_frame, bool) or not isinstance(last_frame, int):
+            last_frame = _events_end(f, head, meta_off)[2]
+            if last_frame is None and unfinished:
+                raise SlpParseError("the recording stopped before the first frame")
 
     # The footer is the file's word, not ours: anything of the wrong type is
     # dropped rather than stored (a list in an INTEGER column fails the scan).
@@ -404,9 +440,6 @@ def parse_slp(path):
         p["name"] = _text(names.get("netplay")) or gs_name
         p["code"] = _text(names.get("code")) or gs_code
 
-    last_frame = meta.get("lastFrame")
-    if isinstance(last_frame, bool) or not isinstance(last_frame, int):
-        last_frame = None
     return {
         "version": start["version"],
         "is_teams": start["is_teams"],
@@ -430,7 +463,7 @@ def game_start_names(path, *, raise_io=False):
     try:
         if os.path.getsize(path) > MAX_SLP_BYTES:
             return {}
-        with open(path, "rb") as f:
+        with _open(path, head_only=True) as f:
             head = f.read(4096)
             if not head.startswith(HEADER):
                 return {}
@@ -455,27 +488,25 @@ def read_final_stocks(path):
     It runs in the serving process (the replay list), so it reads no file
     over MAX_SLP_BYTES and walks no more than MAX_EVENTS events."""
     try:
-        size = os.path.getsize(path)
-        if size > MAX_SLP_BYTES:
-            return {}
-        with open(path, "rb") as f:
+        with _open(path) as f:
+            size = _size(f)
+            if size > MAX_SLP_BYTES:
+                return {}
             head = f.read(4096)
             if not head.startswith(HEADER):
                 return {}
-            raw_len = struct.unpack(">i", head[len(HEADER):len(HEADER) + 4])[0]
-            if raw_len <= 0:
-                return {}  # unfinished file; skip the summary
+            raw_end = raw_block_end(f, head, size)
             sizes, gs_off = _parse_payload_sizes(head)
             if (sizes.get(CMD_POST_FRAME) or 0) <= POST_FRAME_STOCKS_OFF:
                 return {}
             f.seek(0)
             # never more than the file: read(n) allocates n bytes up front,
             # and a crafted raw length is 2 GB
-            data = f.read(min(RAW_START + raw_len, size))
+            data = f.read(min(raw_end, size))
     except (OSError, SlpParseError, struct.error):
         return {}
 
-    end = min(RAW_START + raw_len, len(data))
+    end = len(data)
     pf_size = sizes[CMD_POST_FRAME]
     stocks = {}
     pos = gs_off
@@ -513,27 +544,18 @@ def read_final_state(path, expected_last_frame=None, *, raise_io=False):
     metadata lastFrame when known) and keeping each port's latest frame.
     Returns {} on a problem unless the caller asks to receive I/O errors."""
     try:
-        size = os.path.getsize(path)
-        if size > MAX_SLP_BYTES:
-            return {}
-        with open(path, "rb") as f:
+        with _open(path) as f:
+            size = _size(f)
+            if size > MAX_SLP_BYTES:
+                return {}
             head = f.read(4096)
             if not head.startswith(HEADER):
                 return {}
-            raw_len = struct.unpack(">i", head[len(HEADER):len(HEADER) + 4])[0]
-            if raw_len <= 0:
-                # unfinished file: locate the metadata footer like parse_slp
-                f.seek(max(0, size - 65536))
-                tail_chunk = f.read()
-                idx = tail_chunk.rfind(b"U\x08metadata{")
-                if idx < 0:
-                    return {}
-                raw_len = (max(0, size - 65536) + idx) - RAW_START
+            raw_end = min(raw_block_end(f, head, size), size)
             sizes, _ = _parse_payload_sizes(head)
             pf_size = sizes.get(CMD_POST_FRAME)
             if not pf_size or pf_size < POST_FRAME_STOCKS_OFF + 1:
                 return {}
-            raw_end = min(RAW_START + raw_len, size)
             chunk_start = max(RAW_START, raw_end - 8192)
             f.seek(chunk_start)
             chunk = f.read(raw_end - chunk_start)
@@ -573,23 +595,26 @@ def read_final_state(path, expected_last_frame=None, *, raise_io=False):
 
 
 # ---------------------------------------------------------------------------
-# Before peppi_py
+# Walking the events
 # ---------------------------------------------------------------------------
 
 def _events_end(f, head, size):
-    """Where peppi_py stops reading events in a file whose raw length is 0 (a
-    session that was killed): it walks them by the payload table, and the
-    metadata follows. The walk stops at GameEnd, at a byte that is not an
-    event, or at the end of the file, so the footer counted from here covers
-    whatever peppi reads as metadata. Returns (offset, None) or (None, why)."""
+    """Where the events of a file whose raw length is 0 (a session that was
+    killed) stop, found by the payload table as peppi_py does; the metadata
+    follows. The walk stops at GameEnd, at a byte that is not an event, or at
+    `size`, so the footer counted from here covers whatever peppi reads as
+    metadata. Returns (offset, None, last frame) or (None, why, None); the
+    last frame is that of the last whole Post-Frame events, None without one."""
     try:
         sizes, pos = _parse_payload_sizes(head)
     except SlpParseError as e:
-        return None, str(e)
+        return None, str(e), None
+    last_frame = None
     block_start, block = pos, b""
     events = 0
     while pos < size:
-        if not block_start <= pos < block_start + len(block):
+        # an event's command byte and the frame number after it
+        if not block_start <= pos <= block_start + len(block) - 5:
             f.seek(pos)
             block, block_start = f.read(1 << 22), pos
             if not block:
@@ -599,15 +624,22 @@ def _events_end(f, head, size):
         if sz is None:
             break
         if sz == 0:
-            return None, "an event with no payload"
+            return None, "an event with no payload", None
         events += 1
         if events > MAX_EVENTS:
-            return None, "too many events"
+            return None, "too many events", None
+        if cmd == CMD_POST_FRAME and sz >= 4 and pos + 1 + sz <= size:
+            frame = struct.unpack_from(">i", block, pos + 1 - block_start)[0]
+            last_frame = frame if last_frame is None else max(last_frame, frame)
         pos += 1 + sz
         if cmd == CMD_GAME_END:
             break
-    return min(pos, size), None
+    return min(pos, size), None, last_frame
 
+
+# ---------------------------------------------------------------------------
+# Before peppi_py
+# ---------------------------------------------------------------------------
 
 def peppi_refusal(path):
     """Why peppi_py must not parse `path`, or None. Byte checks only (a few KB
@@ -623,12 +655,12 @@ def peppi_refusal(path):
         so this bounds its depth whatever it makes of the bytes
     Everything else is peppi's to accept or refuse (with an exception)."""
     try:
-        size = os.path.getsize(path)
-        if size < RAW_START + 2:
-            return "the file is too small to be a replay"
-        if size > MAX_SLP_BYTES:
-            return f"the file is larger than {MAX_SLP_BYTES // (1024 * 1024)} MB"
-        with open(path, "rb") as f:
+        with _open(path) as f:
+            size = _size(f)
+            if size < RAW_START + 2:
+                return "the file is too small to be a replay"
+            if size > MAX_SLP_BYTES:
+                return f"the file is larger than {MAX_SLP_BYTES // (1024 * 1024)} MB"
             head = f.read(4096)
             if not head.startswith(HEADER):
                 return "the file is not a Slippi replay"
@@ -640,7 +672,7 @@ def peppi_refusal(path):
                 if end > size:
                     return "the raw event block runs past the end of the file"
             else:
-                end, why = _events_end(f, head, size)
+                end, why, _last = _events_end(f, head, size)
                 if why:
                     return why
             if size - end > MAX_METADATA_BYTES:
@@ -649,6 +681,8 @@ def peppi_refusal(path):
             footer = f.read()
     except OSError as e:
         return f"the file could not be read ({e.strerror or e})"
+    except SlpParseError as e:          # a .slpz that does not unpack
+        return str(e)
     if footer.count(b"{") + footer.count(b"[") > MAX_FOOTER_NESTING:
         return "the metadata is nested too deeply"
     return None

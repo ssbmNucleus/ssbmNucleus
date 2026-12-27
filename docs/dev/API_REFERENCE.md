@@ -97,12 +97,14 @@ original model, keeping untouched geometry in the game's compact encoding.
   Mesh indices include low-detail and alternate objects. A mesh's
   `label` comes from the texture map or position. Its `copies` list
   identifies low-detail meshes sharing image data and overlapping the main
-  mesh. Unmatched low-detail pieces stay separately editable.
+  mesh. Unmatched low-detail pieces stay separately editable. Meshes with
+  the same `texture` draw one image.
 * `POST /api/mex/model-editor/save` also takes `revision`, a new `name`, and
   `edits` with `index`, uniform `scale`, XYZ `move` and optional `hidden` or
   `swap`. Send only the main edit for linked parts. The server applies it to
   each copy around the main pivot. Swaps require `donorId` and `donorRevision`, matching object slots,
-  skeletons and compatible textures. Returns the costume import result with
+  skeletons and one texture without a palette. A swapped mesh that shares its
+  image with one left alone gets its own copy. Returns the costume import result with
   `skin_id`. A hidden object keeps its slot but has no drawable faces in the
   saved copy. Reopen the original to recover it.
 
@@ -203,9 +205,21 @@ remote upload status are separate data.
   `result=offline` for just those games, `date=YYYY-MM-DD` for the recorded day
   or `month=unknown` for undated games. `/replays/facets` accepts `scope=browser`
   to include offline characters or `scope=library` for the full range picker.
-  Personal stats still require a matching code. The editor uses `/combos?mine=clips`
+  Personal stats count games under your codes unless `source` says otherwise: `online` (default), `offline`
+  (games without codes with `games.me_port` set) or `all`, on `/stats`, `/deep/start` (body), `/deep/status`,
+  `/deep/pack`, `/deep/baselines` and `/replays/facets`. `/stats` also answers
+  `offline_games: {marked, unmarked}`. The editor uses `/combos?mine=clips`
   for personal and offline clips. `/combo-video/replays` accepts `my_char`, `opp_char`,
   `stage` and `month` across the whole index.
+- Games with a CPU or fewer than two people (`indexer.PRACTICE_GAME_IDS`) are left out of `/replays`,
+  `/replays/months`, `/replays/facets`, `/combos`, the `/combos/status` combo count and
+  `/combo-video/replays`. `practice=1` includes them. They are still scanned and uploaded.
+- `/combos?sort=best` orders by the highlight score (`tracker/combos/highlight.py`) and gives each combo `score`
+  (null until ranked) and `score_why`. It and `/combos/status` start the `combo_rank` job when stored combos need it.
+- `POST /replays/me` `{marks: {game id: port or null}}`: which player you were in games with no
+  connect codes (`games.me_port`). Marking one game answers `similar`, more games to mark
+  (`practice: true` when the list shows practice games). The AI tool `mark_my_games` marks by description
+  through the same function and emits `tracker_games_marked` `{count}` on the socket.
 - Watch Lite uses finalized replay frames and derives playback from the
   original replay where available. [Replay wire contract](raw-slp-vault.md)
   and [Watch Lite derivation](lite-deriver.md) describe the cross-client formats.

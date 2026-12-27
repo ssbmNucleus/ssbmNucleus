@@ -13,9 +13,11 @@ The Play shelf: the games Play lists, and the folders each one owns.
       games/<id>/        an added game's files: profile/, fighters/, cover.png
       data/<id>/          a game's saves, log and crash files (its working folder)
 
-A shelf entry is a finished, standalone game. Nothing in it points back at the
-project it came from (``origin`` is only shown, never used), so an entry keeps
-working after that project changes or is deleted.
+A shelf entry is a finished, standalone game. It never reads the project it came from,
+so it keeps working after that project changes or is deleted. ``projectPath`` says where
+that project was at the last export, for the card's Edit mods (project.source_project).
+It is private: ``public`` leaves it out, no job carries it, and the text of a report has it
+masked (``project_folders``), because the app's log names every project that is opened.
 
 Replacing an entry with a new build of the same game (``replace``) keeps its id, so its
 saves in data/<id> stay, and its place on the shelf. The new build is made in a folder of
@@ -58,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import file_retry
-from core import config
+from core import config, log_redaction
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +447,19 @@ def get(entry_id):
     if entry is None:
         raise ShelfError('That game is not on the shelf.', 404)
     return entry
+
+
+def project_folders():
+    """The folders of the projects behind the added games, as opened and as the backend resolves them."""
+    try:
+        with _lock:
+            saved = [Path(entry['projectPath']).parent for entry in _load()['entries'] if entry.get('projectPath')]
+        return [str(folder) for path in saved for folder in (path, path.resolve())]
+    except (OSError, RuntimeError, TypeError, ValueError, ShelfError):
+        return []
+
+
+log_redaction.private_folders.append(project_folders)
 
 
 def _now():

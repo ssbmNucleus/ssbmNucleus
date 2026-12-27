@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../shared/transport/api'
-import { playHoverSound } from '../../shared/audio/sounds'
+import { ASSISTANT_ENABLED } from '../../shared/config/features'
+import { subscribe } from '../../shared/transport/socket'
+import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { charName, stageName } from '../../shared/data/meleeNames'
 import IconSelect from '../../shared/ui/IconSelect'
 import StatsLoading from './StatsLoading'
@@ -11,6 +13,7 @@ import { StatLine, StatLineCaption, Section } from './StatsBlocks'
 import { BreakdownRows, RivalRows, SaltReport } from './StatsTables'
 import { CharPie, PositionChart, SessionHist, HourChart, MonthChart } from './StatsCharts'
 import RankChart from './RankChart'
+import { STATS_SOURCES, openingSource, pickSource, pickedSource, unmarkedNote } from './statsSource'
 const DeepStatsPanel = lazy(() => import('./DeepStatsPanel'))
 import './StatsPage.css'
 
@@ -25,12 +28,26 @@ const TOP_TIERS = new Set([0, 1, 2, 7, 9, 12, 13, 14, 15, 16, 17, 19, 20, 22])
 
 // nucleOME Stats: pure local math over the replay index — no AI anywhere in
 // this tab (the coach is a separate chatbot that reads the same numbers).
-// Everything renders from one GET /stats payload, refetched per char filter.
+// Everything renders from one GET /stats payload, refetched per filter.
+
+function UnmarkedHint({ count }) {
+  if (!count) return null
+  return (
+    <p className="stats-unmarked">
+      {unmarkedNote(count)} In Replays, choose Any result → Offline and click the
+      character you played{ASSISTANT_ENABLED
+        ? ', or ask Randall to mark many at once (“mark all the blue Falco games as me”).' : '.'}
+    </p>
+  )
+}
 
 export default function StatsPage() {
   const [stats, setStats] = useState(null)
   const [facets, setFacets] = useState(null)
   const [rankHistory, setRankHistory] = useState(null)
+  const [source, setSource] = useState(() => pickedSource() || 'online')
+  // nothing picked yet: the first answer may open Offline (openingSource)
+  const undecidedRef = useRef(!pickedSource())
   const [myChar, setMyChar] = useState('')
   // inclusive YYYY-MM-DD day bounds; empty = unbounded on that side
   const [range, setRange] = useState({ start: '', end: '' })
@@ -38,18 +55,25 @@ export default function StatsPage() {
   const [loading, setLoading] = useState(true)
   const [retry, setRetry] = useState(0)
   const [metadataReady, setMetadataReady] = useState(false)
-  // full corpus span, captured from the first UNFILTERED response so the date
-  // inputs have stable defaults that don't creep inward as filters narrow it
-  const fullSpanRef = useRef(null)
+  // full corpus span per source, captured from its first UNFILTERED response so
+  // the date inputs have stable defaults that don't creep inward as filters
+  // narrow it
+  const fullSpanRef = useRef({})
+  const fullSpan = fullSpanRef.current[source]
 
   const [loader] = useState(() => createLatestRequest({
     request: (url, options) => api.request(url, options),
     onLoading: setLoading,
     onError: setError,
     errorMessage: 'Could not load stats.',
-    onData: (s, qs) => {
-      if (!fullSpanRef.current && !qs && s.overview?.first_at) {
-        fullSpanRef.current = {
+    onData: (s, { source: asked, unfiltered }) => {
+      if (undecidedRef.current && unfiltered) {
+        undecidedRef.current = false
+        const opening = openingSource(s.overview?.games, s.offline_games?.marked)
+        if (opening !== asked) { setSource(opening); return }
+      }
+      if (!fullSpanRef.current[asked] && unfiltered && s.overview?.first_at) {
+        fullSpanRef.current[asked] = {
           start: s.overview.first_at.slice(0, 10),
           end: s.overview.last_at.slice(0, 10),
         }
@@ -63,9 +87,16 @@ export default function StatsPage() {
     if (!metadataReady) return undefined
     const controller = new AbortController()
     const options = { signal: controller.signal }
-    api.request(`${API}/replays/facets`, options).then(value => {
+    api.request(`${API}/replays/facets?source=${source}`, options).then(value => {
       if (!controller.signal.aborted) setFacets(value)
     }).catch(() => {})
+    return () => controller.abort()
+  }, [metadataReady, source, retry])
+
+  useEffect(() => {
+    if (!metadataReady) return undefined
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
     // Remote rating history never competes with the first local summary.
     api.request(`${API}/rank-history`, options).then(value => {
       if (!controller.signal.aborted) setRankHistory(value)
@@ -73,20 +104,27 @@ export default function StatsPage() {
     return () => controller.abort()
   }, [metadataReady])
 
+  // Randall or the player's own AI marked offline games (mark_my_games)
+  useEffect(() => subscribe({
+    tracker_games_marked: () => { fullSpanRef.current = {}; setRetry(n => n + 1) },
+  }), [])
+
   useEffect(() => {
     const params = new URLSearchParams()
     if (myChar !== '') params.set('my_char', myChar)
     if (range.start) params.set('start', range.start)
     if (range.end) params.set('end', range.end)
+    const unfiltered = !params.toString()
+    if (source !== 'online') params.set('source', source)
     const qs = params.toString()
     setLoading(true)
     setError('')
-    const run = () => loader.load(`${API}/stats${qs ? `?${qs}` : ''}`, qs)
+    const run = () => loader.load(`${API}/stats${qs ? `?${qs}` : ''}`, { source, unfiltered })
     // Date input segments can issue several changes while typing a year.
-    const timer = qs ? setTimeout(run, 300) : null
-    if (!qs) run()
+    const timer = unfiltered ? null : setTimeout(run, 300)
+    if (unfiltered) run()
     return () => { clearTimeout(timer); loader.cancel() }
-  }, [myChar, range, retry, loader])
+  }, [source, myChar, range, retry, loader])
 
   const o = stats?.overview
   const hasRange = !!(range.start || range.end)
@@ -94,17 +132,34 @@ export default function StatsPage() {
   // hide the my-characters section when it's collapsed to the filtered char
   const showMyChars = (stats?.my_characters || []).length > 1
 
-  const charOptions = useMemo(() => (facets?.my_characters || []).map(
+  // the picked character stays in the list when this source has none of them
+  const charOptions = useMemo(() => [
+    ...(facets?.my_characters || []),
+    ...(facets && myChar !== '' && !facets.my_characters?.some((c) => String(c.character) === String(myChar))
+      ? [{ character: Number(myChar), games: 0 }] : []),
+  ].map(
     ({ character, games: n }) => ({
       value: character,
       label: charName(character),
       count: n,
       icon: `${API}/stock/${character}/0`,
-    })), [facets])
+    })), [facets, myChar])
+
+  const offline = stats?.offline_games || { marked: 0, unmarked: 0 }
+  // someone with no offline games has nothing to choose between
+  const showSources = source !== 'online' || offline.marked + offline.unmarked > 0
+  const shownSource = stats?.filters?.source || 'online' // what the numbers on screen count
+  const chooseSource = (value) => {
+    playSound('boop')
+    undecidedRef.current = false
+    pickSource(value)
+    setSource(value)
+  }
 
   // Only the truly-empty corpus gets the full empty page — an empty *period*
   // must keep the topbar so the dates can be adjusted back out of it.
-  if (!loading && !error && stats && !stats.overview.games && !hasRange && myChar === '') {
+  if (!loading && !error && stats && !stats.overview.games && !hasRange && myChar === ''
+      && source === 'online' && !offline.marked) {
     return (
       <div className="stats-page">
         <div className="stats-empty">
@@ -114,6 +169,7 @@ export default function StatsPage() {
             tab to scan your Slippi folder and claim your connect codes —
             everything here fills in from that same index.
           </p>
+          <UnmarkedHint count={offline.unmarked} />
         </div>
       </div>
     )
@@ -133,13 +189,29 @@ export default function StatsPage() {
           placeholder="Any character"
           options={charOptions}
         />
+        {showSources && (
+          <div className="stats-sources" role="group" aria-label="Which games to count">
+            {STATS_SOURCES.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`stats-source${source === id ? ' active' : ''}`}
+                aria-pressed={source === id}
+                onMouseEnter={playHoverSound}
+                onClick={() => chooseSource(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <span className="stats-span stats-daterange">
           <input
             type="date"
             className="stats-date-input"
-            value={range.start || fullSpanRef.current?.start || ''}
-            min={fullSpanRef.current?.start}
-            max={range.end || fullSpanRef.current?.end}
+            value={range.start || fullSpan?.start || ''}
+            min={fullSpan?.start}
+            max={range.end || fullSpan?.end}
             onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))}
             aria-label="Stats start date"
           />
@@ -147,9 +219,9 @@ export default function StatsPage() {
           <input
             type="date"
             className="stats-date-input"
-            value={range.end || fullSpanRef.current?.end || ''}
-            min={range.start || fullSpanRef.current?.start}
-            max={fullSpanRef.current?.end}
+            value={range.end || fullSpan?.end || ''}
+            min={range.start || fullSpan?.start}
+            max={fullSpan?.end}
             onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))}
             aria-label="Stats end date"
           />
@@ -170,14 +242,35 @@ export default function StatsPage() {
         {error ? <>{error} Showing previous results. <button className="stats-retry" onClick={() => setRetry(n => n + 1)}>Retry</button></>
           : loading ? 'Updating stats…' : null}
       </div>
+      {shownSource !== 'online' && o.games > 0 && <UnmarkedHint count={offline.unmarked} />}
       {!o.games ? (
         <div className="stats-empty">
-          <h2>No games match these filters</h2>
-          <p>Change the character or widen the date range.</p>
+          {shownSource !== 'offline' || offline.marked > 0 ? (
+            myChar === '' && !hasRange ? (
+              <>
+                <h2>No online games yet</h2>
+                <p>None of your replays are under your connect codes. Your offline games are under Offline.</p>
+              </>
+            ) : (
+              <>
+                <h2>No games match these filters</h2>
+                <p>Change the character or widen the date range.</p>
+              </>
+            )
+          ) : (
+            <>
+              <h2>No offline games marked as you yet</h2>
+              <p>
+                Replays from a Wii or local play don&apos;t say who was playing.
+                Mark which player you were and they count here.
+              </p>
+              <UnmarkedHint count={offline.unmarked} />
+            </>
+          )}
         </div>
       ) : (
       <>
-      <StatLine o={o} sessions={stats.sessions} />
+      <StatLine o={o} sessions={stats.sessions} opponents={shownSource !== 'offline'} />
       <StatLineCaption o={o} sessions={stats.sessions} />
 
       <div className="stats-grid">
@@ -199,7 +292,7 @@ export default function StatsPage() {
           <Section title={`Deep stats — ${charName(myChar)}`}
                    sub="frame-level, from your replays" fill>
             <Suspense fallback={<p role="status">Loading detailed stats…</p>}>
-              <DeepStatsPanel key={myChar} character={myChar} />
+              <DeepStatsPanel key={`${myChar} ${source}`} character={myChar} source={source} />
             </Suspense>
           </Section>
         )}
@@ -236,7 +329,8 @@ export default function StatsPage() {
           </Section>
         )}
 
-        {rankHistory && Object.values(rankHistory).some(
+        {/* ratings, rivals and salt go by connect code: offline games have none */}
+        {shownSource !== 'offline' && rankHistory && Object.values(rankHistory).some(
           (h) => (h.seasons || []).length || (h.samples || []).length) && (
           <Section title="Ranked rating" sub="over time, per connect code" wide>
             <RankChart history={rankHistory} />
@@ -248,13 +342,17 @@ export default function StatsPage() {
           </Section>
         )}
 
-        <Section title="Rivals" sub="most-played opponents" wide>
-          <RivalRows rivals={stats.rivals || []} />
-        </Section>
+        {shownSource !== 'offline' && (
+          <>
+            <Section title="Rivals" sub="most-played opponents" wide>
+              <RivalRows rivals={stats.rivals || []} />
+            </Section>
 
-        <Section title="Salt report" sub="early quits (No Contest endings)" wide>
-          <SaltReport salt={stats.salt} />
-        </Section>
+            <Section title="Salt report" sub="early quits (No Contest endings)" wide>
+              <SaltReport salt={stats.salt} />
+            </Section>
+          </>
+        )}
       </div>
       </>
       )}

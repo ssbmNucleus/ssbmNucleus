@@ -56,7 +56,7 @@ contextBridge.exposeInMainWorld('electron', {
   /**
    * Get diagnostics about the bundled backend (startup error, recent stdout/stderr).
    * Used by error UIs to surface the real reason the backend isn't responding.
-   * @returns {Promise<{startupError: string|null, output: string[], pid: number|null, alive: boolean, port: number|null, exit: {code: number|null, signal: string|null}|null}>}
+   * @returns {Promise<{startupError: string|null, output: string[], pid: number|null, alive: boolean, port: number|null, exit: {code: number|null, signal: string|null}|null, startupLog: string|null}>}
    */
   getBackendDiagnostics: () => ipcRenderer.invoke('backend-diagnostics'),
 

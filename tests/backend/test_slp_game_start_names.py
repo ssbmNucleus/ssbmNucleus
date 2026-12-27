@@ -53,7 +53,7 @@ def field(value, width):
     return raw.ljust(width, b"\0")
 
 
-def game_start(players, version=(3, 20, 0), teams=False, size=GS_SIZE):
+def game_start(players, version=(3, 20, 0), teams=False, size=GS_SIZE, stage=31):
     """players: [{"port", "character", "type", "team", "name", "code"}]; name
     and code are text (encoded cp932) or raw bytes, written at the spec's
     GameStart offsets."""
@@ -61,7 +61,7 @@ def game_start(players, version=(3, 20, 0), teams=False, size=GS_SIZE):
     ev[0] = slp_meta.CMD_GAME_START
     ev[1:4] = bytes(version)
     ev[0x0D] = int(teams)
-    struct.pack_into(">H", ev, 0x13, 31)                    # Battlefield
+    struct.pack_into(">H", ev, 0x13, stage)                 # 31 = Battlefield
     for i in range(4):
         ev[0x66 + 0x24 * i] = slp_meta.PLAYER_TYPE_EMPTY
     for p in players:

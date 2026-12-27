@@ -140,10 +140,10 @@ def _signal(ladder_metrics):
     return round(separation * mono, 3), direction
 
 
-def baseline_ranking(character):
+def baseline_ranking(character, source="online"):
     """character = external char id. Returns the panel payload, or None if the
     player has no mined deep stats for this character yet."""
-    user = deep_stats.build_player_pack(character)
+    user = deep_stats.build_player_pack(character, source=source)
     if not user:
         return None
     char = user["char"]

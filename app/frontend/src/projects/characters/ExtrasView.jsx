@@ -80,7 +80,7 @@ export default function ExtrasView({ selectedFighter, extras }) {
   const availableMods = selectedExtraType ? getAllMods(selectedExtraType.id) : []
   const currentColors = currentPreviewColors(current)
   const installedMod = matchInstalledMod(current, availableMods)
-  const partCards = selectedExtraType
+  const partCards = selectedExtraType && !current.effectModel
     ? currentPartCards(current, getUnitParts(selectedFighter.name, selectedExtraType.id))
     : []
   const modsPager = usePagination(availableMods.length, selectedExtraType?.id)
@@ -166,8 +166,10 @@ export default function ExtrasView({ selectedFighter, extras }) {
                   // Color type - show current colors
                   <div className={`costume-card existing-costume ${current.phase === 'ready' && current.isVanilla ? 'vanilla-extra' : ''}`}>
                     <div className="costume-preview" style={{ padding: '8px' }}>
-                      {current.sidebModel ? (
-                        <ModelPreview mod={{ name: 'Current afterimage' }} compact />
+                      {current.effectModel && installedMod ? (
+                        <ExtraPreview character={selectedFighter.name} extraType={selectedExtraType} mod={installedMod} compact />
+                      ) : current.effectModel || current.sidebModel || selectedExtraType.format === 'effect_slots' ? (
+                        <ModelPreview mod={{ name: selectedExtraType.name }} compact />
                       ) : current.image ? (
                         <CurrentImagePreview
                           fighterName={selectedFighter.name}
@@ -262,7 +264,7 @@ export default function ExtrasView({ selectedFighter, extras }) {
                     onClick={() => { setSelectedExtraMod(mod); setExtraImportError(null); }}
                   >
                     <div className="costume-preview" style={{ padding: '8px' }}>
-                      <ExtraPreview extraType={selectedExtraType} modifications={mod.modifications} mod={mod} compact />
+                      <ExtraPreview character={selectedFighter.name} extraType={selectedExtraType} modifications={mod.modifications} mod={mod} compact />
                       <input
                         type="checkbox"
                         className="costume-checkbox"

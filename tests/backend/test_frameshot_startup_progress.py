@@ -8,7 +8,7 @@ def test_startup_wait_retains_progress_diagnostics_without_claiming_a_healthy_co
     monkeypatch.setattr(f.match_setup,'warp_to_stage_select',lambda *a:None)
     monkeypatch.setattr(f,'StageCursor',lambda *a:SimpleNamespace(wait_for_stage_select=lambda **k:True,force_select=lambda *a:True))
     monkeypatch.setattr(f,'wait_in_game',lambda *a,**k:True)
-    def wait(d,n,log):
+    def wait(d,n,log,unlimited):
         seen.append(n);log('counter evidence retained');return False
     monkeypatch.setattr(f,'wait_game_frames',wait)
     monkeypatch.setattr(f,'liveness',lambda *a:('healthy','still advancing'))

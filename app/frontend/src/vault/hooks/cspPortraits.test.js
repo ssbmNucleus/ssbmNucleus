@@ -14,7 +14,8 @@ test('original is the only card and active when there are no alternates', () => 
   assert.equal(cards.length, 1)
   assert.deepEqual(cards[0], {
     key: 'original', kind: 'original', label: 'Original',
-    url: '/storage/Fox/fox1_csp.png', hasHd: true, isActive: true, sdId: null, hdId: null,
+    url: '/storage/Fox/fox1_csp.png', exportUrl: '/storage/Fox/fox1_csp_hd.png',
+    hasHd: true, isActive: true, sdId: null, hdId: null,
   })
 })
 
@@ -28,6 +29,9 @@ test('SD + HD alternates with the same pose fold into one card; active follows a
   ])
   // the card image is the SD member, never the HD one
   assert.equal(cards[1].url, '/storage/Fox/a1.png')
+  // Export saves the biggest copy there is
+  assert.deepEqual(cards.map((c) => c.exportUrl),
+    ['/storage/Fox/fox1_csp.png', '/storage/Fox/a1_hd.png', '/storage/Fox/b1.png'])
 })
 
 test('a legacy active_csp_id pointing at the HD member still marks the group active', () => {

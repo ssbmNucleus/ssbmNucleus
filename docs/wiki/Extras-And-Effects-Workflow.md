@@ -84,10 +84,24 @@ restore with details instead of claiming success.
 
 ## Importing effect files and image shines
 
-Nucleus's import flow accepts supported color DATs as well as
-image-shine DATs. Color files are read into editable color recipes; image shines
-retain their image. Malformed files and unsupported replacement geometry report
-an error instead of creating an effect with no applicable changes.
+Set the original Melee ISO in **Settings**, then use **Import** in the Vault.
+Drop an effect DAT, a fighter DAT, or a ZIP. Separate variants keep their
+folder names. A single file can add several entries under **Extras**. For
+example, Fox and Falco share **Up-B Color** and **Shine Color**, even when
+the download replaces the entire model. The card shows a texture, palette,
+or color preview from the selected variant when available.
+
+A loose HSDRaw model or particle file has no fighter name inside. Confirm
+**Import for Fox / Falco** only for their shared effects. If the download
+also includes the complete effect DAT, use that file for the full move.
+
+Under **Install**, open the fighter’s **Extras**, select each saved entry you
+want and click **Import Selected**. **Particle Effects** can affect several
+moves at once. A new choice for the same move replaces the previous one.
+The × on **Currently in MEX** removes that imported model and leaves other
+imported moves in place. Remove it first to switch to an editable recolor.
+The app leaves fighter scripts and hitboxes alone. A file with no supported
+visual change cannot add an effect.
 
 Fox and Falco also accept a PNG or other supported image through the shine image
 editor. The image is normalized to the shine texture size. Shield textures use
@@ -101,17 +115,8 @@ upload manifest. Import one image variant at a time; an archive containing
 several candidate images needs an explicit choice. Duplicate detection uses the
 same selected payload as the importer.
 
-**Unreleased — Falco afterimage models:** Spooky Phantasm DATs import through
-the normal file import or website download flow. They retain the skeleton shape
-and transparency while preserving your project's other Falco edits. Support is
-limited to compatible static, untextured Falco afterimage models; side-B does
-not accept an image in place of a model.
-
-An imported afterimage model can be renamed or deleted. To use editable colors,
-create a separate side-B color extra; installing it restores the original
-afterimage shape before applying your colors. **Restore Vanilla** restores the
-original shape and colors. If the required original game data is unavailable,
-the app reports the problem without replacing the fighter file.
+Falco afterimage models can be renamed or deleted. To use editable colors,
+remove the imported model, then select or create a Side-B color extra.
 
 **Unreleased — gun models:** a gun can come from a COLLADA model or from the
 fighter file that carries it (`PlFc.dat` for Falco, `PlFx.dat` for Fox). A costume file such as `PlFcNr.dat` has no gun in it; the
@@ -200,7 +205,8 @@ right now, found the same way an install finds it:
   flames, a fireball's aura...) gets one extra card per part, each with its
   own Vanilla/Custom.
 - **Image effect** means an image shine is installed; the card shows the image.
-- **Afterimage model** (Unreleased) means a supported Falco side-B model is
+- **Imported model** identifies an installed DAT effect. A matching Vault entry appears by name when the match is unique.
+- **Afterimage model** means a supported Falco side-B model is
   installed. The card names a matching saved extra when one can be identified.
 - **Unknown** means Nucleus couldn't find the colors in this project's file
   (for example after another tool rebuilt it). It won't guess. You can still

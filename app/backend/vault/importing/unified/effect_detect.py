@@ -29,6 +29,20 @@ from core.extra_types import EXTRA_TYPES
 logger = logging.getLogger(__name__)
 
 
+def target_from_root(symbol):
+    """Identify renamed fighter / effect archives by their game symbol."""
+    from core.extra_types import CHAR_DAT_PREFIX
+    aliases = {'Captain': 'C. Falcon', 'Donkey': 'DK', 'Koopa': 'Bowser',
+               'Mars': 'Marth', 'Emblem': 'Roy', 'Purin': 'Jigglypuff',
+               'Drmario': 'Dr. Mario', 'Seak': 'Sheik', 'Ganon': 'Ganondorf'}
+    fighter = symbol.startswith('ftData')
+    name = symbol[6:] if fighter else symbol.removeprefix('eff').removesuffix('DataTable')
+    prefix = CHAR_DAT_PREFIX.get(aliases.get(name, name))
+    if not prefix:
+        return None
+    return f'{prefix}.dat' if fighter else f'Ef{prefix[2:]}Data.dat'
+
+
 def _target_index():
     """{target stem (lower): [(owner character, type config), ...]}"""
     index = {}
@@ -73,6 +87,8 @@ def _signature(dat_path, cfg):
     ('colors', {...}) / ('image', None) / ('region', bytes) / ('model', None),
     or None when the type cannot read the file (not importable as this type)."""
     fmt = cfg.get('format')
+    if fmt == 'effect_slots':
+        return None
     if fmt == 'texture_region':
         from vault.extras import texture_region as tr
         try:
@@ -111,6 +127,37 @@ def _vanilla_ref(target_file):
         return None
 
 
+def native_candidates(data, target, entries):
+    """Prefer the real model over apparent colors read at displaced offsets."""
+    from vault.extras import effect_slots as slots
+    if target not in slots.SLOTS:
+        return None
+    # Keep legacy readers for formats without a native reference, but never
+    # read colors from a known broken native archive or a standalone model.
+    try:
+        symbol = slots.EffectDat(data).root_name()
+    except slots.EffectModelError:
+        return None
+    if not symbol.startswith(('Models_', 'Particles', 'ParticleImages_', 'eff', 'ftData')):
+        return None
+    if not _vanilla_ref(target) and not symbol.startswith(('Models_', 'Particle')):
+        return None
+    try:
+        bank, changes = slots.changed_slots(data, target)
+    except slots.MissingArticle:
+        # A partial fighter export may only have an afterimage or a
+        # blaster. Let the existing per-article readers validate those.
+        return None
+    loose = slots.loose_index(bank.root_name())
+    if (loose is None and not changes and not slots.loose_resource(bank.root_name())
+            and target not in ('PlFx.dat', 'PlFc.dat')):
+        return None
+    return [dict(character=owner, extra_type=c['id'], name=c['name'],
+                 differs=bool(changes.get(c['id'])), kind='effect_slots')
+            for owner, c in entries if c['id'] in slots.SLOTS[target]
+            and (loose is None or loose in slots.SLOTS[target][c['id']])]
+
+
 def candidate_effects(dat_bytes, basename):
     """Every extra type that can read this DAT, tagged with whether its
     editable layers differ from vanilla. Sorted: differing first, then
@@ -119,6 +166,9 @@ def candidate_effects(dat_bytes, basename):
     if not entries:
         return []
 
+    native = native_candidates(dat_bytes, target, entries)
+    if native is not None:
+        return native
     vanilla = _vanilla_ref(target)
     vanilla_sigs = {}
 

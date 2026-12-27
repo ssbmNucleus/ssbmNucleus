@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 
+from ..store.slpz import playable
 from .dolphin_config import _clear_old_dumps, _playback_user_dir
 from .recording import AUDIO_BYTES_PER_SEC, _collect_recording
 
@@ -287,7 +288,7 @@ def _write_comm(entries):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"mode": "queue", "replay": "", "isRealTimeMode": False,
                    "commandId": uuid.uuid4().hex,
-                   "queue": [{"path": e["path"],
+                   "queue": [{"path": playable(e["path"]),
                               "startFrame": int(e["startFrame"]),
                               "endFrame": int(e["endFrame"])} for e in entries]},
                   f)

@@ -132,8 +132,9 @@ def test_tools_list_has_the_build_tools_with_honest_annotations(client):
     assert 'export_build' in by_name['job_status']['description']
 
 
-def test_the_doc_states_the_tool_count():
-    from randall.mcp import server
+def test_the_doc_states_the_tool_count(monkeypatch):
+    from randall.mcp import port_tools, server
+    monkeypatch.setattr(port_tools, 'available', lambda: False)     # the bench's own tools come with the rigswap in use
     text = (REPO / 'docs' / 'dev' / 'APP_MCP.md').read_text(encoding='utf-8')
     assert f'`tools/list` gives {len(server.tool_list())} tools' in text
     for name in build_tools.NAMES:

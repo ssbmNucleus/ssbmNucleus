@@ -14,7 +14,9 @@ const read = (name) => fs.readFileSync(path.join(src, name), 'utf8');
 const dataUrl = (s) => `data:text/javascript;base64,${Buffer.from(s).toString('base64')}`;
 const workerUrl = dataUrl(read('derive-worker.js').replace(
   '../../../app/frontend/src/tracker/replays/liteDeriver/index.js',
-  pathToFileURL(path.join(root, 'app/frontend/src/tracker/replays/liteDeriver/index.js')).href));
+  pathToFileURL(path.join(root, 'app/frontend/src/tracker/replays/liteDeriver/index.js')).href).replace(
+  '../../../app/frontend/src/tracker/replays/slpz.js',
+  pathToFileURL(path.join(root, 'app/frontend/src/tracker/replays/slpz.js')).href));
 const gz = (value) => new Response(gzipSync(value instanceof Uint8Array ? value : JSON.stringify(value)));
 let serial = 0;
 
@@ -143,10 +145,10 @@ test('the public viewer opens a raw share without requesting an advertised sidec
     throw new Error('unexpected request');
   });
   window.__REPLAY = { id: 'test' };
-  window.shareBundle = api.shareBundle;
+  window.api = api;
   const stubs = `
     const document = { getElementById: () => null, querySelector: () => null }
-    const { shareBundle } = window
+    const { shareBundle, storedBytes } = window.api
     const ensurePacks = () => ({}), fetchCharmaps = ensurePacks, hudIcons = ensurePacks, ensureClipStageData = ensurePacks
     const mountPlayer = ({ bundle }) => { window.played = bundle }
   `;

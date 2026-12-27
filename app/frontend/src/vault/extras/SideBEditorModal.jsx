@@ -55,7 +55,8 @@ export default function SideBEditorModal({
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState(null)
-  const modelRecipe = editingMod?.modifications?.sideb_model
+  const nativeModel = editingMod?.modifications?.effect_slots
+  const modelRecipe = nativeModel || editingMod?.modifications?.sideb_model
 
   // Initialize from editing mod if provided
   useEffect(() => {
@@ -118,7 +119,7 @@ export default function SideBEditorModal({
   const handleDelete = async () => {
     if (!editingMod) return
     if (!await appConfirm(`Delete "${editingMod.name}"?`, {
-      title: 'Delete Side-B Mod',
+      title: nativeModel ? 'Delete imported effect' : 'Delete Side-B Mod',
       confirmText: 'Delete',
     })) return
 
@@ -154,7 +155,7 @@ export default function SideBEditorModal({
         <div className="laser-editor-header">
           <div className="laser-editor-title">
             <span className="laser-editor-title-text">
-              {editingMod ? 'Edit Side-B Mod' : 'Create Side-B Mod'}
+              {nativeModel ? extraType.name : editingMod ? 'Edit Side-B Mod' : 'Create Side-B Mod'}
             </span>
             <span className="laser-editor-title-char">{character}</span>
           </div>
@@ -164,7 +165,9 @@ export default function SideBEditorModal({
         </div>
 
         <div className="laser-editor-body">
-          {modelRecipe ? (
+          {nativeModel ? (
+            <p>This Extra contains an imported effect. You can rename or delete it here.</p>
+          ) : modelRecipe ? (
             <p>This mod contains an imported afterimage model. You can rename or delete it here.
               Create a separate Side-B color mod to use the original afterimage with different colors.</p>
           ) : <VisualEffectEditor key={`${character}/${editingMod?.id || 'new'}`}
@@ -186,7 +189,7 @@ export default function SideBEditorModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Red Phantasm, Blue Illusion..."
+              placeholder={nativeModel ? extraType.name : 'e.g., Red Phantasm, Blue Illusion...'}
               className="laser-editor-name-input"
             />
           </div>

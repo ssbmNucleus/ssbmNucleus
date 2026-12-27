@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BACKEND_URL } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
+import { subscribe } from '../../shared/transport/socket'
 import { refreshJob, useJobEnd, useLatestJob } from '../../shared/jobs/useJobs'
 import { passView } from '../../shared/jobs/passView'
 import { replayScanNeedsRefresh } from './scanRefresh'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import MatchFilters from './MatchFilters'
 import { replayName } from './replayLabel'
+import { PRACTICE_LABEL, practiceParam, setPracticeShown } from './practiceGames'
 import { stageName, formatDuration } from '../../shared/data/meleeNames'
 
 // "2026-07" -> "July 2026"
@@ -64,7 +66,10 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const [months, setMonths] = useState(null)       // [{ym, count}] | null
   const [monthData, setMonthData] = useState({})   // ym -> {games, loading}
   const [expanded, setExpanded] = useState(() => new Set())
-  const [filters, setFilters] = useState({ my_char: '', opp_char: '', stage: '', opponent: '', result: '', teams: '', date: '' })
+  const [filters, setFilters] = useState(() => ({
+    my_char: '', opp_char: '', stage: '', opponent: '', result: '', teams: '', date: '',
+    practice: practiceParam(),
+  }))
   const [opponentDraft, setOpponentDraft] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [codeDraft, setCodeDraft] = useState('')
@@ -74,6 +79,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const muReplay = useMuReplay(PLAY_ENABLED)
   const [liteGame, setLiteGame] = useState(null)
   const [scanError, setScanError] = useState(null)
+  const [meOffer, setMeOffer] = useState(null) // {marks, done?} | {error} | null
   const [ranks, setRanks] = useState({}) // code -> {tier, rating, ...}
   const [stocks, setStocks] = useState({}) // game_id -> {port: stocks_left}
   const startedScan = useRef(null) // the scan this screen started
@@ -124,7 +130,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
   const refreshIdentity = useCallback(async () => {
     try {
       setIdentity(await fetchJson(`${API}/identity`))
-      setFacets(await fetchJson(`${API}/replays/facets?scope=browser`))
+      setFacets(await api.get(`${API}/replays/facets`, { query: { scope: 'browser', practice: practiceParam() } }))
     } catch { /* backend not up yet; the empty state still renders */ }
   }, [fetchJson])
 
@@ -316,7 +322,39 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
     saveCodes((identity?.user_codes || []).filter((c) => c !== code))
   }
 
+  // Which player you were in offline games ({game id: port or null}), then an
+  // offer to do the same where one player used that character, with an undo.
+  const markMe = async (marks, offer) => {
+    playSound('boop')
+    setMeOffer(null)
+    try {
+      const { similar } = await api.post(`${API}/replays/me`, { marks, practice: filters.practice === '1' })
+      setMeOffer(offer || (Object.keys(similar).length ? { marks: similar } : null))
+    } catch (e) {
+      setMeOffer({ error: e.message })
+    }
+    reloadShown.current()
+  }
+  // Randall or the player's own AI marked games (mark_my_games): the rows shown
+  // here load again, on the page they are on
+  const reloadShown = useRef(null)
+  reloadShown.current = () => {
+    for (const ym of expanded) loadMonthGames(ym, monthData[ym]?.page || 0, filters)
+  }
+  useEffect(() => subscribe({ tracker_games_marked: () => reloadShown.current() }), [])
+  const markSimilar = () => markMe(meOffer.marks, {
+    done: Object.keys(meOffer.marks).length,
+    marks: Object.fromEntries(Object.keys(meOffer.marks).map((id) => [id, null])),
+  })
+
   const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value }))
+  const showPractice = (on) => {
+    playSound('boop')
+    setPracticeShown(on)
+    setMeOffer(null) // it counted the games listed before
+    setFilter('practice', on ? '1' : '')
+    refreshIdentity() // the character and stage counts follow the list
+  }
 
   // games on the currently visible pages (expanded months only)
   const shownGames = (months || [])
@@ -561,6 +599,11 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
             { value: 'doubles', label: 'Doubles' },
           ]}
         />
+        <label className="replays-practice" onMouseEnter={playHoverSound}>
+          <input type="checkbox" checked={filters.practice === '1'}
+                 onChange={(e) => showPractice(e.target.checked)} />
+          {PRACTICE_LABEL}
+        </label>
         <form
           className="replays-opponent-search"
           onSubmit={(e) => { e.preventDefault(); setFilter('opponent', opponentDraft.trim()) }}
@@ -618,6 +661,25 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
         </div>
       </div>
 
+      {meOffer && (
+        <p role="status" className="replays-me-offer">
+          {meOffer.error || (meOffer.done
+            ? `Marked you in ${meOffer.done.toLocaleString()} more offline ${meOffer.done === 1 ? 'game' : 'games'}.`
+            : `Mark yourself in ${Object.keys(meOffer.marks).length.toLocaleString()} more offline ${
+              Object.keys(meOffer.marks).length === 1 ? 'game' : 'games'} where one player used this character?`)}
+          {!meOffer.error && (
+            <button type="button" className="replays-sel-btn" onMouseEnter={playHoverSound}
+                    onClick={() => (meOffer.done ? markMe(meOffer.marks) : markSimilar())}>
+              {meOffer.done ? 'Undo' : 'Mark them'}
+            </button>
+          )}
+          <button type="button" className="replays-sel-btn" onMouseEnter={playHoverSound}
+                  onClick={() => { playSound('boop'); setMeOffer(null) }}>
+            Dismiss
+          </button>
+        </p>
+      )}
+
       <div className="replays-months">
         {months && months.length === 0 && (
           <p className="replays-none">No games match these filters.</p>
@@ -641,6 +703,7 @@ export default function ReplaysPage({ onOpenReplaySettings }) {
                     <ReplayRow key={g.id} g={g} i={i} ranks={ranks} stocks={stocks}
                                instant={Boolean(md?.paged)}
                                selected={selected.has(g.id)} onSelect={toggleSelect}
+                               onMe={(game, port) => markMe({ [game.id]: port })}
                                onWatch={setWatchModsGame} onLite={setLiteGame}
                                muReplay={muReplay} onMuWatch={setWatchMuGame} />
                   ))}

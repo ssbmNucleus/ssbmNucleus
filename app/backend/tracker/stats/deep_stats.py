@@ -23,11 +23,11 @@ import json
 import logging
 import os
 import time
+from collections import Counter
 
 from core import jobs
 from ..store import identity, indexer
 from ..store.pass_progress import PassProgress
-from ..store.indexer import _NO_MODDED_CHARS, _STAGE_MARKS
 
 logger = logging.getLogger(__name__)
 
@@ -81,48 +81,26 @@ def _user_codes(conn):
     return [c.upper() for c in identity.known_user_codes(conn) if c]
 
 
-def _candidates(conn, character=None, only_unmined=True):
-    """My parsed 2p vanilla singles vs humans (same scope as the Stats page),
-    optionally one character, optionally only games not yet deep-mined."""
-    codes = _user_codes(conn)
-    if not codes:
-        return []
-    marks = ",".join("?" for _ in codes)
-    where = [
-        f"me.code IN ({marks})",
-        "g.parse_ok = 1",
-        "g.is_teams = 0",
-        f"g.stage IN ({_STAGE_MARKS})",
-        _NO_MODDED_CHARS,
-        "op.type = 0",
-        "(SELECT COUNT(*) FROM game_players x WHERE x.game_id = g.id) = 2",
-    ]
-    params = list(codes)
+def _candidates(conn, character=None, only_unmined=True, source="online"):
+    """My parsed 2p vanilla singles vs humans (same scope and `source` as the
+    Stats page), optionally one character, optionally only games not yet
+    deep-mined."""
+    where, params = [], []
     if character is not None:
         where.append("me.character = ?")
         params.append(character)
     if only_unmined:
-        where.append("""NOT EXISTS (
+        where.append(f"""NOT EXISTS (
             SELECT 1 FROM deep_rows d
              WHERE d.game_id = g.id AND d.analyzer_version = ?
                AND d.status = 'complete'
                AND d.replay_mtime = g.mtime AND d.replay_size = g.size
-               AND d.perspective_code = me.code)""")
+               AND d.perspective_code = {indexer.PERSPECTIVE})""")
         params.append(ANALYZER_VERSION)
-    rows = conn.execute(
-        f"""SELECT g.id, g.path, g.start_at, g.mtime, g.size,
-                   me.port AS my_port, me.character AS my_char, me.code AS my_code
-            FROM game_players me CROSS JOIN games g ON g.id = me.game_id
-            JOIN game_players op ON op.game_id = g.id AND op.port != me.port
-            WHERE {' AND '.join(where)}
-            ORDER BY g.start_at, g.id""", params).fetchall()
-    seen, out = set(), []
-    for r in rows:
-        if r["id"] in seen:
-            continue
-        seen.add(r["id"])
-        out.append(r)
-    return out
+    return indexer.my_singles(
+        conn, _user_codes(conn),
+        f"""g.path, g.mtime, g.size, me.port AS my_port, me.character AS my_char,
+            {indexer.PERSPECTIVE} AS my_code""", where, params, source)
 
 
 DEFAULT_SECS_PER_GAME = 0.2   # seed estimate until this machine measures itself
@@ -140,14 +118,14 @@ def secs_per_game(conn):
     return DEFAULT_SECS_PER_GAME
 
 
-def char_status(conn, character):
+def char_status(conn, character, source="online"):
     """{mined, pending, total, stale} deep-mining coverage for one character.
     stale = games of it mined under an older ANALYZER_VERSION (part of
     pending): the player asked for those already, so they re-mine without a
     click (resume_after_update)."""
     ensure_schema(conn)
-    total = len(_candidates(conn, character=character, only_unmined=False))
-    pending = [r["id"] for r in _candidates(conn, character=character, only_unmined=True)]
+    total = len(_candidates(conn, character=character, only_unmined=False, source=source))
+    pending = [r["id"] for r in _candidates(conn, character=character, only_unmined=True, source=source)]
     old = {r[0] for r in conn.execute(
         """SELECT game_id FROM deep_rows
             WHERE character = ? AND analyzer_version < ? AND status = 'complete'""",
@@ -162,7 +140,7 @@ def char_status(conn, character):
 _resumed = set()
 
 
-def resume_after_update(coverage, character):
+def resume_after_update(coverage, character, source="online"):
     """Start mining ``character`` again when its coverage shows games mined
     under an older analyzer: an update changed the stat definitions, and the
     player already chose to analyse these games, so they should not find an
@@ -171,12 +149,12 @@ def resume_after_update(coverage, character):
     games), so it mines that character's new games too. Once per character
     per run; a running job leaves it for the next poll. Returns whether one
     started."""
-    if (not coverage or not coverage.get("stale") or character in _resumed
+    if (not coverage or not coverage.get("stale") or (character, source) in _resumed
             or jobs.active_job(MINE_KIND)):
         return False
-    started = bool(start_mining(character).get("started"))
+    started = bool(start_mining(character, source=source).get("started"))
     if started:
-        _resumed.add(character)
+        _resumed.add((character, source))
     return started
 
 
@@ -194,7 +172,7 @@ def active_mining():
     return job.snapshot() if job is not None else None
 
 
-def _mine(job, character):
+def _mine(job, character, source="online"):
     from ..store import scan_pool, slp_guard
     from .analyzer import analyze_game
     started = time.time()
@@ -204,7 +182,7 @@ def _mine(job, character):
     try:
         progress = PassProgress(job, "games", failed=0)
         ensure_schema(conn)
-        todo = _candidates(conn, character=character, only_unmined=True)
+        todo = _candidates(conn, character=character, only_unmined=True, source=source)
         progress.report(force=True, total=len(todo))
         for i, g in enumerate(todo):
             try:
@@ -280,8 +258,8 @@ def _mine(job, character):
         conn.close()
 
 
-def start_mining(character=None):
-    """Kick off deep mining for one character (or all my games).
+def start_mining(character=None, source="online"):
+    """Kick off deep mining for one character (or all my games of `source`).
     Returns {"started": True, "job_id"} or {"started": False, "reason", "job"?}."""
     try:
         import peppi_py  # noqa: F401
@@ -289,8 +267,8 @@ def start_mining(character=None):
         return {"started": False,
                 "reason": "peppi-py is not available in this build"}
     try:
-        job_id = jobs.start(MINE_KIND, lambda job: _mine(job, character),
-                            params={"character": character}, single=True,
+        job_id = jobs.start(MINE_KIND, lambda job: _mine(job, character, source),
+                            params={"character": character, "source": source}, single=True,
                             thread_name="nucleome-deep-mine")
     except jobs.JobBusy:
         return {"started": False, "reason": "a mining job is already running",
@@ -307,20 +285,41 @@ SITUATION_FIELDS = {"out_of_shieldstun": "oos", "ledge": "ledge",
                     "tech": "tech_opt", "knockdown": "knockdown"}
 
 
-def _load_char_rows(conn, character):
+def _mined_as_me(conn, source):
+    """(SQL, params) for the deep_rows `d` (game `g`) mined for the user."""
+    indexer.check_source(source)
+    codes = _user_codes(conn) if source != "offline" else []
+    mine = f"d.perspective_code IN ({','.join('?' for _ in codes)})"
+    if source != "online":
+        # mined for another port than the one marked now: not this player's
+        mine = f"({mine} OR d.perspective_code = 'port:' || g.me_port)"
+    return mine, codes
+
+
+def mined_counts(conn, source="online"):
+    """{character id: games mined for the user}, current rows only."""
     ensure_schema(conn)
-    codes = _user_codes(conn)
-    if not codes:
-        return []
-    marks = ",".join("?" for _ in codes)
+    mine, codes = _mined_as_me(conn, source)
+    return {r["character"]: r["n"] for r in conn.execute(
+        f"""SELECT d.character, COUNT(*) AS n FROM deep_rows d
+              JOIN games g ON g.id=d.game_id
+             WHERE d.analyzer_version=? AND d.row != '{{}}'
+               AND d.status='complete' AND d.replay_mtime=g.mtime
+               AND d.replay_size=g.size AND {mine}
+             GROUP BY d.character""", (ANALYZER_VERSION, *codes))}
+
+
+def _load_char_rows(conn, character, source="online"):
+    ensure_schema(conn)
+    mine, codes = _mined_as_me(conn, source)
     out = []
     for r in conn.execute(
-            f"""SELECT d.start_at, d.row FROM deep_rows d
+            f"""SELECT d.start_at, d.row, d.perspective_code LIKE 'port:%' AS offline FROM deep_rows d
                  JOIN games g ON g.id=d.game_id
                 WHERE d.character=? AND d.analyzer_version=?
                   AND d.status='complete' AND d.replay_mtime=g.mtime
                   AND d.replay_size=g.size
-                  AND d.perspective_code IN ({marks})
+                  AND {mine}
                 ORDER BY d.start_at""",
             (character, ANALYZER_VERSION, *codes)):
         try:
@@ -329,11 +328,13 @@ def _load_char_rows(conn, character):
             continue
         if row:
             row["startAt"] = r["start_at"]
+            if r["offline"]:
+                row["source"] = "offline"
             out.append(row)
     return out
 
 
-def build_player_pack(character, since=None, until=None, last_n=None):
+def build_player_pack(character, since=None, until=None, last_n=None, source="online"):
     """Aggregate the player's mined rows for one character into a pack the
     same shape as the baseline packs (+ recent split + oos_mix), or None if
     nothing is mined (or nothing falls in the window). `character` is the
@@ -344,13 +345,14 @@ def build_player_pack(character, since=None, until=None, last_n=None):
     time; `last_n` keeps the most recent N games after date filtering. A
     windowed pack carries a `window` block describing the slice. There is
     deliberately NO built-in "recent" split — the caller picks windows
-    (user rule 2026-07-14: no magic window sizes).
+    (user rule 2026-07-14: no magic window sizes). `source` as on the Stats page;
+    a pack with offline games in it says how many: `offline_games` {games, per_matchup}.
     """
     from . import pack_math
     conn = indexer.connect()
     try:
-        rows = _load_char_rows(conn, character)
-        status = char_status(conn, character)
+        rows = _load_char_rows(conn, character, source)
+        status = char_status(conn, character, source)
     finally:
         conn.close()
     windowed = bool(since or until or last_n)
@@ -365,6 +367,9 @@ def build_player_pack(character, since=None, until=None, last_n=None):
         return None
     char_name = _AN_CHAR_NAMES.get(character, f"ext{character}")
     pack = pack_math.build_pack(rows, "player", char_name)
+    offline = Counter(r.get("vs") for r in rows if r.get("source") == "offline")
+    if offline:
+        pack["offline_games"] = {"games": sum(offline.values()), "per_matchup": dict(offline)}
     if windowed:
         pack["window"] = {"since": since, "until": until, "last_n": last_n,
                           "first_game": rows[0].get("startAt"),

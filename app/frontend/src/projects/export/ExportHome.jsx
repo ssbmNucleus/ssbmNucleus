@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './ExportHome.css'
 import MeleeUnlockedCard from './MeleeUnlockedCard'
 import { COVER_TYPES, coverProblem } from '../../shared/jobs/shelfAdd'
@@ -112,6 +112,8 @@ const ExportOption = ({ accent, title, desc, button, onClick, disabled, reason }
 const ShelfOption = ({ shelf, onProject }) => {
   const coverRef = useRef(null);
   const [coverError, setCoverError] = useState(null);
+  const addRef = useRef(null);
+  useEffect(() => { if (shelf.focus) addRef.current?.focus(); }, [shelf.focus]);
   const chooseCover = (event) => {
     const file = event.target.files?.[0] || null;
     event.target.value = '';
@@ -127,7 +129,7 @@ const ShelfOption = ({ shelf, onProject }) => {
           <h3>Export as Nucleus Unlocked</h3>
           <p>Play on your clean Melee disc with this project's supported mods already in the Mods menu.</p>
         </div>
-        <button className="btn-option" onClick={onProject}>Add Unlocked Game</button>
+        <button ref={addRef} className="btn-option" onClick={onProject}>Add Unlocked Game</button>
       </div>
       <div className="card-advanced">
         <button className="advanced-toggle" onClick={() => shelf.setOpen(!shelf.open)}>
@@ -136,9 +138,10 @@ const ShelfOption = ({ shelf, onProject }) => {
         </button>
         {shelf.open && (
           <div className="advanced-content">
+            <p>Exporting again keeps the game's name, description and cover unless you change them here.</p>
             <div className="form-group">
               <label htmlFor="shelf-name">Name on the shelf</label>
-              <input id="shelf-name" type="text" maxLength={80} value={shelf.name}
+              <input id="shelf-name" type="text" maxLength={80} value={shelf.name} placeholder={shelf.defaultName}
                 onChange={(e) => shelf.setName(e.target.value)} />
             </div>
             <div className="form-group">

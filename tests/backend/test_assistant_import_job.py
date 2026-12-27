@@ -978,6 +978,8 @@ def test_an_import_over_mcp_relays_rigswaps_asks_and_passes_no_key(tmp_path, mon
     env = import_job._environment('turn-key', relay=tmp_path / 'asks')
     assert env[import_job.RELAY_ENV] == str(tmp_path / 'asks') and 'OPENROUTER_API_KEY' not in env
     assert env[import_job.RELAY_WAIT_ENV] == str(import_job.RELAY_WAIT_S)
+    assert import_job.PORTER_ENV not in env, "the user's own AI has the bench"
+    assert import_job._environment('turn-key')[import_job.PORTER_ENV] == '1', 'a chat import is looked over'
     monkeypatch.setenv(import_job.RELAY_ENV, 'left-over')
     assert import_job.RELAY_ENV not in import_job._environment('turn-key'), 'a chat import asks on its key'
 
@@ -1060,6 +1062,15 @@ def test_finish_reports_a_failed_install(vault_tools, monkeypatch, tmp_path):
     assert any('install check failed' in n for n in result['notes'])
 
 
+def test_a_check_that_never_ran_is_no_failed_install(vault_tools, monkeypatch, tmp_path):
+    """With no game disc known the card said the costume "did not pass the install check"."""
+    monkeypatch.setattr(finishing, 'install_check', lambda *a, **k: dict(checked=False, ok=None, reason='no vanilla ISO is configured'))
+    dat = tmp_path / 'PlMrNr.dat'
+    dat.write_bytes(b'imported costume')
+    result = finishing.finish(dat, 'Mario', 'x', out_dir=tmp_path / 'out', storage_root=tmp_path / 's')
+    assert result['installable'] is None and any('did not run' in n for n in result['notes'])
+
+
 @pytest.mark.parametrize('fighter, code', [('Mr. Game & Watch', 'PlGwNr'), ('Mario', 'PlMrNr')])
 def test_only_a_game_and_watch_save_carries_a_white_slot_colour(vault_tools, monkeypatch, tmp_path, fighter, code):
     """G&W's game code paints every material with the slot's fill (m-ex GawColors), black unless the costume's
@@ -1088,14 +1099,14 @@ def test_only_a_game_and_watch_save_carries_a_white_slot_colour(vault_tools, mon
     assert result['installable'] is True and result['notes'] == []
 
 
-def test_check_archive_finds_changed_bytes_and_missing_art(tmp_path):
+def test_check_archive_finds_changed_bytes_and_minds_no_missing_art(tmp_path):
+    """The app installs a costume with no portrait; the card said such an import "did not pass the install check"."""
     archive = tmp_path / 'c.zip'
     with zipfile.ZipFile(archive, 'w') as z:
         z.writestr('PlMrNrMod.dat', b'changed')
-        z.writestr('csp.png', b'x')
-    problems = finishing.check_archive(archive, b'original', 'PlMrNr')
-    assert any('differs' in p for p in problems) and any('stc.png' in p for p in problems)
-    assert not any('differs' in p for p in finishing.check_archive(archive, b'original', 'PlMrNr', allow_changed=True))
+    assert [p for p in finishing.check_archive(archive, b'original', 'PlMrNr') if 'differs' not in p] == []
+    assert any('differs' in p for p in finishing.check_archive(archive, b'original', 'PlMrNr'))
+    assert finishing.check_archive(archive, b'original', 'PlMrNr', allow_changed=True) == []
 
 
 # ------------------------------------------------------------------ the running card
@@ -1159,6 +1170,8 @@ def test_the_step_is_read_from_rigswaps_own_stage_lines_and_only_goes_forward():
     assert step('swap', 'loading clank.zip') == 'swap', 'never back'
     assert step('pick', 'swapping onto Fox') == 'swap' and step('fix', 'building it again onto Fox') == 'again'
     assert set(import_job.STEPS) == set(import_job._STEP_RANK)
+    assert step(step('swap', 'looking it over'), 'putting it right: 2 changes so far') == 'eye'
+    assert step(step('eye', 'swapping onto Marth'), 'building it again onto Marth') == 'again'
 
 
 def test_the_running_card_carries_the_step_in_words(tmp_path):

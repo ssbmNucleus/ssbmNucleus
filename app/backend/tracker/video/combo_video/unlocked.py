@@ -11,6 +11,7 @@ from pathlib import Path
 import file_retry
 from core import child_procs, gates
 from core.config import get_subprocess_args
+from ...store.slpz import playable
 from .timeline import FPS, frame_count, pieces, replay_frame
 
 logger = logging.getLogger(__name__)
@@ -148,7 +149,7 @@ def record(job, clip, *, ffmpeg, width, height, gop, span=None):
                 lines.write(f"{sample:.9f}\n")
 
         command = launch.replay_command(
-            client_folder=folder, replay=clip.replay, retail_iso=iso, play_root=work,
+            client_folder=folder, replay=playable(clip.replay), retail_iso=iso, play_root=work,
             options=(client.FIGHTERS_DIR_OPTION, client.NO_DIALOGS_OPTION, client.NO_REMEMBER_ISO_OPTION),
             extra_args=("--backend", "d3d12", "--record-video", images, "--record-fps", FPS,
                         "--record-schedule", plan, "--record-size", f"{width}x{height}",

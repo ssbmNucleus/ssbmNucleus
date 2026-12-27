@@ -24,16 +24,22 @@ joins. Extraction is a separate ``combo_scan`` job (frame data means
 reading whole files — a large corpus takes a while on the first pass), and
 is incremental: games are re-extracted when the extraction version changes
 or the file's mtime no longer matches games.combos_at.
+
+The "Best" sort is a highlight score per row (highlight.py), worked out from
+the row's own columns: new rows get it as they are stored, older ones from
+the ``combo_rank`` job, which never reads a replay.
 """
 import json
 import logging
 import os
 import struct
+import time
 
 from core import jobs
+from . import highlight
 from ..store.pass_progress import PassProgress
-from ..store.slp_meta import (HEADER, RAW_START, CMD_POST_FRAME, MAX_SLP_BYTES,
-                       _parse_payload_sizes, SlpParseError)
+from ..store.slp_meta import (HEADER, CMD_POST_FRAME, MAX_SLP_BYTES, PLAYER_TYPE_CPU, _open,
+                       _parse_payload_sizes, _size, SlpParseError, raw_block_end)
 
 logger = logging.getLogger(__name__)
 
@@ -96,28 +102,20 @@ def _holds_defender(state, hitstun, captured):
 def _read_post_frames(path):
     """Leader post frames and their row indices. Rollback re-writes of a
     frame overwrite the earlier values (last wins, matching slippi-js)."""
-    size = os.path.getsize(path)
-    if size > MAX_SLP_BYTES:
-        raise SlpParseError("file too large for a replay")
-    with open(path, "rb") as f:
+    with _open(path) as f:
+        size = _size(f)
+        if size > MAX_SLP_BYTES:
+            raise SlpParseError("file too large for a replay")
         head = f.read(4096)
         if not head.startswith(HEADER):
             raise SlpParseError("not a slp file (bad header)")
-        raw_len = struct.unpack(">i", head[len(HEADER):len(HEADER) + 4])[0]
-        if raw_len <= 0:
-            # unfinished file: locate the metadata footer like parse_slp
-            f.seek(max(0, size - 65536))
-            tail = f.read()
-            idx = tail.rfind(b"U\x08metadata{")
-            if idx < 0:
-                raise SlpParseError("raw length 0 and no metadata footer")
-            raw_len = (max(0, size - 65536) + idx) - RAW_START
+        raw_end = raw_block_end(f, head, size)
         sizes, gs_off = _parse_payload_sizes(head)
         pf_size = sizes.get(CMD_POST_FRAME)
         if not pf_size or pf_size < MIN_PF_SIZE:
             raise SlpParseError("post-frame payload too small")
         f.seek(0)
-        data = f.read(min(RAW_START + raw_len, size))
+        data = f.read(min(raw_end, size))
 
     frames = {}
     # Row map: {frame: {port: row_index}}, row_index = how many post-frames
@@ -312,9 +310,14 @@ def _candidates(conn):
     ).fetchall()
 
 
+def _has_cpu(players):
+    return any(p.get("type") == PLAYER_TYPE_CPU for p in players)
+
+
 def _store_game_combos(conn, game, combos):
     """Replace one game's combo rows (delete + insert) and stamp combos_at."""
     players = {p["port"]: p for p in json.loads(game["players"] or "[]")}
+    cpu = _has_cpu(players.values())
     conn.execute("DELETE FROM combos WHERE game_id=?", (game["id"],))
     rows = []
     for c in combos:
@@ -335,14 +338,15 @@ def _store_game_combos(conn, game, combos):
             moves[0]["move_id"], moves[-1]["move_id"],
             json.dumps(moves),
             c.get("start_rf"), c.get("end_rf"),
+            highlight.score_combo({**c, "moves_list": moves, "cpu": cpu})[0],
         ))
     conn.executemany(
         """INSERT INTO combos(game_id, port, opp_port, code, opp_code, name,
                opp_name, character, opp_character, stage, start_at,
                start_frame, end_frame, start_percent, end_percent, damage,
                moves, hits, did_kill, true_combo, opening_move, ending_move,
-               moves_json, start_rf, end_rf)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+               moves_json, start_rf, end_rf, score)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
     conn.execute("UPDATE games SET combos_at=? WHERE id=?",
                  (game["mtime"], game["id"]))
     return len(rows)
@@ -442,10 +446,79 @@ def start_scan():
         return None
 
 
-def counts(conn):
-    """Index totals for the Combos tab header / empty state."""
+# ---------------------------------------------------------------------------
+# Ranking stored rows for the "Best" sort
+# ---------------------------------------------------------------------------
+
+RANK_KIND = "combo_rank"
+jobs.register_kind(RANK_KIND, label="Combo ranking", keep=5)
+_SCORE_KEY = "combos_score_version"  # the SCORE_VERSION every stored row has
+
+
+def row_score(row, cpu):
+    """highlight.score_combo of a stored combos row: (score, reasons)."""
+    try:
+        return highlight.score_combo({**dict(row), "moves_list": json.loads(row["moves_json"] or "[]"),
+                                      "cpu": cpu})
+    except (ValueError, TypeError, LookupError):
+        return 0.0, []     # one unreadable row never stops the pass
+
+
+def rank_pending(conn):
+    """Whether some stored rows are not scored under this SCORE_VERSION yet."""
     from ..store import indexer
-    combos_n = conn.execute("SELECT COUNT(*) AS n FROM combos WHERE moves >= 4").fetchone()["n"]
+    return indexer.kv_get(conn, _SCORE_KEY) != highlight.SCORE_VERSION
+
+
+def _rank(job):
+    from ..store import indexer
+    conn = indexer.connect()
+    try:
+        conn.execute("PRAGMA busy_timeout = 60000")   # a combo scan holds the write lock for 50 games at a time
+        cpu_games = {r[0] for r in conn.execute(
+            "SELECT game_id FROM game_players WHERE type = ?", (PLAYER_TYPE_CPU,))}
+        progress = PassProgress(job, "combos")
+        progress.report(force=True, total=conn.execute("SELECT COUNT(*) FROM combos").fetchone()[0])
+        for part in ("moves >= 4", "moves < 4"):      # first the few the tab lists unless asked for shorter ones
+            last = 0
+            while True:
+                began = time.monotonic()
+                rows = conn.execute(
+                    f"""SELECT id, game_id, moves_json, did_kill, true_combo, start_percent, end_percent, damage
+                        FROM combos WHERE id > ? AND {part} ORDER BY id LIMIT 1000""", (last,)).fetchall()
+                if not rows:
+                    break
+                conn.executemany("UPDATE combos SET score = ? WHERE id = ?",
+                                 [(row_score(r, r["game_id"] in cpu_games)[0], r["id"]) for r in rows])
+                conn.commit()
+                last = rows[-1]["id"]
+                progress.add(done=len(rows))
+                progress.report()
+                job.check_stop()
+                time.sleep(time.monotonic() - began)  # half the time is the app's, so the tab stays quick
+        indexer.kv_set(conn, _SCORE_KEY, highlight.SCORE_VERSION)
+        progress.report(force=True)
+        return dict(progress.counts)
+    finally:
+        conn.close()
+
+
+def ensure_ranked(conn):
+    """Start the ranking pass if stored rows need it. The Combos tab's routes call this."""
+    if rank_pending(conn):
+        try:
+            jobs.start(RANK_KIND, _rank, single=True, thread_name="nucleome-combo-rank")
+        except jobs.JobBusy:
+            pass
+
+
+def counts(conn, practice=False):
+    """Index totals for the Combos tab header / empty state. `combos` counts
+    what the lists can show; the games_ counts are the scan's, every game."""
+    from ..store import indexer
+    played = "" if practice else f"AND game_id NOT IN ({indexer.PRACTICE_GAME_IDS})"
+    combos_n = conn.execute(
+        f"SELECT COUNT(*) AS n FROM combos WHERE moves >= 4 {played}").fetchone()["n"]
     scanned = conn.execute(
         "SELECT COUNT(*) AS n FROM games WHERE combos_at IS NOT NULL"
     ).fetchone()["n"]
@@ -469,10 +542,11 @@ SORT_FIELDS = {
     "moves": "c.moves",
     "start_percent": "c.start_percent",
     "duration": "(c.end_frame - c.start_frame)",
+    "best": "c.score",   # NULL until the combo_rank job reaches the row
 }
 SORT_DEFAULT_DIR = {
     "recent": "desc", "damage": "desc", "moves": "desc",
-    "start_percent": "asc", "duration": "desc",
+    "start_percent": "asc", "duration": "desc", "best": "desc",
 }
 # stable total order (id is unique) so pagination never repeats/skips rows;
 # game_id/start_frame keep a game's combos in play order within a tie
@@ -483,6 +557,8 @@ def _order_by(sort, direction):
     field = SORT_FIELDS.get(sort) or SORT_FIELDS["recent"]
     d = (direction or SORT_DEFAULT_DIR.get(sort, "desc")).lower()
     d = "ASC" if d == "asc" else "DESC"
+    if sort == "best":
+        d += " NULLS LAST"   # not scored yet: last either way
     return f"{field} {d}, {_SORT_TIEBREAK}"
 
 
@@ -491,7 +567,7 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                  kills=None, min_start=None, max_start=None, kind=None,
                  date_from=None, date_to=None,
                  sort="recent", direction=None, limit=50, offset=0,
-                 killed=None, min_frames=None, max_frames=None):
+                 killed=None, min_frames=None, max_frames=None, practice=False):
     """Filterable combo list. `char`/`opp_char` are attacker/victim external
     ids. `mine` = 'me' (my combos) or 'vs' (combos done to me), resolved
     through the user's claimed codes. 'clips' adds both offline ports to
@@ -502,13 +578,19 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
     (lexicographic — '2024-01' style prefixes work). `killed` (True/False)
     keeps only combos that took / did not take a stock, and `min_frames` /
     `max_frames` bound a combo's length in frames (the Combos tab sends
-    none of these; the user's AI may, tracker/mcp/data_tools.py)."""
+    none of these; the user's AI may, tracker/mcp/data_tools.py). `practice`
+    adds combos from games against a CPU. Sorted by "best", each combo also
+    has `score` (None until the combo_rank job reaches it) and `score_why`."""
+    from ..store.indexer import OFFLINE_GAME_IDS, PRACTICE_GAME_IDS
     codes = [c.upper() for c in user_codes if c]
     where, params = [], []
+    # a connect code already means a game between people: only the searches
+    # that reach offline games need the rule
+    if not practice and not (codes and mine in ("me", "vs")):
+        where.append(f"c.game_id NOT IN ({PRACTICE_GAME_IDS})")
     if mine == "clips" and codes:
         # The editor includes both sides of offline games without broadening
         # the personal "me" or "vs" searches.
-        from ..store.indexer import OFFLINE_GAME_IDS
         marks = ",".join("?" for _ in codes)
         where.append(f"(c.code IN ({marks}) OR c.game_id IN ({OFFLINE_GAME_IDS}))")
         params.extend(codes)
@@ -591,6 +673,7 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
 
     combos = []
     for r in rows:
+        players = json.loads(r["game_players"] or "[]")
         combos.append({
             "id": r["id"],
             "port": r["port"],
@@ -621,11 +704,14 @@ def query_combos(conn, user_codes, mine=None, char=None, opp_char=None,
                 "path": r["game_path"],
                 "stage": r["stage"],
                 "start_at": r["start_at"],
-                "players": json.loads(r["game_players"] or "[]"),
+                "players": players,
                 "duration_s": r["game_duration"],
                 "last_frame": r["game_last_frame"],
             },
         })
+        if sort == "best":
+            combos[-1]["score"] = r["score"]
+            combos[-1]["score_why"] = ", ".join(row_score(r, _has_cpu(players))[1])
     return {"total": total, "combos": combos}
 
 

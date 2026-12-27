@@ -540,6 +540,16 @@ Available on three surfaces: assistant, Tracker coach and the mobile vault's Ran
   combo/habit analysis (`punish_structure`, `scout_opponent`, `how_i_get_opened`, `kill_efficiency`,
   `combo_dropoff`, `metric_trend`, `stock_flow`, `punish_by_percent_zone`, `set_lens`, `leak_scan`).
   `coach_tools_live.py` merges the live replay index scopes into the pack tools.
+- **Which games are the player's.** The ones under their connect codes, plus the offline 1v1s they marked themselves
+  in (`games.me_port`), by the Stats page's own rules, never re-decided in a tool: `indexer.my_singles` (records,
+  lists, sessions), `deep_stats._mined_as_me` (packs, trends), `indexer.my_combos_where` (combos: a row keeps both
+  ports, so the marked port says who attacked) and `indexer.user_port_of` (one game's review). CPU games, doubles and
+  unmarked games never count. Every tool over the player's games takes `source` (`online`, `offline`, `all`; default
+  **all**, unlike the Stats page and `tracker_stats`); `coach_tools_v2._takes_source` checks it and adds it to the
+  schemas. A result with offline games in it carries `offline_included` (`{games: n}` or `{conversions: n}`), and
+  without any it is exactly what it was before. Online only, because they are keyed on an opponent's code or an
+  account: `scout_opponent`, `set_lens` (it reports `offline_games_left_out`), the `rivals` section, the `opponents`
+  count and Slippi rank (`tests/backend/test_coach_offline.py`).
 - **Data.** Baseline packs bundled from `backend/tracker/baselines/`, how they are built and the
   Falco-tuned limits of the OOS classifier: [COACH_BASELINES.md](COACH_BASELINES.md). Personal packs come
   only from the user's mined replays (`deep_stats.build_player_pack`, `tracker/stats/`); missing mining gives setup guidance,

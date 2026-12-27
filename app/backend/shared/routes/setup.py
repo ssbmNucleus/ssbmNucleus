@@ -22,7 +22,7 @@ from flask import Blueprint, request, jsonify, send_file
 from core import gates, jobs
 from core.config import PROJECT_ROOT, MEXCLI_PATH, bugreport_channel
 from core.constants import VANILLA_ISO_MD5
-from core.log_redaction import redact_report_note
+from core.log_redaction import redact_log_values, redact_report_note
 from core.ui_channel import UI_KEY_HEADER, window_refusal
 from shared.diagnostics import report_preview
 from shared.diagnostics.bug_report import (
@@ -725,7 +725,8 @@ def submit_bug_report(preview_only=False):
         renderer_errors = body.get('renderer_errors')
         if not isinstance(renderer_errors, list):
             renderer_errors = []
-        renderer_errors = renderer_errors[:50]
+        # The report's fields carry these too, not only its zip: the backend's last output names folders.
+        electron, renderer_errors = redact_log_values([electron, renderer_errors[:50]])
 
         if preview_only:
             description = redact_report_note(description)
@@ -761,6 +762,11 @@ def submit_bug_report(preview_only=False):
         report_text = json.dumps(report_json, indent=2)
         extra = {'report.json': report_text.encode() if preview_only else report_text}
         if electron:
+            # A file of its own: the worker drops the whole diagnostics blob from the report's card past 16 KB.
+            backend = electron.get('backend')
+            startup_log = backend.pop('startupLog', None) if isinstance(backend, dict) else None
+            if isinstance(startup_log, str) and startup_log:
+                extra['backend-startup.log'] = startup_log
             extra['electron-diagnostics.json'] = json.dumps(electron, indent=2)
         if renderer_errors:
             extra['renderer-errors.json'] = json.dumps(renderer_errors, indent=2)

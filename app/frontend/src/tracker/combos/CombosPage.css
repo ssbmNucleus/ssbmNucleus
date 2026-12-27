@@ -511,6 +511,15 @@
   padding: 1px var(--space-2);
 }
 
+/* Under the Best sort, a line under the facts: why the combo ranks where it does. */
+.combo-why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
 .combo-stage {
   flex: 0 0 11rem;
   display: flex;

@@ -10,7 +10,7 @@ import pytest
 from core import jobs
 from tracker.cloud import vault_client, vault_jobs, vault_raw, vault_sync
 from tracker.combos import combo_index
-from tracker.store import indexer
+from tracker.store import indexer, slpz
 
 
 @pytest.fixture
@@ -19,6 +19,7 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "_jobs", {})
     monkeypatch.setattr(vault_jobs, "_POLL_S", 0.01)
     monkeypatch.setattr(vault_jobs, "_credential_generation", 0)
+    monkeypatch.setattr(vault_raw, "RAW_CODEC", vault_raw.GZ_CODEC)     # slpz_on changes it
     monkeypatch.setattr(vault_raw, "parse_slp", lambda _path: {"players": [{}, {}]})
     monkeypatch.setattr(vault_client, "_codes_for_sync", lambda *_: set())
     monkeypatch.setattr(vault_client, "_call",
@@ -44,6 +45,11 @@ def add_game(db, tmp_path, gid, processed=False, body=None):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def stored_slp(body):
+    """The replay inside an uploaded body, gzipped or .slpz."""
+    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else slpz.unpack(body)
+
+
 class Transport:
     def __init__(self, monkeypatch, kinds=None):
         self.kinds = iter(kinds) if kinds is not None else None
@@ -66,7 +72,7 @@ class Transport:
 
     def put(self, url, body):
         assert url.startswith("mock://slp/")
-        assert hashlib.sha256(gzip.decompress(body)).hexdigest() == url.rsplit("/", 1)[1]
+        assert hashlib.sha256(stored_slp(body)).hexdigest() == url.rsplit("/", 1)[1]
         self.puts.append((url, body))
 
     @property
@@ -227,6 +233,76 @@ def test_pending_combos_ack_only_and_duplicate_hashes(db, tmp_path, monkeypatch)
     assert len(transport.calls[0]["items"]) == 1
     monkeypatch.setattr(vault_client, "_commit_games", original)
     assert vault_client.commit_pending_combos("token", conn=db)["refreshed"] == 1
+
+
+@pytest.fixture
+def slpz_on(monkeypatch):
+    """.slpz uploads as they will be once turned on; the format itself is test_slpz's."""
+    monkeypatch.setattr(vault_raw, "RAW_CODEC", vault_raw.SLPZ_CODEC)
+    monkeypatch.setattr(vault_raw, "pack", lambda data: b"packed:" + data)
+
+
+class GzipOnlyServer(Transport):
+    """vault-sync before .slpz: its own refusal, before any URL is signed."""
+    def call(self, url, payload):
+        rows = payload.get("items") or payload.get("games")
+        if any((r.get("codec") or r.get("slp_codec")) != "gz1" for r in rows):
+            self.calls.append(payload)
+            raise vault_client.VaultError('vault-sync: HTTP 400 {"error":"slp codec must be gz1"}')
+        return super().call(url, payload)
+
+
+def test_a_server_without_slpz_gets_gzip_at_once_and_for_a_day(db, tmp_path, monkeypatch, slpz_on):
+    for gid in (1, 2):
+        add_game(db, tmp_path, gid)
+    server = GzipOnlyServer(monkeypatch)
+    result = vault_client.sync_raw("token", conn=db)
+    assert result["pushed"] == 2 and not result["failed"] and len(server.puts) == 2
+    assert {r[0] for r in db.execute("SELECT codec FROM vault_raw")} == {"gz1"}
+    assert [c["action"] for c in server.calls] == ["mint", "mint", "commit"]
+    add_game(db, tmp_path, 3)
+    server.calls.clear()
+    assert vault_client.sync_raw("token", conn=db)["pushed"] == 1
+    assert [c["action"] for c in server.calls] == ["mint", "commit"]     # did not ask again
+    # raw uploads themselves stay available, and a day later .slpz is tried again
+    assert vault_client.raw_upload_available(db)
+    indexer.kv_set(db, vault_client.SLPZ_RETRY_AFTER_KEY, time.time() - 1)
+    add_game(db, tmp_path, 4)
+    server = Transport(monkeypatch)
+    monkeypatch.setattr(vault_client, "_put", lambda _url, body: server.puts.append(body))
+    assert vault_client.sync_raw("token", conn=db)["pushed"] == 1
+    assert server.puts == [b"packed:synthetic replay 4"] and server.games[0]["slp_codec"] == "slpz0"
+
+
+def test_another_refusal_is_not_taken_for_a_server_without_slpz(db, tmp_path, monkeypatch, slpz_on):
+    add_game(db, tmp_path, 1)
+    monkeypatch.setattr(vault_raw.time, "sleep", lambda _s: None)
+    def refuse(*_a):
+        raise vault_client.VaultError('vault-sync: HTTP 400 {"error":"batch exceeds 100"}')
+    monkeypatch.setattr(vault_client, "_call", refuse)
+    result = vault_client.sync_raw("token", conn=db)
+    assert result["pushed"] == 0 and "batch exceeds 100" in result["failed"][0][1]
+    assert not indexer.kv_get(db, vault_client.SLPZ_RETRY_AFTER_KEY, 0)
+
+
+def test_metadata_follows_games_stored_either_way(db, tmp_path, monkeypatch, slpz_on):
+    for gid in (1, 2):
+        add_game(db, tmp_path, gid)
+    server = Transport(monkeypatch)
+    monkeypatch.setattr(vault_client, "_put", lambda *_a: None)
+    vault_client.sync_raw("token", conn=db)
+    db.execute("UPDATE vault_raw SET codec='gz1' WHERE game_id=1")
+    db.execute("UPDATE games SET combos_at=mtime")
+    db.commit()
+    # A server rolled back to before .slpz still gets the gzip games' metadata.
+    indexer.kv_set(db, vault_client.SLPZ_RETRY_AFTER_KEY, time.time() + 60)
+    server.calls.clear()
+    assert vault_client.commit_pending_combos("token", conn=db)["refreshed"] == 1
+    assert [g["slp_codec"] for g in server.games] == ["gz1"]
+    indexer.kv_set(db, vault_client.SLPZ_RETRY_AFTER_KEY, 0)
+    server.calls.clear()
+    assert vault_client.commit_pending_combos("token", conn=db)["refreshed"] == 1
+    assert [g["slp_codec"] for g in server.games] == ["slpz0"]
 
 
 def test_pending_combos_guards_server_rollback(db, tmp_path, monkeypatch):

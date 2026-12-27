@@ -49,6 +49,10 @@
   min-height: 0;
 }
 
+.project-management-shell:focus {
+  outline: none;    /* focused only so the keyboard starts here */
+}
+
 .project-management-shell--modal {
   max-width: none;
 }

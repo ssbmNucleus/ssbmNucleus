@@ -4,6 +4,7 @@ import { api } from '../../shared/transport/api'
 import { refreshJob, useJobEnd, useLatestJob } from '../../shared/jobs/useJobs'
 import { passView } from '../../shared/jobs/passView'
 import { comboScanNeedsRefresh } from '../replays/scanRefresh'
+import { practiceParam } from '../replays/practiceGames'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { charName, stageName, moveName, formatDate, slippiProfileUrl, openSlippiProfile } from '../../shared/data/meleeNames'
 import IconSelect from '../../shared/ui/IconSelect'
@@ -13,6 +14,7 @@ import ShareLinkButton from '../share/ShareLinkButton'
 import ComboLibraryStatus from './ComboLibraryStatus'
 import ComboMoves from './ComboMoves'
 import { createComboPageRequest } from './comboPageRequest'
+import { DEFAULT_SORT, SORTS, sortTitle } from './comboSorts'
 import NumberedPager from '../../shared/ui/NumberedPager'
 import './CombosPage.css'
 
@@ -81,18 +83,6 @@ const KINDS = [
   { value: 'true', label: 'True combos' },
   { value: 'string', label: 'Strings' },
 ]
-// Sort metrics rendered as a toggle-button row. `defDir` is the direction a
-// button lands on when first picked (the natural one for that metric); clicking
-// the active button flips it. The chosen sort+direction also drives the "Play"
-// playlist, so a marathon plays in whatever order you're browsing.
-const SORTS = [
-  { value: 'recent', label: 'Recent', defDir: 'desc' },
-  { value: 'damage', label: 'Damage', defDir: 'desc' },
-  { value: 'moves', label: 'Moves', defDir: 'desc' },
-  { value: 'start_percent', label: 'Start %', defDir: 'asc' },
-  { value: 'duration', label: 'Length', defDir: 'desc' },
-]
-
 // "U-Tilt → U-Tilt → Fair ×2"
 function moveSequence(movesList) {
   return (movesList || [])
@@ -156,6 +146,8 @@ function ComboRow({ c, i, onWatch, onLite }) {
           )}
           {c.did_kill && <span className="combo-kill">KILL</span>}
         </div>
+        {/* Only under Best does a combo carry a score. */}
+        {c.score !== undefined && <div className="combo-why">{c.score === null ? 'Not ranked yet' : c.score_why}</div>}
       </div>
       <div className="combo-vs" title={charName(c.opp_character)}>
         <span className="combo-vs-label">vs</span>
@@ -205,7 +197,7 @@ export default function CombosPage() {
     mine: 'me', my_char: '', vs_char: '', stage: '', opponent: '',
     min_moves: '4', min_damage: '', start_pct: '', kind: '', kills: false,
   })
-  const [sort, setSort] = useState('recent')
+  const [sort, setSort] = useState(DEFAULT_SORT)
   const [sortDir, setSortDir] = useState('desc')
   const [data, setData] = useState(null) // {total, combos} for the current page
   const [page, setPage] = useState(0)
@@ -239,8 +231,8 @@ export default function CombosPage() {
     const accept = setter => value => { if (!controller.signal.aborted) setter(value) }
     const failed = () => { if (!controller.signal.aborted) setDetailsError(true) }
     fetchJson(`${API}/identity`, options).then(accept(setIdentity)).catch(failed)
-    fetchJson(`${API}/replays/facets`, options).then(accept(setFacets)).catch(failed)
-    fetchJson(`${API}/combos/status`, options).then(accept(setStatus)).catch(failed)
+    api.get(`${API}/replays/facets`, { ...options, query: { practice: practiceParam() } }).then(accept(setFacets)).catch(failed)
+    api.get(`${API}/combos/status`, { ...options, query: { practice: practiceParam() } }).then(accept(setStatus)).catch(failed)
     return () => controller.abort()
   }, [fetchJson, firstPageSettled, detailsAttempt])
 
@@ -250,6 +242,7 @@ export default function CombosPage() {
   const queryParams = useCallback((f, offset) => {
     const params = new URLSearchParams()
     params.set('mine', f.mine)
+    params.set('practice', practiceParam())
     const attacker = f.mine === 'vs' ? f.vs_char : f.my_char
     const victim = f.mine === 'vs' ? f.my_char : f.vs_char
     if (attacker !== '') params.set('char', attacker)
@@ -294,8 +287,15 @@ export default function CombosPage() {
   const scan = passView(useLatestJob('combo_scan'))
   const startedScan = useRef(null)
   useJobEnd('combo_scan', (job) => {
-    fetchJson(`${API}/combos/status`).then(setStatus).catch(() => {})
+    api.get(`${API}/combos/status`, { query: { practice: practiceParam() } }).then(setStatus).catch(() => {})
     if (comboScanNeedsRefresh(job, startedScan.current)) loadPage(0)
+  })
+
+  // Older combos are ranked for Best once, in the background, after an update.
+  // Asking for Best starts that job, so a failed one is not answered by asking again.
+  const ranking = passView(useLatestJob('combo_rank'))
+  useJobEnd('combo_rank', (job) => {
+    if (sort === 'best' && job.status === 'done') loadPage(requestedPage.current)
   })
 
   const startScan = async () => {
@@ -452,7 +452,7 @@ export default function CombosPage() {
               className={`combos-sort-btn ${sort === s.value ? 'active' : ''}`}
               onMouseEnter={playHoverSound}
               onClick={() => chooseSort(s.value, s.defDir)}
-              title={sort === s.value ? 'Click to flip direction' : `Sort by ${s.label.toLowerCase()}`}
+              title={sortTitle(s, sort === s.value)}
             >
               {s.label}
               {sort === s.value && (
@@ -496,6 +496,11 @@ export default function CombosPage() {
           {loadError}
           <button className="combos-pending-btn" onClick={() => loadPage(requestedPage.current)}>Retry</button>
         </div>}
+        {sort === 'best' && ranking.running && (
+          <p className="combos-none" role="status">
+            Ranking your older combos… {Math.floor(100 * ranking.done / (ranking.total || 1))}%. Any not ranked yet are listed last.
+          </p>
+        )}
         {data && data.combos.length === 0 && !loading && (
           <p className="combos-none">No combos match these filters.</p>
         )}

@@ -9,7 +9,8 @@
  * `active_csp_id` null/undefined means the original is active; otherwise it
  * names the SD (or, legacy, the HD) member of the active alternate group.
  *
- * Card shape: { key, kind: 'original'|'alt', label, url, hasHd, isActive, sdId, hdId }
+ * Card shape: { key, kind: 'original'|'alt', label, url, exportUrl, hasHd, isActive, sdId, hdId }
+ * `exportUrl` is the biggest copy there is, as in the edit modal's Export.
  * Alt entries in: { id, url, poseName, isHd }
  */
 export function groupPortraits(skin, alts) {
@@ -21,6 +22,7 @@ export function groupPortraits(skin, alts) {
       key: 'original', kind: 'original',
       label: skin.csp_pose_name || 'Original',
       url: skin.cspUrl, hasHd: !!skin.has_hd_csp,
+      exportUrl: (skin.has_hd_csp && (skin.hdCspUrl || skin.cspUrl?.replace('_csp.png', '_csp_hd.png'))) || skin.cspUrl,
       isActive: !activeId, sdId: null, hdId: null,
     })
   }
@@ -42,7 +44,7 @@ export function groupPortraits(skin, alts) {
     out.push({
       key: `alt:${groupKey}`, kind: 'alt',
       label: alt.poseName || 'Custom',
-      url: shown.url, hasHd: !!hd,
+      url: shown.url, exportUrl: (hd || shown).url, hasHd: !!hd,
       isActive: !!activeId && (activeId === sd?.id || activeId === hd?.id),
       sdId: sd?.id || null, hdId: hd?.id || null,
     })

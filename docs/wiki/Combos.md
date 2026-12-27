@@ -9,6 +9,16 @@ shield stun, and grabs or throws. After a brief return to control, a follow-up
 that still belongs to the exchange is labeled a string. A longer return to
 control or a counterattack ends the sequence.
 
+**Best** sorts the combos you would put in a combo video first, with a short
+line under each saying why. A kill counts most, and only when the opponent died
+from the hit: a recovery they failed afterwards is not one. Then come many
+different moves, speed, true combos, early kills and zero-to-deaths. A long
+string without a kill still ranks well. The same throw or ground move over and
+over, two-hit combos and games against a CPU rank low; repeating an aerial is
+fine. After an update, Nucleus ranks your older combos in the background when
+you open the tab. It takes about a minute for a very large library and doesn't
+read your replays again.
+
 Each row lists the combo's moves in order. When they don't fit, the list
 scrolls sideways inside the row: use the mouse wheel over it, drag it, or swipe
 on a trackpad. A fade marks the side with more moves. Point at the list to see

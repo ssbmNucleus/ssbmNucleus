@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { backendMediaUrl } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 import './PauseEditor.css'
 
 const GLYPH_LABELS = {
@@ -150,6 +151,7 @@ export default function PercentFontEditor({ mod, onBack, mode = 'glyphs', isDraf
               </button>
               <div className="pause-editor-chip-info">
                 <span className="pause-editor-chip-name">{label}</span>
+                <ExportPicture src={glyphUrl(g)} parts={[mod.name, g.key]} />
                 {g.replaced && (
                   <button
                     className="mod-card-btn"

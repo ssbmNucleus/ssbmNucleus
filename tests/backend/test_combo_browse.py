@@ -61,7 +61,8 @@ def test_pending_count_matches_extraction_eligibility_without_fetching_candidate
     conn.execute('UPDATE games SET combos_at=mtime-1 WHERE id=7')
     expected = len(combo_index._candidates(conn))
     monkeypatch.setattr(combo_index, '_candidates', lambda _: pytest.fail('Header materialized the candidate list'))
-    visible = conn.execute('SELECT COUNT(*) FROM combos WHERE moves >= 4').fetchone()[0]
+    # game 5 has one player left, so it is practice and its combos are not listed
+    visible = conn.execute('SELECT COUNT(*) FROM combos WHERE moves >= 4 AND game_id != 5').fetchone()[0]
     assert visible < 100  # Short sequences must not inflate the header.
     assert combo_index.counts(conn) == {'combos': visible, 'games_scanned': 2, 'games_pending': expected}
 

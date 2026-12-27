@@ -128,6 +128,11 @@ def _day_arg(name):
     return val
 
 
+def _practice_arg():
+    """practice=1: list games against a CPU and one-player games too."""
+    return request.args.get("practice") == "1"
+
+
 # Each feature module adds its routes to nucleome_bp when imported.
 from tracker.routes import replays  # noqa: E402,F401
 from tracker.routes import stats  # noqa: E402,F401

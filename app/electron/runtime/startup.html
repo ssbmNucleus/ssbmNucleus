@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>SSBM Nucleus</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;padding:26px 28px 22px;display:flex;flex-direction:column;gap:12px;background:#0d1929;color:#f5f5f5;font:15px/1.45 system-ui,sans-serif}
+h1{margin:0;font-size:21px}p{margin:0;color:#c3ccd6}p:empty{display:none}
+#line{max-height:66px;overflow:auto;padding:8px 10px;border-radius:6px;background:#0a1420;color:#f3c9a5;font:13px/1.4 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+#step{color:#fff}#time{color:#7dd3e8}
+#bar{height:3px;border-radius:2px;overflow:hidden;background:#283544}.failed #bar{display:none}
+#bar::after{content:"";display:block;width:35%;height:100%;background:#7dd3e8;animation:run 1.6s ease-in-out infinite alternate}
+@keyframes run{to{transform:translateX(186%)}}
+@media(prefers-reduced-motion:reduce){#bar::after{animation:none}}
+footer{margin-top:auto;display:flex;gap:8px}#quit{margin-left:auto}
+button{padding:8px 14px;border:1px solid #3d4f5c;border-radius:6px;background:#1a2332;color:#f5f5f5;font:inherit;cursor:pointer}
+button:hover{background:#283544}button:focus-visible{outline:2px solid #7dd3e8;outline-offset:2px}
+.primary{border-color:#7dd3e8;background:#7dd3e8;color:#0a1420;font-weight:600}.primary:hover{background:#a5e4f3}
+[hidden]{display:none}
+</style></head>
+<body class="starting"><h1 id="title">Starting Nucleus</h1><div id="bar"></div>
+<p id="message" role="status"></p><p id="line"></p><p id="step"></p><p id="time"></p><p id="saved"></p>
+<footer><button id="wait" class="primary" hidden>Keep waiting</button><button id="retry" hidden>Retry</button>
+<button id="copy" hidden>Copy log</button><button id="log" hidden>Show log file</button><button id="quit">Quit</button></footer></body></html>

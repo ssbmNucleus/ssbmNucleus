@@ -18,6 +18,8 @@ if (process.argv.includes('--mcp')) {
 const crypto = require('crypto');
 const mcpDiscovery = require('./mcp/discovery');
 const { createBackendRuntime } = require('./runtime/backend');
+const { createBackendStartup } = require('./runtime/backend-startup');
+const { createStartupWindow } = require('./runtime/startup-window');
 const { createStorageHost } = require('./storage/storage-host');
 const { createAppDolphinCapture } = require('./viewers/app-dolphin-capture');
 const { createViewerHost } = require('./viewers/viewer-host');
@@ -195,15 +197,21 @@ function backendEnvironment() {
 
 // --- the Flask backend (runtime/backend.js) ----------------------------------
 const backend = createBackendRuntime({
-  app, dialog, clipboard, ctx, isDev, appRoot, resourcesPath: process.resourcesPath,
+  app, ctx, isDev, appRoot, resourcesPath: process.resourcesPath,
   environment: backendEnvironment,
-  secrets: [backendToken, uiApprovalKey],
   // The backend died while the app runs: every screen would fail or spin, so
   // the window shows one "backend stopped" screen instead.
   onExit: (exit) => {
+    void backendStartup.recordExit();
     if (ctx.mainWindow && !ctx.mainWindow.isDestroyed())
       ctx.mainWindow.webContents.send('backend:exited', exit);
   },
+});
+
+// What the player sees while it starts, or when it cannot (runtime/backend-startup.js).
+const backendStartup = createBackendStartup({
+  app, backend, clipboard, shell, ctx, secrets: [backendToken, uiApprovalKey],
+  createWindow: ({ onAction }) => createStartupWindow({ BrowserWindow, ipcMain, dialog, iconPath, onAction }),
 });
 
 // --- in-app updater (updates/) -----------------------------------------------
@@ -253,7 +261,7 @@ ipcMain.on('renderer:secrets', (event) => {
   }
   event.returnValue = { backendToken, uiApprovalKey, playEnabled: backendEnvironment().NUCLEUS_PLAY !== '0' };
 });
-registerSystemIpc({ handleTrustedIpc, app, backend, clipboard, nativeImage, ClipboardItem, appRoot });
+registerSystemIpc({ handleTrustedIpc, app, backend, backendStartup, clipboard, nativeImage, ClipboardItem, appRoot });
 registerFileIpc({ handleTrustedIpc, dialog, shell, ctx, links });
 registerWindowIpc({ handleTrustedIpc, app, ctx });
 registerUpdateIpc({ handleTrustedIpc, app, ctx, updater, updateMonitor });
@@ -286,32 +294,25 @@ app.whenReady().then(async () => {
   // Claim nucleus:// on Linux; not awaited (protocol/nucleus-protocol.js).
   protocol.registerLinuxHandler();
 
-  // Start Flask backend and wait for port
-  try {
-    await backend.start();
-    console.log(`[Electron] Backend ready on port ${ctx.backendPort}`);
-    // Where `--mcp` relays (the user's own AI) find this backend; removed on quit.
-    try {
-      mcpDiscovery.writeDiscovery(mcpDiscovery.discoveryPath(app.getPath('userData')),
-        { port: ctx.backendPort, token: backendToken, pid: process.pid });
-    } catch (error) {
-      console.error('[Electron] Could not write the MCP discovery file:', error.message);
-    }
-  } catch (err) {
-    // A guessed port gives every screen a misleading network error and can
-    // point at an unrelated process. Show the actual startup failure instead.
-    await backend.discardFailedStart(err);
+  // Start Flask backend and wait for port. A guessed port would give every screen a
+  // misleading network error, so the window opens only once the backend answers.
+  if (!(await backendStartup.run())) {
     storageHost.closeProgress();
     storageStartup = false;
-    try {
-      await backend.showStartupFailure(err);
-    } finally {
-      app.quit();
-    }
+    app.quit();
     return;
+  }
+  console.log(`[Electron] Backend ready on port ${ctx.backendPort}`);
+  // Where `--mcp` relays (the user's own AI) find this backend; removed on quit.
+  try {
+    mcpDiscovery.writeDiscovery(mcpDiscovery.discoveryPath(app.getPath('userData')),
+      { port: ctx.backendPort, token: backendToken, pid: process.pid });
+  } catch (error) {
+    console.error('[Electron] Could not write the MCP discovery file:', error.message);
   }
 
   await windowShell.createWindow();
+  backendStartup.close();
   storageHost.closeProgress();
   storageStartup = false;
   if (macPlayBlock && app.runningUnderARM64Translation) {

@@ -59,6 +59,8 @@ if IS_WINDOWS:
     ]
     _k32.CloseHandle.restype = wt.BOOL
     _k32.CloseHandle.argtypes = [wt.HANDLE]
+    _k32.SetNamedPipeHandleState.restype = wt.BOOL
+    _k32.SetNamedPipeHandleState.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD), wt.LPVOID, wt.LPVOID]
     _k32.WaitNamedPipeW.restype = wt.BOOL
     _k32.WaitNamedPipeW.argtypes = [wt.LPCWSTR, wt.DWORD]
 else:
@@ -140,6 +142,15 @@ def pipe_open(port=1):
         return None
 
 
+def pipe_problem():
+    """Why the last pipe_open got nothing, for a log."""
+    if not IS_WINDOWS:
+        return "no reader on the FIFO"
+    error = ctypes.get_last_error()
+    return {ERROR_FILE_NOT_FOUND: "there is no such pipe (another Dolphin may have held its name as this one started)",
+            ERROR_PIPE_BUSY: "another program is connected to it"}.get(error, f"Windows error {error}")
+
+
 def pipe_close(handle):
     """Close a handle/fd returned by pipe_open (platform-appropriate)."""
     if handle is None:
@@ -148,6 +159,28 @@ def pipe_close(handle):
         _k32.CloseHandle(handle)
     else:
         os.close(handle)
+
+
+def never_block(handle):
+    """Make writes to a pipe_open handle return at once. By default a write to a
+    Dolphin that no longer reads its pipe waits for it, with no time limit.
+    (Linux opens its FIFOs that way already.)"""
+    if IS_WINDOWS:
+        mode = wt.DWORD(1)                       # PIPE_NOWAIT, reading by the byte
+        _k32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None)
+
+
+def write_handle(handle, data):
+    """Write bytes to a handle/fd from pipe_open. False: the pipe is gone."""
+    if IS_WINDOWS:
+        written = wt.DWORD(0)
+        buf = ctypes.create_string_buffer(data, len(data))
+        return bool(_k32.WriteFile(handle, buf, len(data), ctypes.byref(written), None))
+    try:
+        os.write(handle, data)
+        return True
+    except OSError:
+        return False
 
 
 def pipe_open_wait(port=1, timeout=12.0, alive=None, poll=0.12):
@@ -226,18 +259,7 @@ class Pipe:
         self._h = h
 
     def _write(self, data):
-        if IS_WINDOWS:
-            import ctypes
-            import ctypes.wintypes as wt
-            written = wt.DWORD(0)
-            buf = ctypes.create_string_buffer(data, len(data))
-            ok = _k32.WriteFile(self._h, buf, len(data), ctypes.byref(written), None)
-            return bool(ok)
-        try:
-            os.write(self._h, data)
-            return True
-        except OSError:
-            return False
+        return write_handle(self._h, data)
 
     def frame(self, lines):
         """Write one input frame to the persistent connection (reconnect if the

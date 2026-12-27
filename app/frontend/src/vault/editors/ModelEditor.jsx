@@ -16,6 +16,7 @@ export default function ModelEditor(props) {
 function ModelSession({ character, skinId, member, onMember, onPaint, onClose, onRefresh, canReview }) {
   const [base, setBase] = useState(null)
   const [selected, select] = useState(0)
+  const [together, setTogether] = useState(false)
   const [highlight, setHighlight] = useState(true)
   const [donor, setDonor] = useState(null)
   const [edits, setEdits] = useState({})
@@ -31,8 +32,10 @@ function ModelSession({ character, skinId, member, onMember, onPaint, onClose, o
   const mainParts = base?.parts.filter(p => p.positions.length && p.variant !== 'low-poly') || []
   const linked = new Set(mainParts.flatMap(p => p.copies || []))
   const separate = base?.parts.filter(p => p.positions.length && p.variant === 'low-poly' && !linked.has(p.index)) || []
-  const match = donor?.parts[selected]
-  const canSwap = match?.positions.length && match.name === current?.name && donor.parts.length === base.parts.length
+  const sharing = base?.parts.filter(p => p.positions.length && !linked.has(p.index) && p.texture === current.texture && p.texture != null) || []
+  const group = together && sharing.length > 1 ? sharing.map(p => p.index) : [selected]
+  const matches = i => donor?.parts[i]?.positions.length && donor.parts[i].name === base.parts[i].name && donor.parts.length === base.parts.length
+  const canSwap = group.every(matches)
 
   useEffect(() => {
     let current = true
@@ -56,9 +59,11 @@ function ModelSession({ character, skinId, member, onMember, onPaint, onClose, o
   function change(patch) {
     setSaved(null)
     setError('')
-    const next = { ...edits, [selected]: { ...edit, ...patch, index: selected } }
-    const value = next[selected]
-    if (!value.hidden && !value.swap && value.scale === 1 && !value.move.some(Boolean)) delete next[selected]
+    const next = { ...edits }
+    for (const index of group) {
+      const value = next[index] = { ...original, ...edits[index], ...patch, index }
+      if (!value.hidden && !value.swap && value.scale === 1 && !value.move.some(Boolean)) delete next[index]
+    }
     setEdits(next)
   }
 
@@ -89,7 +94,7 @@ function ModelSession({ character, skinId, member, onMember, onPaint, onClose, o
   }
 
   const partButton = p => <button key={p.index} id={'model-part-' + p.index}
-    aria-pressed={selected === p.index} title={p.name} onClick={() => select(p.index)}>
+    aria-pressed={group.includes(p.index)} title={p.name} onClick={() => select(p.index)}>
     {base.images[p.image] && <img src={'data:image/png;base64,' + base.images[p.image]} alt="" />}
     <div>{p.label} · {p.index}
       <small>{p.variant || (p.copies ? 'Linked low detail' : p.positions.length / 9 + ' faces')}</small>
@@ -132,14 +137,15 @@ function ModelSession({ character, skinId, member, onMember, onPaint, onClose, o
           </details>}
         </div>
       </aside>
-      <ModelPreview {...{ base, donor, selected, edits, highlight }} onSelect={select} />
+      <ModelPreview {...{ base, donor, selected, edits, highlighted: highlight ? group : [] }} onSelect={select} />
       <aside>
-        <h2>{current.label} · {selected}<button onClick={() => change(original)} disabled={!edits[selected] || !!busy}>Reset</button></h2>
+        <h2>{current.label} · {selected}<button onClick={() => change(original)} disabled={!group.some(i => edits[i]) || !!busy}>Reset</button></h2>
         {current.copies && <small>Low detail {current.copies.join(', ')} follows this part.</small>}
         {current.variant && <p>This {current.variant} part appears here while selected.</p>}
         {!base.visibilityKnown && <p>Visibility data missing. Alternate parts may overlap.</p>}
         <fieldset disabled={!!busy}>
           <label><input type="checkbox" checked={highlight} onChange={e => setHighlight(e.target.checked)} /> Highlight selection</label>
+          {sharing.length > 1 && <label><input type="checkbox" checked={together} onChange={e => setTogether(e.target.checked)} /> Edit all {sharing.length} parts with this texture</label>}
           <label><input type="checkbox" checked={edit.hidden} onChange={e => change({ hidden: e.target.checked })} /> Hide part</label>
           <h3>Transform</h3>
           {['Scale', 'X', 'Y', 'Z'].map((label, i) => {
@@ -160,7 +166,7 @@ function ModelSession({ character, skinId, member, onMember, onPaint, onClose, o
             onChange={e => change({ swap: e.target.checked })} /> Use matching part</label>
           <small>{donor && !canSwap ? 'This skin has a different part layout.' : hasSwap
             ? 'Undo all swaps to choose a different skin.'
-            : 'Swaps copy the shape, texture and bone weights. Some textures are shared.'}</small>
+            : 'Swaps copy the shape, texture and bone weights. Other parts keep their texture.'}</small>
           <h3>New Vault skin</h3>
           <input aria-label="New skin name" value={name} maxLength={64} onChange={e => { setName(e.target.value); setSaved(null) }} />
           <button className="skin-creator-save model-save" disabled={!dirty || !name.trim()} onClick={save}>Save as new skin</button>

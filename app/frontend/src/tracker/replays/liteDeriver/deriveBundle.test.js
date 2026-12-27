@@ -252,17 +252,15 @@ test('teams, all ports, unknown stage, and empty timelines remain usable', () =>
   assert.equal(windowBundle(e, 0, 100), e)
 })
 
-test('derive clamps index bounds and rejects pre-2.0 with the public SlpError', () => {
+test('derive clamps index bounds', () => {
   const p = parsed(6)
   assert.equal(deriveBundle(p, { lo: -50, hi: 90 }).meta.n, 6)
   assert.equal(deriveBundle(p, { lo: 50, hi: -90 }).meta.n, 1)
-  p.version = [1, 9, 9]
-  assert.throws(() => deriveBundle(p), e => e instanceof SlpError && e.message === 'unsupported: pre-2.0')
 })
 
 // Minimal fabricated Slippi bytes exercise the public composition API without
 // borrowing replay data or sharing the parser's fixture implementation.
-function syntheticBytes(version = [2, 0, 0]) {
+function syntheticBytes(version = [2, 0, 0], states = [14, 14, 14, 14], ys = [0, 0, 0, 0]) {
   const sizes = [[0x36, 0x140], [0x38, 51]], chunks = []
   const table = new Uint8Array(8)
   table.set([0x35, 7, 0x36, 1, 0x40, 0x38, 0, 51]); chunks.push(table)
@@ -277,7 +275,8 @@ function syntheticBytes(version = [2, 0, 0]) {
   for (let frame = -123; frame <= -120; frame++) for (let port = 0; port < 2; port++) {
     const post = new Uint8Array(sizes[1][1] + 1), v = new DataView(post.buffer)
     post[0] = 0x38; v.setInt32(1, frame); post[5] = port; post[7] = 1
-    v.setUint16(8, 14); v.setFloat32(0xA, frame + port * 0.125); v.setFloat32(0x12, 1)
+    v.setUint16(8, states[frame + 123]); v.setFloat32(0xA, frame + port * 0.125)
+    v.setFloat32(0xE, ys[frame + 123]); v.setFloat32(0x12, 1)
     chunks.push(post)
   }
   const rawSize = chunks.reduce((n, c) => n + c.length, 0)
@@ -298,7 +297,22 @@ test('public API composes bytes to whole games and true-frame clips', () => {
   assert.deepEqual(b.frames.x, [[-122, -121], [-121.875, -120.875]])
   assert.deepEqual(deriveFromSlp(bytes, { start: -121, pad: 0 }).frames.x[0], [-121, -120])
   assert.deepEqual(deriveFromSlp(bytes, { end: -122, pad: 0 }).frames.x[0], [-123, -122])
-  assert.throws(() => deriveFromSlp(syntheticBytes([1, 9, 0])), SlpError)
+  assert.throws(() => deriveFromSlp(new Uint8Array(40)), SlpError)
+})
+
+test('a replay from before 2.0 plays, with airborne read off the action state', () => {
+  const air = (...args) => deriveFromSlp(syntheticBytes([1, 7, 1], ...args)).frames.air[0]
+  const b = deriveFromSlp(syntheticBytes([1, 7, 1]))
+  assert.equal(b.meta.slp_version, '1.7.1'); assert.equal(b.meta.n, 4)
+  assert.deepEqual(b.frames.x, deriveFromSlp(syntheticBytes()).frames.x)
+  assert.deepEqual(b.frames.air, [[0, 0, 0, 0], [0, 0, 0, 0]])
+  // jumpsquat, jump, aerial, its landing
+  assert.deepEqual(air([24, 25, 65, 70]), [0, 1, 1, 0])
+  assert.deepEqual(deriveFromSlp(syntheticBytes([1, 7, 1], [24, 25, 65, 70])).frames.cat[0], [0, 1, 2, 2])
+  // a character's own move: on the ground until its height changes
+  assert.deepEqual(air([14, 341, 341, 341], [0, 0, 3, 3]), [0, 0, 1, 1])
+  // 2.0 and later record it, so nothing is inferred
+  assert.deepEqual(deriveFromSlp(syntheticBytes([2, 0, 0], [25, 25, 25, 25])).frames.air[0], [0, 0, 0, 0])
 })
 
 test('windowBundle slices the additive item channels with the item track', () => {

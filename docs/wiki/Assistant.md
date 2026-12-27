@@ -452,7 +452,8 @@ OpenCode's free models are an option.
 
 Your AI can also read your Tracker: your record by character, matchup, stage, opponent and month, your games,
 one game in full, your combos and your deep stats (neutral, punish and defence), and the same analyses the
-Tracker's coach runs. These only read your own replays on this computer and send nothing anywhere. It can build
+Tracker's coach runs, which count the offline games you marked yourself in. These only read your own replays on this computer and send nothing anywhere. Randall and
+your AI can also mark which player you were in many offline games at once ([Replays](Replays.md)). It can build
 Combo Video projects too: add combos, taunts and other moments or any stretch of a game, trim and reorder
 clips to the beat of a song, set each clip's camera, pick skins and a song file from your computer, and set
 transitions between clips, from cuts and fades to wipes, slides and transitions it writes itself.

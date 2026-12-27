@@ -11,6 +11,7 @@ import { useCostumeSkinDnd } from '../hooks/useCostumeSkinDnd'
 import { useClickOutside } from '../../shared/hooks/useClickOutside'
 import EditModal from '../EditModal'
 import CspManagerModal from '../CspManagerModal'
+import ExportPicture from '../lib/ExportPicture'
 import PoseManagerModal from './poses/PoseManagerModal'
 import SoundBankModal from '../sounds/SoundBankModal'
 import EmbeddedModelViewer from '../../shared/viewer/EmbeddedModelViewer'
@@ -501,7 +502,7 @@ export default function CustomCharacterDetailView({
     },
     smallBanner && {
       label: 'Small Banner',
-      content: (
+      content: (<>
         <span
           className="char-info-banner"
           onMouseEnter={playHoverSound}
@@ -513,7 +514,9 @@ export default function CustomCharacterDetailView({
             alt="small banner"
           />
         </span>
-      )
+        <ExportPicture src={backendMediaUrl(smallBanner.url, assetBust || undefined)} what="banner"
+          parts={[character.name, 'small_banner']} className="series-change-btn" />
+      </>)
     },
   ].filter(Boolean) : []
 

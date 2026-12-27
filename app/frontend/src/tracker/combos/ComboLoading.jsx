@@ -1,4 +1,5 @@
 import ComboLibraryStatus from './ComboLibraryStatus'
+import { DEFAULT_SORT, SORTS } from './comboSorts'
 import './CombosPage.css'
 import '../../shared/ui/IconSelect.css'
 import '../../shared/ui/FilterSelect.css'
@@ -27,9 +28,9 @@ export default function ComboLoading() {
       <form className="combos-opponent-search"><input placeholder="Opponent name or code…" disabled /></form>
       <div className="combos-sort" role="group" aria-label="Sort combos by">
         <span className="combos-sort-label">Sort:</span>
-        {['Recent', 'Damage', 'Moves', 'Start %', 'Length'].map((label, i) =>
-          <button key={label} className={`combos-sort-btn${i === 0 ? ' active' : ''}`} disabled>
-            {label}{i === 0 && <span className="combos-sort-arrow">↓</span>}
+        {SORTS.map(({ value, label }) =>
+          <button key={value} className={`combos-sort-btn${value === DEFAULT_SORT ? ' active' : ''}`} disabled>
+            {label}{value === DEFAULT_SORT && <span className="combos-sort-arrow">↓</span>}
           </button>)}
       </div>
       <span className="combos-count">Loading combos…</span>

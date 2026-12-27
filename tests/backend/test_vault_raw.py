@@ -13,11 +13,16 @@ import uuid
 import pytest
 
 from tracker.cloud import vault_raw, vault_sync
-from tracker.store import indexer, slp_meta
+from tracker.store import indexer, slp_meta, slpz
+
+
+SHIPPED_CODEC = vault_raw.RAW_CODEC
 
 
 @pytest.fixture
-def conn(tmp_path):
+def conn(tmp_path, monkeypatch):
+    # The gzip path, whichever way the shipped switch stands.
+    monkeypatch.setattr(vault_raw, "RAW_CODEC", vault_raw.GZ_CODEC)
     # pytest can reuse a successful parametrized case's temp-directory name;
     # schema initialization is deliberately memoized by database path.
     db = sqlite3.connect(tmp_path / f"index-{uuid.uuid4().hex}.db")
@@ -140,6 +145,66 @@ def test_raw_ledger_is_codec_specific_and_independent_of_frames(conn, tmp_path):
     assert {r[0] for r in conn.execute("SELECT codec FROM vault_raw")} == {"gz1"}
     conn.execute("DELETE FROM games WHERE id = 1")
     assert _ledger(conn) == {2, 3}
+
+
+def test_games_stored_either_way_are_done_whatever_new_uploads_are_written_as(conn, tmp_path, monkeypatch):
+    """Turning .slpz uploads on (or off again) must not upload a library again."""
+    for gid in (1, 2, 3):
+        _add(conn, tmp_path, gid)
+        conn.executemany("INSERT INTO game_players(game_id, port, type) VALUES(?,?,0)", [(gid, 0), (gid, 1)])
+    conn.execute("INSERT INTO vault_raw VALUES(1,'h1','gz1',1,'now')")
+    conn.execute("INSERT INTO vault_raw VALUES(2,'h2','slpz0',1,'now')")
+    for codec in ("gz1", "slpz0"):
+        monkeypatch.setattr(vault_raw, "RAW_CODEC", codec)
+        assert _ids(vault_raw.plan_raw(conn)) == [3]
+        assert [r["game_id"] for r in vault_raw.plan_conversions(conn)] == [2, 1]
+        assert vault_sync.status(conn)["pushed"] == 2
+
+
+def test_new_uploads_are_gzip_until_slpz_is_turned_on():
+    """RAW_CODEC is the switch. Change this line with it, once the live phone
+    site, share pages and vault-sync take .slpz (docs/dev/raw-slp-vault.md)."""
+    assert SHIPPED_CODEC == vault_raw.GZ_CODEC
+
+
+def test_slpz_uploads_name_each_bodys_own_codec(conn, tmp_path, monkeypatch):
+    whole = _slp(marker=1) + b"footer"
+    events = bytes((0x35, 7, 0x36, 1, 0x40, 0x3C, 0, 8)) + whole[20:15 + 5 + 0x141] + b"\x3c12345678" * 40
+    whole = slp_meta.HEADER + struct.pack(">i", len(events)) + events + b"footer"
+    cut_off = slp_meta.HEADER + bytes(4) + events
+    monkeypatch.setattr(vault_raw, "SLPZ_ALWAYS_WINS", 0)
+    monkeypatch.setattr(vault_raw, "parse_slp", lambda _path: {"players": [{}, {}]})
+    _add(conn, tmp_path, 1, body=whole)
+    _add(conn, tmp_path, 2, body=cut_off)   # the format has no room for an unfinished recording
+    puts, committed = {}, []
+
+    def mint(items):
+        assert {r["game_id"]: r["codec"] for r in items} == {1: "slpz0", 2: "gz1"}
+        return {r["content_hash"]: r["content_hash"] for r in items}
+
+    result = _push(conn, mint_urls=mint, put=puts.__setitem__, codec="slpz0",
+                   commit=lambda items: committed.extend(items) or [r["content_hash"] for r in items])
+    assert result["pushed"] == 2 and not result["failed"]
+    ids = {gid: hashlib.sha256(body).hexdigest() for gid, body in ((1, whole), (2, cut_off))}
+    assert slpz.unpack(puts[ids[1]]) == whole and gzip.decompress(puts[ids[2]]) == cut_off
+    assert {(r["content_hash"], r["codec"], r["bytes"]) for r in committed} == {
+        (ids[1], "slpz0", len(puts[ids[1]])), (ids[2], "gz1", len(puts[ids[2]]))}
+    assert {r[0]: (r[1], r[2]) for r in conn.execute("SELECT game_id, content_hash, codec FROM vault_raw")} == {
+        1: (ids[1], "slpz0"), 2: (ids[2], "gz1")}
+    assert vault_raw.plan_raw(conn) == []
+
+
+@pytest.mark.parametrize("size, packed_extra, codec", [
+    (1000, -1, "slpz0"), (1000, 0, "gz1"), (1000, 1, "gz1"),
+    (vault_raw.SLPZ_ALWAYS_WINS, 1, "slpz0"),   # long games are not compressed twice
+])
+def test_a_short_game_is_stored_whichever_way_is_smaller(tmp_path, monkeypatch, size, packed_extra, codec):
+    path = tmp_path / "g.slp"
+    path.write_bytes(os.urandom(size))
+    gzipped = vault_raw.compress_slp(path)
+    packed = bytes(len(gzipped) + packed_extra)
+    monkeypatch.setattr(vault_raw, "pack", lambda _data: packed)
+    assert vault_raw.encode_slp(path, "slpz0") == (codec, packed if codec == "slpz0" else gzipped)
 
 
 def test_compress_slp_is_gzip6_deterministic_without_name_or_timestamp(tmp_path):

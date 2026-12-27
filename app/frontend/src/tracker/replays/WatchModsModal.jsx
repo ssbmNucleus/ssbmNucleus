@@ -254,7 +254,7 @@ export default function WatchModsModal({ game, clip, onClose }) {
                 onClick={() => api.post('/api/nucleome/replays/reveal',
                   { path: game.path }).catch(() => {})}
               >
-                Show .slp in folder
+                Show replay in folder
               </button>
             </div>
             <p className="watchmods-eta">

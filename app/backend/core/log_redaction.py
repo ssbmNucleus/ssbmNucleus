@@ -4,7 +4,7 @@ Log redaction for anything that leaves the machine.
 Text logs get this pass before they go out (the user-facing logs zip, the
 in-app bug report and Randall's "Report this chat" bundle): the OS username
 in absolute paths, and anything token-shaped. Path *structure* survives so
-logs stay debuggable. Pure: no Flask, no IO.
+logs stay debuggable. No Flask and no IO, except what a ``private_folders`` source reads.
 
 Secrets in a URL's query string are blanked earlier, as every log line is
 written (``SecretQueryFilter`` on app.py's handlers): the 0.9.0 smoke test
@@ -85,9 +85,39 @@ _TOKEN_RES = (
 )
 
 
+#: Functions that return folders whose location is private (play/shelf.py: the projects behind the
+#: Unlocked games). redact_log_text writes PRIVATE_FOLDER in their place and keeps the path below them.
+private_folders = []
+PRIVATE_FOLDER = '<project folder>'
+
+
+def _mask_private_folders(text):
+    folders = {folder for source in private_folders for folder in source()}
+    for folder in sorted(folders, key=len, reverse=True):     # one inside another goes first
+        parts = re.split(r'[\\/]+', folder.rstrip('\\/'))
+        if len(parts) > 1:      # never a whole drive
+            # Tool output in the log is JSON, which may write any of these characters as \uXXXX.
+            pattern = r'[\\/]+'.join(''.join(
+                c if c.isascii() and c.isalnum() else rf'(?:{re.escape(c)}|\\+u{ord(c):04x})' for c in part) for part in parts)
+            text = re.sub(rf'{pattern}(?=$|[\\/\s"\'<>|,;)\]}}])', lambda _: PRIVATE_FOLDER, text, flags=re.IGNORECASE)
+    return text
+
+
+def redact_log_values(value):
+    """redact_log_text on every string of a JSON-shaped value."""
+    if isinstance(value, str):
+        return redact_log_text(value)
+    if isinstance(value, list):
+        return [redact_log_values(item) for item in value]
+    if isinstance(value, dict):
+        return {key: redact_log_values(item) for key, item in value.items()}
+    return value
+
+
 def redact_log_text(text: str) -> str:
     """Mask the OS username in absolute paths and blank token-shaped values.
     Path *structure* survives (`C:/Users/<user>/...`) so logs stay debuggable."""
+    text = _mask_private_folders(text)
     home = Path.home()
     text = redact_home_paths(text, home)
     # The username also leaks outside home paths (pytest-of-<user>, tool temp

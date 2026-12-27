@@ -54,7 +54,11 @@ explicitly instead of turning a missing observation into a PASS.
   automation pipe on port 4, and route the solo fighter to pad 0 for manual play.
   They do not detect controllers or select another port.
 - **Closed-loop control via RAM feedback**: menu navigation reads the live
-  scene state from emulated RAM rather than relying on blind timing.
+  scene state from emulated RAM rather than relying on blind timing. A start
+  presses no button and has no fixed sleep; Dolphin's speed limit is off while
+  the harness waits and on again when a caller has the game (`speed.py`,
+  [the harness README](../../app/backend/shared/ingame/README.md#a-start-presses-nothing-and-sleeps-for-nothing)).
+  The old button route is the fallback, and the log names it.
 - **Never goes online**: `nav.py` only succeeds when it confirms the offline
   VS character select screen, and hard-aborts (holding B to back out) if it
   ever detects the online CSS scene (major `0x08`). The harness can never
@@ -72,7 +76,8 @@ explicitly instead of turning a missing observation into a PASS.
 | `interactive.py` | Manual preview selection and port-1 handoff; cancellation-aware setup and a persistent offline session until Stop or process exit |
 | `boot.py` | Locate Slippi Dolphin, create the throwaway User dir, launch the ISO. Also exposes `launch_real()` for playing builds in the user's real Slippi (used by bundles/xdelta "Play" endpoints) |
 | `boot_errors.py` | Read known graphics-failure dialogs from the retained live Dolphin process, with bounded Win32 control reads; never dismiss or modify dialogs |
-| `nav.py` | Drive the post-boot menus to the offline VS CSS by scene-state feedback; abort on the online scene |
+| `nav.py` | From the post-boot menu to the offline VS CSS by scene-state feedback, without a button, or through the menus if that fails; abort on the online scene |
+| `speed.py` | Dolphin's speed limit, off only inside the harness's own waits |
 | `melee_mem.py` | Read live emulated GameCube RAM (finds the MEM1 region tagged `GALE01` in the Dolphin process, like Dolphin Memory Engine) |
 | `melee_pipe.py` | Send controller input over Dolphin's named pipe (one persistent connection, libmelee-style) |
 | `melee_css.py` / `char_select.py` | Closed-loop character select (cursor driven by RAM position feedback; grid data in `grid.json`) |

@@ -4,6 +4,14 @@ export function isOffline(players) {
   return players.length > 0 && players.every((p) => !p.code?.trim())
 }
 
+// Practice is a game with a CPU in it, or with fewer than two people playing
+// (Training, Target Test, Home-Run Contest). The desktop's list applies the
+// same rule in SQL (PRACTICE_GAME_IDS, backend/tracker/store/indexer.py).
+export function isPractice(players) {
+  return players.length > 0
+    && (players.some((p) => p.type === 1) || players.filter((p) => !p.type).length < 2)
+}
+
 export function portName(player) {
   return `P${player.port} ${charName(player.character)}${player.type === 1 ? ' (CPU)' : ''}`
 }

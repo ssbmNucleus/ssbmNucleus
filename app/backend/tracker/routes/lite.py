@@ -14,6 +14,8 @@ from flask import Response, jsonify, request, send_file
 from tracker.routes.nucleome import NUCLEOME_ENABLED, nucleome_bp
 from tracker.store import indexer
 from tracker.store.games import _game_row
+from tracker.store.slp_meta import SlpParseError
+from tracker.store.slpz import playable
 from tracker.video.clip_refs import _recover_clip_window
 
 logger = logging.getLogger(__name__)
@@ -60,10 +62,12 @@ def lite_slp(game_id):
     finally:
         conn.close()
     try:
-        response = send_file(path, mimetype="application/octet-stream",
+        response = send_file(playable(path), mimetype="application/octet-stream",
                              download_name=f"replay-{game_id}.slp", conditional=True)
     except FileNotFoundError:  # removed between the index lookup and opening
         return jsonify({"error": "game not found"}), 404
+    except SlpParseError:      # a .slpz damaged since it was indexed
+        return jsonify({"error": "could not read this replay"}), 422
     response.cache_control.private = True
     return response
 

@@ -239,6 +239,22 @@ def test_tracker_combos_both_roles_and_filters(client):
     assert payload(call(client, 'tracker_combos', {'kills_only': True, 'min_damage': 70}))['total'] == 0
 
 
+def test_tracker_combos_best_sort(client):
+    """sort best is in the tool's enum and orders by the Combos tab's highlight score, with its reasons."""
+    from tracker.combos import combo_index
+    tool = next(t for t in rpc(client, 'tools/list')['result']['tools'] if t['name'] == 'tracker_combos')
+    assert tool['inputSchema']['properties']['sort']['enum'][-1] == 'best'
+    assert 'best' in tool['description']
+    unranked = payload(call(client, 'tracker_combos', {'sort': 'best'}))
+    assert 'not ranked yet' in unranked['note'] and 'score' not in unranked['combos'][0]
+    assert jobs.run_inline(combo_index.RANK_KIND, combo_index._rank)['status'] == 'done'
+    best = payload(call(client, 'tracker_combos', {'sort': 'best'}))
+    assert [c['combo_id'] for c in best['combos']] == [11, 12] and 'note' not in best
+    top = best['combos'][0]
+    assert top['score'] > best['combos'][1]['score']
+    assert top['why'].startswith('kill at 78%, 5 different moves')
+
+
 def test_tracker_deep_stats_says_what_is_mined(client):
     answer = payload(call(client, 'tracker_deep_stats', {'character': 'Fox'}))
     assert answer['mined'] is False and answer['coverage']['total'] == 2 and 'Stats tab' in answer['note']

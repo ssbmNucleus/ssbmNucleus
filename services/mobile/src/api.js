@@ -9,7 +9,7 @@ import {
   cacheForGeneration, cacheValueForGeneration, fetchAccountPages,
   generationFor, replaceToken, tokenFor,
 } from './account-generation'
-import { deriveClip } from './derive-worker'
+import { deriveStored, isSlpz } from './derive-worker'
 
 // build.py pins immutable stage assets alongside the replay runtime. Resolve
 // relative to the page's asset base (also used by public /replay/ pages).
@@ -241,6 +241,16 @@ async function gunzipJson(resp) {
   return JSON.parse(text)
 }
 
+/** A stored game's bytes for shareBundle / deriveSlpBytes: gunzipped, or a .slpz
+ * as it came (the derive worker unpacks it). Which one it is shows in the bytes,
+ * so no server has to say, and games stored either way play forever. */
+export async function storedBytes(resp) {
+  const bytes = new Uint8Array(await resp.arrayBuffer())
+  if (isSlpz(bytes)) return bytes
+  const ds = new DecompressionStream('gzip')
+  return new Uint8Array(await new Response(new Response(bytes).body.pipeThrough(ds)).arrayBuffer())
+}
+
 // The build substitutes the content-hashed, same-directory worker filename.
 const DERIVE_WORKER_URL = typeof __DERIVE_WORKER_URL__ === 'string'
   ? __DERIVE_WORKER_URL__ : './derive-worker.js'
@@ -273,11 +283,11 @@ async function deriveRaw(bytes) {
     })
   } catch {
     // Workers can be disabled or blocked by a stale cache/CSP on a phone.
-    return deriveClip(bytes)
+    return deriveStored(bytes)
   }
 }
 
-/** Whole-game derive of raw .slp bytes, off the UI thread when it can be.
+/** Whole-game derive of a .slp's or .slpz's bytes, off the UI thread when it can be.
  * The phone's vault and the public /replay/ page both play through this. */
 export async function deriveSlpBytes(bytes) {
   const result = await deriveRaw(bytes)
@@ -290,12 +300,12 @@ export async function deriveSlpBytes(bytes) {
 const SLP_MAGIC = [0x7b, 0x55, 0x03, 0x72, 0x61, 0x77]
 export const isSlp = (bytes) => SLP_MAGIC.every((b, i) => bytes[i] === b)
 
-/** A public share's game as a playable bundle, from its decompressed bytes.
- * A raw .slp is worked out with the same code the vault uses, so a link plays
+/** A public share's game as a playable bundle, from its storedBytes.
+ * A raw replay is worked out with the same code the vault uses, so a link plays
  * with whatever the viewer can do today. Its combos stay ROW-basis, so the row
  * map rides along in meta exactly as share-viewer's snapshotComboFrame reads it. */
 export async function shareBundle(bytes) {
-  if (!isSlp(bytes)) {
+  if (!isSlp(bytes) && !isSlpz(bytes)) {
     const raw = JSON.parse(new TextDecoder().decode(bytes))
     return raw.bundle || raw
   }
@@ -340,10 +350,7 @@ export function fetchClip(contentHash) {
       try {
         const r = await fetch(paths.slp)
         if (!r.ok) throw new Error(`replay fetch ${r.status}`)
-        const bytes = new Uint8Array(await new Response(
-          r.body.pipeThrough(new DecompressionStream('gzip')),
-        ).arrayBuffer())
-        const result = await deriveSlpBytes(bytes)
+        const result = await deriveSlpBytes(await storedBytes(r))
         return { ...result, source: 'slp' }
       } catch (error) {
         if (!paths.frames) throw error

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import * as scanRefresh from '../replays/scanRefresh.js'
+import * as comboSorts from './comboSorts.js'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -65,6 +66,7 @@ function isolatedComponent(name, dependencies) {
 test('real Combos page first render includes direction, metadata filters and stable status row', () => {
   const Page = isolatedComponent('./CombosPage.jsx', {
     './ComboLibraryStatus': Status,
+    './comboSorts': comboSorts,
     '../../shared/config/config': { BACKEND_URL: 'http://synthetic.invalid' },
     '../../shared/transport/api': { api: { request: () => { throw Error('No requests in server render') } } },
     './comboPageRequest': { createComboPageRequest: () => ({ cancel() {} }) },
@@ -81,6 +83,7 @@ test('real Combos page first render includes direction, metadata filters and sta
   assert.match(html, /Vs: any character/)
   assert.match(html, /Any stage/)
   assert.match(html, /Loading library details/)
+  assert.match(html, /title="Best first: the picks for a combo video[^"]*">Best<\/button>/)
   assert.equal((html.match(/disabled=""/g) || []).length, 7) // Status, two directions, three facets, Play.
 })
 
@@ -98,11 +101,11 @@ test('unshareable combos retain an explicit disabled action, eligible ones keep 
 })
 
 test('lazy module fallback reserves every header control before the page loads', () => {
-  const Loading = isolatedComponent('./ComboLoading.jsx', { './ComboLibraryStatus': Status })
+  const Loading = isolatedComponent('./ComboLoading.jsx', { './ComboLibraryStatus': Status, './comboSorts': comboSorts })
   const html = renderToStaticMarkup(React.createElement(Loading))
   for (const text of ['My combos', 'On me', 'Me: any character', 'Vs: any character',
     'Any stage', '4+ moves', '50%+', 'Any start %', 'Combos &amp; strings', 'Kills only',
-    'Recent', 'Damage', 'Moves', 'Start %', 'Length', 'Play']) assert.ok(html.includes(text), text)
+    'Recent', 'Damage', 'Moves', 'Start %', 'Length', 'Best', 'Play']) assert.ok(html.includes(text), text)
   assert.match(html, /class="combos-library-status"/)
   assert.match(html, /class="combos-filters"/)
   assert.match(html, /aria-busy="true"/)

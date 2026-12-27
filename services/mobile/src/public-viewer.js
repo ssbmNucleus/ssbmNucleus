@@ -14,7 +14,7 @@
 // <base href="/replay/_a/">, which the Worker proxies to the vault's Pages
 // origin. Same-origin by construction, so no CORS anywhere in the path.
 import { mountPlayer, snapshotComboFrame } from './share-viewer'
-import { ensurePacks, fetchCharmaps, hudIcons, ensureClipStageData, shareBundle } from './api'
+import { ensurePacks, fetchCharmaps, hudIcons, ensureClipStageData, shareBundle, storedBytes } from './api'
 import { charName, stageName, formatDuration } from '../../../app/frontend/src/shared/data/meleeNames'
 import { esc, stockSrc } from './ui'
 import { matchCard } from './matchcard'
@@ -31,11 +31,6 @@ const API = CFG.api || '/replay'
 const say = (msg) => {
   const el = document.getElementById('pstatus')
   if (el) el.textContent = msg
-}
-
-async function gunzipBytes(resp) {
-  const ds = new DecompressionStream('gzip')
-  return new Uint8Array(await new Response(resp.body.pipeThrough(ds)).arrayBuffer())
 }
 
 /** "Fox (FOXY#123) vs Marth (ABC#456)" — the matchup, which is what a person
@@ -82,7 +77,7 @@ async function main() {
     say('loading replay…')
     const r = await fetch(`${API}/_b/${CFG.id}`)
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    bundle = await shareBundle(await gunzipBytes(r))
+    bundle = await shareBundle(await storedBytes(r))
   } catch (e) {
     return say(`could not load this replay: ${e.message}`)
   }

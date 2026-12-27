@@ -30,14 +30,14 @@ def _effect_located(message, storage_char):
     return f'{message} — Characters › {storage_char} › Extras' if storage_char else message
 
 
-def _effect_duplicate_response(temp_zip_path, zip_name, effect_type, duplicate_action):
+def _effect_duplicate_response(temp_zip_path, zip_name, effect_type, duplicate_action, *, member=None):
     """The duplicate gate for effects: None to proceed, else a (payload,
     status) that skips or asks."""
     if duplicate_action == 'import_anyway':
         return None
     try:
         with zipfile.ZipFile(temp_zip_path, 'r') as zf:
-            character, effect_type_key, _, _, file_hash = select_effect_payload(zf, zip_name, effect_type)
+            character, effect_type_key, _, _, file_hash = select_effect_payload(zf, zip_name, effect_type, member=member)
     except (zipfile.BadZipFile, KeyError, ValueError):
         return None
     if not file_hash:
@@ -85,6 +85,20 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
     dats = detail.get('dats', [])
     differing = [(d, c) for d in dats for c in d['candidates'] if c['differs']]
     undecided = [(d, c) for d in dats for c in d['candidates'] if c['differs'] is None]
+    # Loose HSDRaw entries carry an index but no fighter. Confirm the
+    # shared file once, keeping each member attached to its own variant.
+    if any(d.get('loose') for d, _ in differing):
+        if selected_group is None:
+            option = {
+                'key': 'effect_group:Fox:loose',
+                'label': 'Import for Fox / Falco',
+                'description': 'Use their shared effect file for loose entries and import the other detected changes.',
+                'hints': {'mod_type': 'effect_group', 'effect_type': 'loose', 'character': 'Fox'},
+            }
+            question = 'Loose effects do not identify the fighter. Are these entries for Fox and Falco?'
+            return _choice_dialog(filename, question, [option], default=option['key'])
+        if selected_group == ('Fox', 'loose'):
+            selected_group = None
     same_kind = {}
     if len(dats) == 1 and dats[0]['target_file'].lower().startswith('pl'):
         for dd, c in differing:
@@ -116,18 +130,23 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
                               default=(group_options or options)[0]['key'])
     for d in dats:
         if not any(c['differs'] for c in d['candidates']):
-            if d['candidates']:
+            if d.get('reason'):
+                errors.append(f"{d['dat']}: {d['reason']}")
+            elif d['candidates']:
                 errors.append(f"{d['dat']}: every editable effect layer matches vanilla, nothing to import")
             else:
                 errors.append(f"{d['dat']}: no effect layer Nucleus can read")
     if not differing:
         return {'success': False, 'type': 'effect', 'error': '; '.join(errors) or 'No effect imported'}, 400
 
-    # One group per (character, unit): the unit's own layers plus its parts.
+    # Keep variants of one target separate. Moves with nested parts from
+    # different targets still share one group, as in a paired Pl/Ef import.
+    targets = [d['target_file'] for d in dats]
     groups = {}
     for d, c in differing:
         primary = part_owner(c['extra_type']) or c['extra_type']
-        group = groups.setdefault((c['character'], primary), {'primary': None, 'parts': []})
+        variant = d.get('member') if targets.count(d['target_file']) > 1 else None
+        group = groups.setdefault((c['character'], primary, variant), {'primary': None, 'parts': []})
         if c['extra_type'] == primary:
             group['primary'] = (d, c)
         else:
@@ -135,14 +154,16 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
 
     # Resolve duplicates for the whole selection before saving any of it.
     duplicates = {}
-    for (character, primary), group in groups.items():
+    for (character, primary, variant), group in groups.items():
         if group['primary'] is not None:
+            if len(dats) > 1:
+                group['selection'] = {'member': group['primary'][0]['member']}
             dup = _effect_duplicate_response(temp_zip_path, _effect_zip_name(filename, character),
-                                             primary, duplicate_action)
+                                             primary, duplicate_action, **group.get("selection", {}))
             if dup is not None:
                 if dup[0].get('type') == 'duplicate_dialog':
                     return dup
-                duplicates[character, primary] = dup[0]
+                duplicates[character, primary, variant] = dup[0]
 
     base_title = custom_title or Path(filename).stem
     multi = len(groups) > 1
@@ -162,16 +183,18 @@ def _import_detected_effects(temp_zip_path, filename, detail, custom_title, dupl
             os.unlink(tmp_path)
         return mods if mods and 'image' not in mods else None
 
-    for (character, primary), group in groups.items():
+    for (character, primary, variant), group in groups.items():
         primary_cfg = get_extra_type(character, primary) or {}
         unit_name = primary_cfg.get('name', primary)
         title = f"{base_title} ({unit_name})" if multi else base_title
         zip_name = _effect_zip_name(filename, character)
         if group['primary'] is not None:
-            if (character, primary) in duplicates:
-                results.append(duplicates[character, primary])
+            if (character, primary, variant) in duplicates:
+                results.append(duplicates[character, primary, variant])
                 continue
-            result = _import_effect_mod(temp_zip_path, zip_name, primary, title)
+            if variant:
+                title += ' - ' + ' - '.join(Path(variant).with_suffix('').parts)
+            result = _import_effect_mod(temp_zip_path, zip_name, primary, title, **group.get('selection', {}))
             if not result or not result.get('success'):
                 errors.append(f"{group['primary'][0]['dat']} as {unit_name}: "
                               f"{(result or {}).get('error', 'import failed')}")

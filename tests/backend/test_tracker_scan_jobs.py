@@ -708,7 +708,8 @@ def test_junctions_are_skipped_before_enumeration(client, tmp_path, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(indexer.os, "scandir", record)
         result = _scan_result(client.post("/api/nucleome/replays/scan"))
-    assert visited == [root]
+    # The scan also clears old unpacked .slpz copies from its own cache folder.
+    assert [path for path in visited if path.name != "slpz_cache"] == [root]
     assert "junction" in result["warning"] and _games().keys() == {str(game)}
     for path in (tmp_path / "Alias", tmp_path / "Alias" / "nested"):
         response = client.post("/api/nucleome/replays/folders", json={"action": "add", "path": str(path)})
@@ -805,7 +806,7 @@ def test_deep_stats_answers_its_job_and_a_busy_start_carries_the_running_record(
     first = client.post("/api/nucleome/deep/start", json={"character": 20})
     assert first.status_code == 200
     job_id = first.get_json()["job_id"]
-    assert jobs.get(job_id)["params"] == {"character": 20}
+    assert jobs.get(job_id)["params"] == {"character": 20, "source": "online"}
     assert deep_stats.active_mining()["id"] == job_id
 
     second = client.post("/api/nucleome/deep/start", json={"character": 2})

@@ -46,6 +46,7 @@
  * 10. The mex copy's `console.warn` for unknown extra types was dropped -- the
  *    vault renders many cards at once and the fallback is intentional.
  */
+import { backendMediaUrl } from '../../shared/config/config'
 import { isImageShineMod, supportsImageMod } from './imageShineMod'
 import { LaserBeamPreview, SideBPreview, UpBPreview, ShinePreview, LaserRingPreview, SwordPreview } from './previews/BespokePreviews'
 import { DualColorPreview } from './previews/DualColorPreview'
@@ -60,6 +61,17 @@ export { LaserBeamPreview, SideBPreview, UpBPreview, ShinePreview, LaserRingPrev
  * ExtraPreview - Renders appropriate preview based on extra type
  */
 export function ExtraPreview({ extraType, modifications, mod, character, compact = false }) {
+  if (mod?.modifications?.effect_slots) {
+    const gradient = mod.modifications.effect_slots.gradient
+    if (gradient) return <ShinePreview modifications={gradient} compact={compact} />
+    const owner = extraType?.owner || character
+    if (mod.screenshot && owner) {
+      const path = mod.screenshot.split('/').map(encodeURIComponent).join('/')
+      return <img src={backendMediaUrl(`/storage/${encodeURIComponent(owner)}/${path}`)}
+        alt={mod.name} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+    }
+    return <ModelPreview extraType={extraType} mod={mod} compact={compact} />
+  }
   // Model types use ModelPreview
   if (extraType?.type === 'model' || mod?.modifications?.sideb_model) {
     return <ModelPreview extraType={extraType} mod={mod} compact={compact} />

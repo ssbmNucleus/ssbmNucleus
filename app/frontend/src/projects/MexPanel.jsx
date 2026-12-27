@@ -26,9 +26,16 @@ import MenuMusicModal from './MenuMusicModal'
 import CodesManagerModal from './codes/CodesManagerModal'
 import { api } from '../shared/transport/api'
 import { setProjectGeneration } from '../shared/transport/projectGeneration'
+import { appAlert } from '../shared/ui/appDialogs'
+import { openProject } from './openProject'
+import { getProjectDisplayName } from './projectCatalog'
 import { orderSavesPending, waitForOrderSaves } from './characters/orderSaves'
 
-const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters = false }) => {
+const CREATE_OVERLAY_CLOSED = { active: false, title: 'Creating Project', status: '', progress: 0 }
+
+// jump: what Unlocked's Games page sent the user here for (App.jsx installJump), or null.
+// { projectPath } is opened at once; { addGame: true } stays until a project is picked or created.
+const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters = false, jump = null, onJumpDone }) => {
   const [mode, setMode] = useState('characters')
   const [mexStatus, setMexStatus] = useState(null)
   const [fighters, setFighters] = useState([])
@@ -41,7 +48,7 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
   const [diagnostics, setDiagnostics] = useState(null)
   const [projectLoaded, setProjectLoaded] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [showIsoBuilder, setShowIsoBuilder] = useState(false)
+  const [showIsoBuilder, setShowIsoBuilder] = useState(false)   // 'unlocked': opened by "Add a game"
   const [showProjectModal, setShowProjectModal] = useState(false)
   const [showBuildModal, setShowBuildModal] = useState(false)
   const [showMenuMusic, setShowMenuMusic] = useState(false)
@@ -57,12 +64,24 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
   const buildRequestRef = useRef(0)
   // Switch/Close wait for costume-order saves; this labels the button meanwhile.
   const [waitingForOrderSave, setWaitingForOrderSave] = useState(false)
-  const [createProjectOverlay, setCreateProjectOverlay] = useState({
-    active: false,
-    title: 'Creating Project',
-    status: '',
-    progress: 0
-  })
+  const [createProjectOverlay, setCreateProjectOverlay] = useState(CREATE_OVERLAY_CLOSED)
+  const headerRef = useRef(null)
+  const exportBusyRef = useRef(false)
+  const jumpRef = useRef(jump)    // read after an await, when the user may have left this page
+  jumpRef.current = jump
+  const addingGame = jump?.addGame === true
+
+  useEffect(() => {
+    if (!jump || loading) return
+    if (exportBusyRef.current || createProjectOverlay.active) {
+      onJumpDone()
+      appAlert('Nucleus is still busy with a project here. Finish or close that first, then try again.', { title: 'Project busy' })
+      return
+    }
+    setShowIsoBuilder(false)
+    if (jump.addGame) setShowProjectModal(projectLoaded)    // with no project open the picker is the page
+    else openFromGame(jump.projectPath)
+  }, [jump, loading])
 
   useEffect(() => {
     fetchMexStatus()
@@ -191,10 +210,36 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
       await waitForOrderSaves()
       setWaitingForOrderSave(false)
     }
-    action()
+    await action()
   }
 
-  const handleProjectOpened = async () => {
+  const focusHeader = () => requestAnimationFrame(() => headerRef.current?.focus())
+
+  // "Edit mods" on a game's card: open its project as the picker does, unless it is the open one.
+  const openFromGame = async (projectPath) => {
+    onJumpDone()
+    setShowProjectModal(false)
+    if (projectPath !== mexStatus?.project?.path) {
+      // These hold the previous project's data.
+      setShowBuildModal(false)
+      setShowMenuMusic(false)
+      setShowCodesManager(false)
+      setCreateProjectOverlay({ active: true, title: 'Opening Project', status: 'Checking the project files...', progress: 40 })
+      try {
+        await afterOrderSaves(async () => {
+          await openProject(projectPath)
+          await handleProjectOpened()
+        })
+      } catch (err) {
+        alert(`Failed to open project: ${err.message}`)
+      } finally {
+        setCreateProjectOverlay(CREATE_OVERLAY_CLOSED)
+      }
+    }
+    focusHeader()
+  }
+
+  const handleProjectOpened = async ({ created = false } = {}) => {
     ++fightersRequestRef.current
     setFightersStatus('loading')
     setFighters([])
@@ -228,6 +273,12 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
     ])
     setRefreshing(false)
     setSelectedFighter(null)
+    if (jumpRef.current?.addGame) {
+      onJumpDone()
+      // A new project has no mods to export yet.
+      if (created) focusHeader()
+      else setShowIsoBuilder('unlocked')
+    }
   }
 
   const handleProjectDeleted = async () => {
@@ -297,7 +348,7 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
             size={116}
             className="import-loader"
             progress={createProjectOverlay.progress}
-            label={`Creating project. ${createProjectOverlay.status || 'Working...'}`}
+            label={`${createProjectOverlay.title}. ${createProjectOverlay.status || 'Working...'}`}
           />
           <h3>{createProjectOverlay.title}</h3>
           <p className="import-status">{createProjectOverlay.status}</p>
@@ -348,21 +399,24 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
           onProjectOpened={handleProjectOpened}
           onProjectDeleted={handleProjectDeleted}
           onCreateProjectOverlayChange={setCreateProjectOverlay}
+          addingGame={addingGame}
         />
         {renderCreateProjectOverlay()}
       </>
     )
   }
 
+  const projectName = getProjectDisplayName(mexStatus?.project || {}) || ''
+
   return (
     <>
       <div className="mex-panel">
-        <div className="mex-header">
+        <div className="mex-header" ref={headerRef} tabIndex={-1} role="group" aria-label={`Project ${projectName}`}>
           <div className="header-left">
             {mexStatus?.connected && (
               <ProjectHeaderInfo
                 buildInfo={buildInfo}
-                projectName={mexStatus.project.path?.split(/[/\\]/).slice(-2, -1)[0] || mexStatus.project.name}
+                projectName={projectName}
                 onOpenBanner={() => setShowBuildModal(true)}
               />
             )}
@@ -467,12 +521,14 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
         {showIsoBuilder && (
           <IsoBuilder
             onClose={() => setShowIsoBuilder(false)}
+            forUnlocked={showIsoBuilder === 'unlocked'}
+            busyRef={exportBusyRef}
             fighters={fighters}
             fightersStatus={fightersStatus}
             onReloadRoster={fetchFighters}
             playEnabled={playEnabled}
             unlockedFighters={unlockedFighters}
-            projectName={mexStatus?.project?.path?.split(/[/\\]/).slice(-2, -1)[0] || 'game'}
+            projectName={projectName || 'game'}
           />
         )}
 
@@ -481,9 +537,14 @@ const MexPanel = ({ active, vaultMetadata, playEnabled = false, unlockedFighters
             active={active}
             showModal={true}
             onClose={() => setShowProjectModal(false)}
+            onCancel={() => {
+              setShowProjectModal(false)
+              if (addingGame) window.dispatchEvent(new CustomEvent('nucleus:open-play'))
+            }}
             onProjectOpened={handleProjectOpened}
             onProjectDeleted={handleProjectDeleted}
             onCreateProjectOverlayChange={setCreateProjectOverlay}
+            addingGame={addingGame}
           />
         )}
 

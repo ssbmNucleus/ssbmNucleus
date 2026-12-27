@@ -3,6 +3,7 @@ import { getExtraTypes } from '../../shared/data/extraTypes'
 import { playSound } from '../../shared/audio/sounds'
 import useExtrasManager from './useExtrasManager'
 import { ExtraTypeCard, ExtraModCard, CreateExtraModCard } from './ExtraCards'
+import SideBEditorModal from './SideBEditorModal'
 import ExtraEditorModals from './ExtraEditorModals'
 import EffectEditorPage, { isPageEditable } from './EffectEditorPage'
 
@@ -48,7 +49,8 @@ export default function ExtrasPageView({
   const extraTypes = getExtraTypes(character)
 
   // The full-page editor replaces the whole view while open.
-  if (selectedType && showEditor && isPageEditable(selectedType)) {
+  const nativeModel = selectedType?.type !== 'model' && !!editingMod?.modifications?.effect_slots
+  if (selectedType && showEditor && !nativeModel && isPageEditable(selectedType)) {
     return (
       <div className="storage-viewer">
         <EffectEditorPage
@@ -92,15 +94,22 @@ export default function ExtrasPageView({
                 onDelete={handleDelete}
               />
             ))}
-            <CreateExtraModCard
-              key={selectedType.id}
-              extraType={selectedType}
-              onCreateNew={handleCreateNew}
-            />
+            {selectedType.format === 'effect_slots' ? (
+              <p>{selectedType.description} Use the Vault Import button.</p>
+            ) : (
+              <CreateExtraModCard
+                key={selectedType.id}
+                extraType={selectedType}
+                onCreateNew={handleCreateNew}
+              />
+            )}
           </div>
         </div>
 
-        {!isPageEditable(selectedType) && (
+        {nativeModel ? (
+          <SideBEditorModal show={showEditor} character={character} extraType={selectedType}
+            editingMod={editingMod} onClose={handleEditorClose} onSave={handleSave} onDelete={handleDelete} />
+        ) : !isPageEditable(selectedType) && (
           <ExtraEditorModals
             selectedType={selectedType}
             character={character}

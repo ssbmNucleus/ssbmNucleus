@@ -52,6 +52,24 @@ VANILLA_CSS_COLOR_ORDER = {
 }
 
 
+# Vanilla team selections are not always the literal red/blue/green costume
+# filenames (Mario, Peach, Luigi, Marth, etc. use different defaults).
+# character -> its (red, blue, green) team costume slots.
+VANILLA_TEAM_SLOTS = {
+    'Mario': (0, 3, 4), 'Fox': (1, 2, 3), 'C. Falcon': (2, 5, 4),
+    'DK': (2, 3, 4), 'Kirby': (3, 2, 4), 'Bowser': (1, 2, 0),
+    'Link': (1, 2, 0), 'Sheik': (1, 2, 3), 'Ness': (0, 2, 3),
+    'Peach': (0, 3, 4), 'Ice Climbers': (3, 0, 1),
+    'Pikachu': (1, 2, 3), 'Samus': (0, 4, 3), 'Yoshi': (1, 2, 0),
+    'Jigglypuff': (1, 2, 3), 'Mewtwo': (1, 2, 3),
+    'Luigi': (3, 2, 0), 'Marth': (1, 0, 2), 'Zelda': (1, 2, 3),
+    'Young Link': (1, 2, 0), 'Dr. Mario': (1, 2, 3),
+    'Falco': (1, 2, 3), 'Pichu': (1, 2, 3),
+    'Mr. Game & Watch': (1, 2, 3), 'Ganondorf': (1, 2, 3),
+    'Roy': (1, 2, 3),
+}
+
+
 def vanilla_costume_specs(character):
     """(colour suffix, slot) for each of a character's vanilla costume slots, in CSS order.
 

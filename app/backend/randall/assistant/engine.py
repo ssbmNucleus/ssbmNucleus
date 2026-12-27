@@ -17,7 +17,7 @@ import re
 from shared.aiengine import decisions
 from randall.recolor.workflows import Workflow
 from randall.recolor.stage_start import StageStart
-from randall.model_import.chat.attached_model import attached_model_waiting
+from randall.model_import.chat.attached_model import attached_model_waiting, models_waiting
 from . import refusals, store, tools
 from .vision import tool_images, context_images, attachment_images
 from .continuity import working_context
@@ -719,13 +719,17 @@ def _run_turn(run):
         # call and an apology, so it is withheld until the ISO has been read.
         vanilla_ready = tools.vanilla_assets_ready()
         schemas = [s for s in tools.SCHEMAS
-                   if (run.account_token or s['function']['name'] != 'set_website_mod_like')
+                   if tools.switched_on(s['function']['name'])
+                   and (run.account_token or s['function']['name'] != 'set_website_mod_like')
                    and (vanilla_ready or s['function']['name'] != 'open_vanilla_file')]
         if studio:
             schemas = studio_import.offer(schemas)
-        elif not run.direct_call and studio_import.changeable(receipts):
+        elif not run.direct_call and (studio_import.changeable(receipts)
+                                       or (not declared and models_waiting(attachments, receipts))):
             # A finished import in this chat: another fighter the user asks for ("put it on Marth instead") is
-            # import_model again with the same source and that fighter (it saves a second costume).
+            # import_model again with the same source and that fighter (it saves a second costume). Or a model attached
+            # to an ordinary chat and not imported, whose words the file rule did not read as asking for it ("I want her as
+            # sheik"): the main model decides. Without the tool it told the user the import was not available here.
             schemas = schemas + studio_import.import_schemas()
         import_offered = studio or any(s['function']['name'] in studio_import.names() for s in schemas)
         declined_actions = set()

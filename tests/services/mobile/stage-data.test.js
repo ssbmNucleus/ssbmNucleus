@@ -25,7 +25,8 @@ async function setup(t, fetcher) {
     .replace("'./data/stageCollision.json'", JSON.stringify(url(replays + 'data/stageCollision.json'))) + `\n// ${serial++}`);
   const account = dataUrl(read('services/mobile/src/account-generation.js') + `\n// ${serial}`);
   const worker = dataUrl(read('services/mobile/src/derive-worker.js')
-    .replace('../../../app/frontend/src/tracker/replays/liteDeriver/index.js', url(replays + 'liteDeriver/index.js')));
+    .replace('../../../app/frontend/src/tracker/replays/liteDeriver/index.js', url(replays + 'liteDeriver/index.js'))
+    .replace('../../../app/frontend/src/tracker/replays/slpz.js', url(replays + 'slpz.js')));
   const apiUrl = dataUrl(read('services/mobile/src/api.js')
     .replace("'./account-generation'", JSON.stringify(account))
     .replace("'./derive-worker'", JSON.stringify(worker))

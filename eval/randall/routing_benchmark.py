@@ -63,6 +63,8 @@ DEFAULTS = {
 
 def canonical(name, arguments):
     args = {**DEFAULTS.get(name, {}), **arguments}
+    if args.get('source') == 'all':
+        del args['source']                       # the coach tools' default
     if name == 'my_deep_stats':
         # The tool accepts inclusive ISO date prefixes. A whole month and its
         # explicit first/last days select the same replay window.

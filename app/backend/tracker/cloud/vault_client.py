@@ -75,6 +75,8 @@ PUT_WORKERS = 6
 RAW_UPLOAD_KEY = "vault_raw_upload"
 RAW_RETRY_AFTER_KEY = "vault_raw_retry_after"
 RAW_RETRY_S = 24 * 60 * 60
+# The same, for a server that takes raw uploads but not .slpz ones yet.
+SLPZ_RETRY_AFTER_KEY = "vault_slpz_retry_after"
 
 # The "me" code list as this machine and the vault last agreed on it
 # (sync_codes). Account-derived: a sign-in to another account clears it.
@@ -89,6 +91,10 @@ class VaultError(RuntimeError):
 
 class RawUploadsUnsupported(VaultError, vault_raw.RawUploadError):
     """The server has not proved that mint URLs point to raw replay objects."""
+
+
+class SlpzUnsupported(VaultError, vault_raw.RawUploadError):
+    """The server stores raw replays gzipped only."""
 
 
 class ConversionsUnsupported(VaultError, vault_raw.RawUploadError):
@@ -167,7 +173,7 @@ def _put(url, body, timeout=300):
         conn = _put_conn(parts.scheme, parts.netloc, timeout)
         try:
             conn.request("PUT", target, body=body, headers={
-                "Content-Type": "application/gzip",
+                "Content-Type": _content_type(body),
                 "Content-Length": str(len(body)),
             })
             r = conn.getresponse()
@@ -183,6 +189,11 @@ def _put(url, body, timeout=300):
             raise VaultError(f"PUT returned {r.status}: {data[:200]!r}")
         _check_etag(r.getheader("ETag"), body)
         return
+
+
+def _content_type(body):
+    """What vault-sync signs the PUT for: .slpz is the one upload not gzipped."""
+    return "application/gzip" if body[:2] == b"\x1f\x8b" else "application/octet-stream"
 
 
 def _check_etag(etag, body):
@@ -205,7 +216,7 @@ def _put_urllib(url, body, timeout=300):
     into a retryable error at the point it happens.
     """
     req = urllib.request.Request(url, data=body, method="PUT",
-                                 headers={"Content-Type": "application/gzip"})
+                                 headers={"Content-Type": _content_type(body)})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         if r.status not in (200, 201):
             raise VaultError(f"PUT returned {r.status}")
@@ -272,7 +283,7 @@ def _game_meta(conn, game_id, codes):
     """
     row = conn.execute(
         "SELECT path, start_at, stage, duration_s, is_teams, players, "
-        "end_method, lras_initiator, placements, final_state "
+        "end_method, lras_initiator, placements, final_state, me_port "
         "FROM games WHERE id = ?", (game_id,)).fetchone()
     if row is None:
         return {}
@@ -281,9 +292,7 @@ def _game_meta(conn, game_id, codes):
     except (TypeError, ValueError):
         players = []
 
-    user_port = next(
-        (p["port"] for p in players
-         if (p.get("code") or "").upper() in codes), None)
+    user_port = indexer.user_port_of(row, players, codes)
     result = indexer._result_for(row, user_port) if len(players) == 2 else None
 
     end_stocks = {}
@@ -500,8 +509,8 @@ def raw_upload_available(conn):
     return raw_requested(conn) and not _raw_cooldown(conn)
 
 
-def _raw_cooldown(conn):
-    retry_after = indexer.kv_get(conn, RAW_RETRY_AFTER_KEY, 0)
+def _raw_cooldown(conn, key=RAW_RETRY_AFTER_KEY):
+    retry_after = indexer.kv_get(conn, key, 0)
     return isinstance(retry_after, (int, float)) and retry_after > time.time()
 
 
@@ -514,11 +523,18 @@ def _mint_raw(conn, token, items, should_cancel):
     _check_raw_cancelled(should_cancel)
     if _raw_cooldown(conn):
         raise RawUploadsUnsupported("server does not support raw uploads")
-    out = _call(FN_SYNC, {
-        "action": "mint", "kind": "slp", "token": token,
-        "items": [{"content_hash": u["content_hash"], "bytes": u["bytes"],
-                   "codec": u["codec"]} for u in items],
-    })
+    try:
+        out = _call(FN_SYNC, {
+            "action": "mint", "kind": "slp", "token": token,
+            "items": [{"content_hash": u["content_hash"], "bytes": u["bytes"],
+                       "codec": u["codec"]} for u in items],
+        })
+    except VaultError as e:
+        # The answer of a server from before .slpz; nothing was signed.
+        if "slp codec must be" not in str(e):
+            raise
+        indexer.kv_set(conn, SLPZ_RETRY_AFTER_KEY, time.time() + RAW_RETRY_S)
+        raise SlpzUnsupported("server does not store .slpz replays yet") from e
     _check_raw_cancelled(should_cancel)
     # Older servers ignore kind and sign the FRAMES object key. Never expose
     # even one such URL to push_raw: the PUT would destroy phone playback.
@@ -545,6 +561,13 @@ def _raw_game(conn, uploaded, codes):
     return game, stamp
 
 
+def _ack_basis(basis, me_port):
+    """What a committed row is stamped with, so that picking another port in an
+    offline game commits its metadata again. commit_pending_combos compares
+    the same value in SQL."""
+    return basis if me_port is None else f"{basis}|P{me_port}"
+
+
 def _record_raw_combos(conn, uploaded, stamp, basis):
     if stamp is None:
         return
@@ -564,13 +587,12 @@ def sync_raw(token, limit=None, on_progress=None, conn=None, newest_first=True,
 
     Explicit raw transport; background callers select it with the local opt-in.
     sync() remains the frames/share transport with its existing wire payloads.
+    With .slpz uploads on, a server that refuses them gets gzip for a day.
     """
     own_conn = conn is None
     conn = conn or indexer.connect()
     try:
         _check_raw_cancelled(should_cancel)
-        items = vault_raw.plan_raw(conn, limit=limit, newest_first=newest_first,
-                                   game_ids=game_ids)
         codes = None
 
         def commit(uploaded):
@@ -583,20 +605,34 @@ def sync_raw(token, limit=None, on_progress=None, conn=None, newest_first=True,
                 _check_raw_cancelled(should_cancel)
                 chunk = uploaded[i:i + COMMIT_CHUNK]
                 basis = indexer.kv_get(conn, "combos_frame_basis", "")
+                # read before the metadata: a pick made in between is sent again
+                bases = [_ack_basis(basis, conn.execute(
+                    "SELECT me_port FROM games WHERE id=?", (u["game_id"],)).fetchone()[0])
+                    for u in chunk]
                 prepared = [_raw_game(conn, u, codes) for u in chunk]
                 accepted = _commit_games(token, [g for g, _stamp in prepared])
                 _check_raw_cancelled(should_cancel)
                 with conn:
-                    for u, (_game, stamp) in zip(chunk, prepared):
+                    for u, (_game, stamp), ack in zip(chunk, prepared, bases):
                         if u["content_hash"] in accepted:
-                            _record_raw_combos(conn, u, stamp, basis)
+                            _record_raw_combos(conn, u, stamp, ack)
                 acked.extend(accepted)
             return acked
 
-        result = vault_raw.push_raw(
-            conn, items, lambda batch: _mint_raw(conn, token, batch, should_cancel),
-            _put, commit=commit, on_progress=on_progress, batch=BATCH,
-            should_cancel=should_cancel, put_workers=PUT_WORKERS)
+        def push(codec):
+            items = vault_raw.plan_raw(conn, limit=limit, newest_first=newest_first,
+                                       game_ids=game_ids)
+            return vault_raw.push_raw(
+                conn, items, lambda batch: _mint_raw(conn, token, batch, should_cancel),
+                _put, commit=commit, on_progress=on_progress, batch=BATCH,
+                should_cancel=should_cancel, put_workers=PUT_WORKERS, codec=codec)
+
+        try:
+            result = push(vault_raw.GZ_CODEC if _raw_cooldown(conn, SLPZ_RETRY_AFTER_KEY)
+                          else vault_raw.RAW_CODEC)
+        except SlpzUnsupported:
+            logger.info("vault: server does not store .slpz yet; using gzip for 24 hours")
+            result = push(vault_raw.GZ_CODEC)
         logger.info("vault raw sync: pushed=%d timings=%s", result["pushed"],
                     result["timings"])
         return result
@@ -619,16 +655,18 @@ def commit_pending_combos(token, limit=None, on_progress=None, conn=None,
         _check_raw_cancelled(should_cancel)
         vault_raw.ensure_raw_schema(conn)
         basis = indexer.kv_get(conn, "combos_frame_basis", "")
-        sql = """
-            SELECT v.game_id, v.content_hash, v.bytes, v.codec, g.combos_at
+        codecs = ((vault_raw.GZ_CODEC,) if _raw_cooldown(conn, SLPZ_RETRY_AFTER_KEY)
+                  else vault_raw.STORED_CODECS)
+        sql = f"""
+            SELECT v.game_id, v.content_hash, v.bytes, v.codec, g.combos_at, g.me_port
               FROM vault_raw v JOIN games g ON g.id = v.game_id
               LEFT JOIN vault_raw_combos c ON c.game_id = v.game_id
-             WHERE v.codec = ? AND g.combos_at = g.mtime
+             WHERE v.codec IN ({','.join('?' * len(codecs))}) AND g.combos_at = g.mtime
                AND (c.game_id IS NULL OR c.content_hash != v.content_hash
                     OR c.codec != v.codec OR c.combos_at != g.combos_at
-                    OR c.frame_basis != ?)
+                    OR c.frame_basis != ? || IFNULL('|P' || g.me_port, ''))
         """
-        params = [vault_raw.RAW_CODEC, basis]
+        params = [*codecs, basis]
         if game_ids:
             ids = [int(g) for g in game_ids]
             sql += f" AND g.id IN ({','.join('?' * len(ids))})"
@@ -669,7 +707,8 @@ def commit_pending_combos(token, limit=None, on_progress=None, conn=None,
                         skipped.extend(r["game_id"] for r in group)
                         continue
                     for row in group:
-                        _record_raw_combos(conn, row, row["combos_at"], basis)
+                        _record_raw_combos(conn, row, row["combos_at"],
+                                           _ack_basis(basis, row["me_port"]))
                         done += 1
             if on_progress:
                 on_progress(done, len(rows))

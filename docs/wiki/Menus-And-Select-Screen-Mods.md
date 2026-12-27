@@ -20,6 +20,8 @@ Every kind ends with a **+** card:
 - **Pause Screens**, **Percent Fonts**, **Ready / Go / Game** — a draft from the vanilla textures, opened in its editor; it only lands in the vault when you save it
 - **Doors** and **Backgrounds** — a file picker for that kind (a picture for a door, a `MnSlChr` / `MnSlMap` file for a background), imported with no questions asked because the kind is already known
 
+In each editor, **Export** beside a picture saves it as a PNG at full size with its transparency: your replacement if there is one, otherwise the original. Use it as a base to paint over, then click the picture to put your version in. Putting an exported picture straight back changes nothing.
+
 ## The Menu Mod Types
 
 - **CSS icon grids** — replacement sets for the character icons on the CSS

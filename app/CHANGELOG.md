@@ -2,6 +2,29 @@
 
 All notable changes to SSBM Nucleus are documented here.
 
+## 0.12.0 — 2026-12-26
+
+- **Games** installs or updates **Nucleus Unlocked** to client 0.3.0: Training Mode while connected to someone, a CRT look, and many more effect files.
+- **Add to Nucleus** works when Nucleus is closed. The link opened the app, but its question vanished as the app finished loading, and later links did nothing until a restart.
+- **Unlocked → Games:** **⋯ → Edit mods** on a project's card opens that project on its Install page. Export it again to put the changes in the game. It also works for cards you already have, and if the project was moved Nucleus finds it or asks for it.
+- **Unlocked → Games** ends with **Add a game**. Pick one of your projects and it opens on Export, ready for **Add Unlocked Game**, or create a new one there.
+- Exporting a project to **Unlocked** again keeps the game's name and description. They used to go back to the project's folder name and blank.
+- Problem reports no longer show where on your computer the projects behind your Unlocked games are.
+- **Tracker** reads compressed `.slpz` replays everywhere it reads `.slp`: the replay list, stats, combos, Watch, Watch Lite, **Combo Video** and Cloud uploads. Nothing is written to your replay folder. A game kept as both `.slp` and `.slpz` counts once.
+- **Tracker → Replays** hides games with a CPU or only one player. Turn on **Show CPU and practice games** to see them. Combos and the **Combo Video** pickers follow the same switch, and these games no longer upload to the cloud. A game you share yourself still uploads.
+- **Tracker → Replays:** click your character in an **Offline** row to mark which player you were. The game then shows a win or loss, and Nucleus offers to mark your other offline games with that character, with Undo.
+- **Tracker → Combos** sorts by **Best**: the combos you would put in a combo video first, each with a short reason. Kills count most, then many different moves. Throw chains and two-hit combos rank low. Randall uses the same ranking when you ask for your best combos.
+- **Tracker → Stats** has **Online**, **Offline** and **All** once you have offline games. It opens on Online, so your numbers do not change. Ask Randall to mark many offline games at once.
+- **Tracker → AI** counts the offline games you marked as yours. Rivals, scouting, sets and Slippi rank stay online only.
+- Importing a character model in **Randall** now checks the finished costume beside the original and fixes what looks wrong before saving it. If the fixes are not better, you get the first version. Tell Randall what still looks off and it corrects that part.
+- Model imports choose better fighters when you do not name one, and always offer the nearest few. Tails swing, mouths and hands are no longer left out, and blinking no longer covers the whole face.
+- **Your own AI** can finish a model import by eye over MCP: look at it beside the original, change a part, and rebuild (`port_guide`, `port_look`, `port_change`, `port_build`).
+- **Vault → Extras** imports 246 of the 268 effect files on the website, up from 160, including ones that replace a model such as guns, beams and Shines. Removing one restores the original. The rest say why they cannot be installed.
+- **Vault → Edit model** can take a single part from another skin, such as one glove, without every other part that shares its texture. Check **Edit all parts with this texture** to change them together. Swapped eyes keep their own blink.
+- When Nucleus is slow to start, it now offers **Keep waiting** or **Retry** and no longer gives up after a minute. If it cannot start, it says why and what to try.
+- **Export** now sits beside every picture you can replace, so you can use the original as a base. It is new on the **Ready / Go / Game** words, percent digits, pause screen, character select icons, every portrait, custom fighter and stage icons and banners, franchise icons, shield and shine pictures, bundle and patch images, the disc banner and Unlocked game covers.
+- Updated Electron and other parts for security fixes.
+
 ## 0.11.1 — 2026-12-18
 
 - **Games** installs or updates **Nucleus Unlocked** to client 0.2.1.

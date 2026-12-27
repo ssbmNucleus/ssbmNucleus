@@ -13,6 +13,7 @@
 // library instead of whatever slice happened to be cached.
 import { charName, stageName, moveName } from '../../../app/frontend/src/shared/data/meleeNames'
 import { el, esc, stockSrc, stockFallback, stageSrc, shortDate, num, toast, sheet, sheetRow } from './ui'
+import { shownGames } from './listed-games'
 import { queryCombos, countCombos, cachedComboPage, saveComboPage, COMBO_PAGE } from './api'
 import { openTheater } from './theater'
 
@@ -166,7 +167,7 @@ export function queryOf(f, sort) {
 export function facetsOf(store) {
   const my = new Map(), opp = new Map(), stages = new Map()
   const bump = (m, k) => { if (k != null) m.set(k, (m.get(k) || 0) + 1) }
-  for (const g of (store && store.games) || []) {
+  for (const g of shownGames((store && store.games) || [])) {
     const ps = g.players || []
     const me = g.user_port != null ? ps.find((p) => p.port === g.user_port) : null
     if (me) {

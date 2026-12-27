@@ -1,7 +1,14 @@
 """
-nav.py -- drive Slippi's menus from the post-boot screen to the OFFLINE VS
-character-select screen, by SCENE-STATE FEEDBACK (not blind timing), and add a
-2nd player so a match can start.
+nav.py -- get from Slippi's post-boot menu to the OFFLINE VS character-select
+screen, by SCENE-STATE FEEDBACK (not blind timing), and add a 2nd player so a
+match can start.
+
+The quick way (`_quick_to_css`) presses nothing: once the menu runs it writes
+what "VS. Mode -> Melee" would leave the menu with (the next major scene) and
+lets the game change scene by itself, as match_setup.warp_to_stage_select does
+one screen later. It is the same change of scene, so the character screen it
+comes to is the real one. If it does not get there in its time the log says so
+and the button route below, unchanged, takes over.
 
 This is the one hop that was NOT closed-loop in the harness (CSS/SSS already are),
 and the place a timing-based recipe could wander onto the online screen on a
@@ -33,6 +40,8 @@ menu state can't be read the old recipe runs unchanged.
 
 import time
 
+from . import speed
+from .match_setup import LOOP_BREAK
 from .observe import FRAME_COUNTER, wait_game_frames
 
 SCENE_MAJOR = 0x80479D30
@@ -40,6 +49,8 @@ SCENE_MINOR = 0x80479D33
 ONLINE_CSS = 0x08
 VS_MAJOR = 0x02
 CSS_MINOR = 0x00
+SSS_MINOR = 0x01
+MATCH_MINOR = 0x02
 MENU_MAJOR = 0x01      # Slippi main / Online-Play menu (the boot screen)
 BOOT_MAJOR = 0x00      # still booting / loading (no menu yet)
 PACE = 0.18
@@ -51,6 +62,20 @@ MENU_KIND_VS = 2
 MENU_KIND_LAST = 0x22      # highest MenuKind; anything above is not a menu state
 MAIN_VS_ROW = 1            # "VS. Mode" on the main menu (vanilla, Slippi and ACE)
 VS_MELEE_ROW = 0           # "Melee" in the VS submenu
+
+# The record of the running scene; +8 is what it leaves with. The menu's holds
+# the major scene to go to next (decomp: mn_80229860 writes it, then breaks the
+# scene's loop), which "VS. Mode -> Melee" sets to 2.
+SCENE_RECORD = 0x804D6720
+QUICK_MENU_FRAMES = 40     # of the menu's own loop, before it is left
+PROMPT_FRAMES = 120        # a scene before the menu that has counted these waits for a button (with a save on
+                           # the card the boot scene is left after 2; the save-data prompt stays for good)
+QUICK_CSS_SECONDS = 10.0   # for the character screen to run after that
+POLL = 0.005
+PAUSE_BITS = 0x80479D68    # framestep.PAUSE_BITS: what holds the match still
+# Port 1's buttons as the game itself holds them, renewed once a frame it runs
+# (decomp: HSD_PadCopyStatus; the bits are memory_input.BUTTON_BITS).
+PAD_BUTTONS = 0x804C20BC
 
 
 class OnlineAbort(Exception):
@@ -66,11 +91,14 @@ def is_online(d):
     return d.u8(SCENE_MAJOR) == ONLINE_CSS
 
 
-def _hold_b_exit(p):
-    """HOLD B to leave a CSS (a tap doesn't exit). Best-effort safety bail."""
+def _hold_b_exit(d, p):
+    """HOLD B to leave a CSS (a tap doesn't exit) until it is left, 1.3 s at the
+    most. Best-effort safety bail."""
     try:
         p.press("B")
-        time.sleep(1.3)
+        end = time.time() + 1.3
+        while is_online(d) and time.time() < end:
+            time.sleep(0.02)
         p.release("B")
         time.sleep(0.6)
     except Exception:
@@ -79,7 +107,7 @@ def _hold_b_exit(p):
 
 def _guard_online(d, p):
     if is_online(d):
-        _hold_b_exit(p)
+        _hold_b_exit(d, p)
         raise OnlineAbort(
             "menu nav reached the online CSS (scene 0x08); aborted and backed "
             "out to avoid matchmaking. Close any open Slippi and retry."
@@ -104,12 +132,27 @@ def wait_menu_ready(d, timeout=30.0, settle_frames=200, log=lambda m: None,
          fast or slow machine.
 
     When prompt_pipe is supplied, a pre-menu scene that persists past
-    prompt_grace is treated as an unexpected acknowledgement prompt (for
-    example Melee's save-data prompt). We tap A while RAM still reports that
-    scene and keep polling instead of assuming a fixed number of prompt pages.
+    prompt_grace, or has counted PROMPT_FRAMES of its own, is treated as an
+    unexpected acknowledgement prompt (for example Melee's save-data prompt).
+    We tap A while RAM still reports that scene and keep polling instead of
+    assuming a fixed number of prompt pages.
 
     Returns True once ready (or already past the menu at a CSS); False if the
     menu never appeared."""
+    start = time.time()
+    with speed.unlimited(d):
+        if not _wait_menu(d, timeout, log, prompt_pipe, prompt_grace, prompt_pace, check_startup):
+            return False
+        if d.u8(SCENE_MAJOR) != MENU_MAJOR:
+            return True
+        log(f"menu loaded after {time.time() - start:.1f}s; "
+            f"waiting {settle_frames} game frames for it to be input-ready")
+        wait_game_frames(d, settle_frames, log=log)
+        return True
+
+
+def _wait_menu(d, timeout, log, prompt_pipe, prompt_grace, prompt_pace, check_startup):
+    """wait_menu_ready's first wait: the menu's scene is up, or a CSS already."""
     start = time.time()
     last_prompt_press = None
     press_start_next = True
@@ -117,13 +160,12 @@ def wait_menu_ready(d, timeout=30.0, settle_frames=200, log=lambda m: None,
         if check_startup:
             check_startup()
         maj = d.u8(SCENE_MAJOR)
-        if maj in (VS_MAJOR, ONLINE_CSS):   # already at a CSS -- the caller handles it
+        if maj in (MENU_MAJOR, VS_MAJOR, ONLINE_CSS):   # a CSS already: the caller handles it
             return True
-        if maj == MENU_MAJOR:
-            break
-        elapsed = time.time() - start
+        waits = (time.time() - start >= prompt_grace
+                 or (d.u32(FRAME_COUNTER) or 0) >= PROMPT_FRAMES)
         if (prompt_pipe is not None and maj == BOOT_MAJOR
-                and elapsed >= prompt_grace
+                and waits
                 and (last_prompt_press is None
                      or time.time() - last_prompt_press >= prompt_pace)):
             log("pre-menu scene still active; acknowledging unexpected prompt")
@@ -131,7 +173,7 @@ def wait_menu_ready(d, timeout=30.0, settle_frames=200, log=lambda m: None,
             last_prompt_press = time.time()
         elif (prompt_pipe is not None and maj is not None
                 and maj not in (BOOT_MAJOR, MENU_MAJOR)
-                and elapsed >= prompt_grace
+                and waits
                 and (last_prompt_press is None
                      or time.time() - last_prompt_press >= prompt_pace)):
             # Modded builds (Diet Melee family and other entry-hacked packs)
@@ -144,13 +186,68 @@ def wait_menu_ready(d, timeout=30.0, settle_frames=200, log=lambda m: None,
             log(f"unknown pre-menu scene major={maj:#x}; tapping {btn} to advance")
             prompt_pipe.tap(btn, 0.06)
             last_prompt_press = time.time()
-        time.sleep(0.1)
-    else:
-        log("boot menu (scene 0x01) never appeared within timeout")
+        speed.keep(d)
+        time.sleep(0.02)
+    log("boot menu (scene 0x01) never appeared within timeout")
+    return False
+
+
+def scene_runs(d, major, minor, timeout, frames=0, each=lambda: None, poll=POLL):
+    """True once that scene's own loop is at work, and has counted `frames`.
+
+    The scene bytes flip when the scene BEFORE it ends. The new one then loads
+    with the frame counter standing where the old one left it, and its loop
+    starts the counter again from zero and clears the loop-break flag: what is
+    written for a scene in that window is lost. So the bytes are not enough: the
+    counter has to be seen moving (the first move is the restart itself, the
+    second is the loop)."""
+    start = time.time()
+    counter, moves = None, 0
+    said = start
+    while time.time() - start < timeout:
+        each()
+        if d.u8(SCENE_MAJOR) == major and d.u8(SCENE_MINOR) == minor:
+            now = d.u32(FRAME_COUNTER)
+            if now is not None:
+                if counter is not None and now != counter:
+                    moves += 1
+                counter = now
+                if moves >= 2 and now >= frames:
+                    return True
+        else:
+            counter, moves = None, 0
+        if time.time() - said > 0.25:
+            speed.keep(d)
+            said = time.time()
+        time.sleep(poll)
+    return False
+
+
+def _quick_to_css(d, p, log, check_startup=None):
+    """From the boot menu to the offline CSS without a button. True once that
+    CSS runs; False (with the reason in the log) sends the caller to the
+    buttons. Never online: the scene it names is offline VS, and an online one
+    seen on the way ends the run like everywhere else here."""
+    def each():
+        if check_startup:
+            check_startup()
+        _guard_online(d, p)
+
+    start = time.time()
+    if not scene_runs(d, MENU_MAJOR, 0, QUICK_CSS_SECONDS, frames=QUICK_MENU_FRAMES, each=each):
+        log("quick start: the menu's loop does not run")
         return False
-    log(f"menu loaded after {time.time() - start:.1f}s; "
-        f"waiting {settle_frames} game frames for it to be input-ready")
-    wait_game_frames(d, settle_frames, log=log)
+    record = d.deref(SCENE_RECORD, 8)
+    leaves_with = record and d.deref(record)
+    if not leaves_with:
+        log("quick start: this menu's record is not Melee's")
+        return False
+    d.write_u8(leaves_with, VS_MAJOR)
+    d.write_u8(LOOP_BREAK, 1)
+    if not scene_runs(d, VS_MAJOR, CSS_MINOR, QUICK_CSS_SECONDS, each=each):
+        log("quick start: the character screen did not come")
+        return False
+    log(f"offline VS character-select {time.time() - start:.1f}s after the menu, no button pressed")
     return True
 
 
@@ -223,6 +320,15 @@ def nav_to_css(d, p, timeout=35.0, attempts=3, log=lambda m: None,
     scene; returns False on timeout. Uses only the persistent pipe `p`."""
     start = time.time()
     p.neutral()
+    with speed.unlimited(d):
+        if not _wait_menu(d, min(30.0, timeout), log, p, 5.0, 1.0, check_startup):
+            return at_offline_css(d)
+        if d.u8(SCENE_MAJOR) == MENU_MAJOR:
+            log(f"menu loaded after {time.time() - start:.1f}s")
+            if _quick_to_css(d, p, log, check_startup):
+                return True
+            log("quick start did not get there; the old way, through the menu's buttons")
+    start = max(start, time.time() - timeout / 2)      # (the buttons keep a time of their own)
     # CRITICAL: do not press until the menu has loaded AND faded in -- pressing
     # into the boot screen drops inputs and the recipe wanders online.
     if not wait_menu_ready(d, timeout=min(30.0, timeout), log=log,
@@ -269,20 +375,27 @@ def nav_to_css(d, p, timeout=35.0, attempts=3, log=lambda m: None,
     return at_offline_css(d)
 
 
-def wait_css_ready(d, cur, timeout=10.0, settle=1.5, log=lambda m: None):
+def wait_css_ready(d, cur, timeout=10.0, settle=0.5, log=lambda m: None):
     """The offline-CSS scene flag (major 0x02 / minor 0x00) flips a BEAT BEFORE
     the screen is actually interactive -- the hand cursor and the port panels
     aren't live yet. Driving inputs in that window (notably the add-CPU press)
     silently does nothing. Wait until the port-1 cursor reads a valid position
-    (proves the CSS is live), then settle a little more so inputs land."""
+    (proves the CSS is live), then until the CSS has run `settle` seconds' worth
+    of its own frames so inputs land. They are counted from the CSS's start: a
+    screen that has been up for longer is ready at once. (Half a second is
+    already generous: a hand steered from the CSS's third frame on moved on the
+    next one, and opened a port door, picked Fox and started the match.)"""
     start = time.time()
-    while time.time() - start < timeout:
-        x, y = cur.read_pos(tries=3)
-        if x is not None:
-            log(f"CSS interactive; cursor at ({x:+.1f},{y:+.1f})")
-            time.sleep(settle)
-            return True
-        time.sleep(0.1)
+    with speed.unlimited(d, proven=True):
+        while time.time() - start < timeout:
+            x, y = cur.read_pos(tries=3)
+            if x is not None:
+                log(f"CSS interactive; cursor at ({x:+.1f},{y:+.1f})")
+                if not scene_runs(d, VS_MAJOR, CSS_MINOR, max(settle * 2, 1.0),
+                                  frames=round(settle * 60)):
+                    log(f"the CSS did not count {round(settle * 60)} frames in {max(settle * 2, 1.0):.0f}s; going on")
+                return True
+            time.sleep(0.02)
     log("CSS cursor never came alive within timeout")
     time.sleep(settle)
     return False
@@ -374,32 +487,16 @@ def add_cpu(d, p, cur=None, log=lambda m: None):
 
 def wait_css_running(d, p, timeout=8.0):
     """True once the offline CSS is RUNNING, which is later than the scene bytes
-    naming it. They flip when the scene before it ends (a match that was quit,
-    the stage-select screen backed out of), and the CSS then loads for about a
-    quarter second with the scene's frame counter standing at the old scene's
-    last value. The CSS's own loop starts that counter again from zero and
-    clears the loop-break flag as it does, so a stage-select warp
-    (match_setup.warp_to_stage_select) written in the loading window is wiped:
-    the game sits on the CSS and the caller's 8 s wait for the SSS runs out.
-    That lost every variant after the first in a bulk stage capture (found
-    2026-11-10). So the CSS counts as back once its counter is seen moving. At
+    naming it (scene_runs). They flip when the scene before it ends (a match
+    that was quit, the stage-select screen backed out of), and the CSS then
+    loads for about a quarter second; a stage-select warp
+    (match_setup.warp_to_stage_select) written in that window is wiped: the game
+    sits on the CSS and the caller's 8 s wait for the SSS runs out. That lost
+    every variant after the first in a bulk stage capture (found 2026-11-10). At
     the timeout the answer is the bytes' alone, as it always was."""
-    start = time.time()
-    counter, moves = None, 0     # the frame counter as last read on the CSS, and how often it had moved
-    while time.time() - start < timeout:
-        if at_offline_css(d):
-            now = d.u32(FRAME_COUNTER)
-            if now is not None:
-                if counter is not None and now != counter:
-                    moves += 1   # the first move is the restart itself; the second is the loop running
-                counter = now
-            if moves >= 2:
-                return True
-        else:
-            counter, moves = None, 0
-        _guard_online(d, p)
-        time.sleep(0.05)
-    return at_offline_css(d)
+    with speed.unlimited(d):
+        return (scene_runs(d, VS_MAJOR, CSS_MINOR, timeout, each=lambda: _guard_online(d, p))
+                or at_offline_css(d))
 
 
 def reset_to_css(d, p, timeout=8.0, log=lambda m: None):
@@ -408,14 +505,39 @@ def reset_to_css(d, p, timeout=8.0, log=lambda m: None):
     a still-ready CSS (the prior fighter stays locked, the CPU stays). Returns
     True once that CSS is running (wait_css_running). Only for a RUNNING MATCH:
     pressed on a menu, the same buttons back out of it."""
+    def until(true, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if true():
+                return True
+            time.sleep(POLL)
+        return False
+
+    let_go = []                     # the frames on which the game held no button
+
+    def paused_and_let_go():
+        """The pause is up (bit 0 is the harness's own freeze, not a pause), and
+        the game has seen START released: pressed again before that, it is one
+        long press and the four buttons do nothing."""
+        now = d.u32(FRAME_COUNTER)
+        if d.u32(PAD_BUTTONS) or not (d.u8(PAUSE_BITS) or 0) & ~1:
+            let_go.clear()
+        elif now not in let_go:
+            let_go.append(now)
+        return len(let_go) >= 4
+
     p.tap("START", 0.08)
-    time.sleep(0.7)
-    p.frame(["PRESS L", "PRESS R", "PRESS A", "PRESS START", "FLUSH"])
-    time.sleep(0.8)
-    p.frame(["RELEASE L", "RELEASE R", "RELEASE A", "RELEASE START", "FLUSH"])
+    until(paused_and_let_go, 0.7)
+    for _ in range(2):              # (a second time only if the match still stands)
+        p.frame(["PRESS L", "PRESS R", "PRESS A", "PRESS START", "FLUSH"])
+        left = until(lambda: d.u8(SCENE_MINOR) != MATCH_MINOR, 0.8)
+        p.frame(["RELEASE L", "RELEASE R", "RELEASE A", "RELEASE START", "FLUSH"])
+        if left:
+            break
+        time.sleep(0.1)
     # No fixed post-release sleep: the CSS takes a variable time to come up and
     # the poll is the actual answer. The old `time.sleep(1.2)` here was dead
     # wall-clock on EVERY between-target recovery (measured 2026-07-30:
     # recover_to_css cost 7.5 s of a 22.5 s target, nearly all of it fixed
-    # sleeps). Polling at 50 ms finds the same CSS, sooner.
+    # sleeps).
     return wait_css_running(d, p, timeout)

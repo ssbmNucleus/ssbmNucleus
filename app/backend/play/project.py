@@ -592,8 +592,31 @@ def _card_for(project):
     return key, old
 
 
-def _run(job, *, project, project_key, old, mods, fighters, left_out, inventory, client_folder, iso, name, description, cover,
-         kit, gcc):
+def source_project(entry, known=()):
+    """The project file a card was exported from, or None. ``known`` is what the project picker lists.
+
+    A project is recognized by the card id in its own folder, so a moved or renamed one is still found
+    and a different project now at the saved location is not. The listed projects come before the saved
+    location because moving the Nucleus data folder leaves a copy of the old one behind.
+    """
+    saved, project_key = entry.get('projectPath'), entry.get('projectKey')
+    ids = [value for value in (entry['id'], project_key) if value]
+
+    def matches(path):
+        try:
+            project = Path(path)
+            return (project.suffix == '.mexproj' and project.is_absolute() and project.is_file()
+                    and (mod_sources.card_id(project) in ids
+                         or os.path.normcase(str(project.resolve())) == project_key))    # a card from before card ids
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            return False
+
+    listed = [saved, *known] if saved in known else known
+    return next((path for path in (*listed, saved) if matches(path)), None)
+
+
+def _run(job, *, project, location, project_key, old, mods, fighters, left_out, inventory, client_folder, iso,
+         name, description, cover, kit, gcc):
     from core.config import MEXCLI_PATH
     from projects.install.test_build import PRISTINE_BASE_DIR
 
@@ -658,8 +681,8 @@ def _run(job, *, project, project_key, old, mods, fighters, left_out, inventory,
     if count == 0:
         return {'name': name, 'leftOut': left_out, 'changed': changed, 'empty': True}
     entry = {'id': entry_id, 'name': name, 'description': description,
-             'origin': {'kind': shelf.PROJECT_KIND}, 'projectKey': project_key, 'leftOut': left_out, 'changed': changed,
-             'disc': {'kind': 'retail'}, 'defaultTarget': shelf.TARGET_MU,
+             'origin': {'kind': shelf.PROJECT_KIND}, 'projectKey': project_key, 'projectPath': location,
+             'leftOut': left_out, 'changed': changed, 'disc': {'kind': 'retail'}, 'defaultTarget': shelf.TARGET_MU,
              'targets': {shelf.TARGET_MU: {'available': True}}}
     if cover is not None:
         shelf.write_cover(entry, cover)
@@ -677,15 +700,20 @@ def _run(job, *, project, project_key, old, mods, fighters, left_out, inventory,
             'imported': count, 'leftOut': left_out, 'changed': changed}
 
 
-def start(*, name=None, description=None, cover=None, kit=None, gcc=None):
+def start(*, name=None, default_name=None, description=None, cover=None, kit=None, gcc=None):
+    """Export the open project to its card. A card that exists keeps its name, description and cover unless a
+    new one is given; ``default_name`` names a new card."""
     project = get_current_project_path()
     if project is None:
         raise shelf.ShelfError('Open a project first.')
+    location = str(project)         # as the picker opened it: a mapped drive resolves to its network name
     project = Path(project).resolve()
     iso = launch.retail_iso()
     if iso is None:
         raise shelf.ShelfError(launch.no_iso_message())
-    name = shelf.clean_text(name, shelf.MAX_NAME, field='name') or project.stem[:shelf.MAX_NAME]
+    name = shelf.clean_text(name, shelf.MAX_NAME, field='name')
+    default_name = shelf.clean_text(default_name, shelf.MAX_NAME, field='name') or project.stem[:shelf.MAX_NAME]
+    keep_description = description is None
     description = shelf.clean_text(description, shelf.MAX_DESCRIPTION, field='description')
     ensure_closed()
     try:
@@ -723,9 +751,12 @@ def start(*, name=None, description=None, cover=None, kit=None, gcc=None):
         if mods or fighters:
             project_key, old = _card_for(project)
         replace = old['id'] if old else None
+        name = name or (old['name'] if old else default_name)
+        if old and keep_description:
+            description = old.get('description', '')
         return jobs.start(adding.ADD_KIND, lambda job: _run(
-            job, project=project, project_key=project_key, old=old, mods=mods, fighters=fighters, left_out=left_out,
-            inventory=inventory,
+            job, project=project, location=location, project_key=project_key, old=old, mods=mods, fighters=fighters,
+            left_out=left_out, inventory=inventory,
             client_folder=folder, iso=iso, name=name, description=description, cover=cover, kit=kit, gcc=gcc),
             label=adding._label(name, replace),
             params=adding._job_params({'name': name, 'from': shelf.PROJECT_KIND}, replace), single=True)

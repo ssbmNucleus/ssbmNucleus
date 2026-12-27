@@ -608,7 +608,7 @@ def main():
             raise SystemExit("match never started")
         if not wait_in_game(d, timeout=25.0, log=log):
             raise SystemExit("never reached in-game")
-        wait_game_frames(d, 200)
+        wait_game_frames(d, 200, unlimited=True)
         # Route each fighter to its own pad -- the CSS->SSS warp skips the
         # vanilla PlayerInitData->StaticPlayer.player_id copy, so without this
         # every port polls pad 0 = the pipe and the bag MIRRORS the attacker.

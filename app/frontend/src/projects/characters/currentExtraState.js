@@ -84,6 +84,7 @@ export function currentFromResponse(key, data, readId = 0) {
     colors: data?.colors || {},
     isVanilla: status === 'vanilla',
     image: data?.imageInstalled ? (data.image || {}) : null,
+    effectModel: data?.effectModel || null,
     sidebModel: data?.sidebModel || null,
     unknownLayers: Array.isArray(data?.unknownLayers) ? data.unknownLayers : [],
     detail: typeof data?.detail === 'string' ? data.detail : '',
@@ -107,6 +108,7 @@ export function currentLabel(current) {
   switch (current?.phase) {
     case 'ready':
       if (current.image) return 'Image effect'
+      if (current.effectModel) return 'Imported model'
       if (current.sidebModel) return 'Afterimage model'
       return STATUS_LABELS[current.status] || 'Custom'
     case 'error':
@@ -126,7 +128,7 @@ export const canRestoreCurrent = current =>
 
 /** Colors to preview, or null when there is nothing trustworthy to draw. */
 export const currentPreviewColors = current =>
-  current?.phase === 'ready' && !current.image && !current.sidebModel && current.status !== 'unknown'
+  current?.phase === 'ready' && !current.image && !current.effectModel && !current.sidebModel && current.status !== 'unknown'
     ? current.colors
     : null
 
@@ -134,6 +136,7 @@ export const currentPreviewColors = current =>
 export function currentNote(current) {
   if (current?.phase === 'error') return 'The project file could not be read'
   if (current?.phase !== 'ready') return ''
+  if (current.effectModel) return ''
   if (current.sidebModel) return 'Imported Side-B model'
   if (current.image) {
     const size = currentImageSize(current)
@@ -169,6 +172,11 @@ const recipeCovers = (recipe, colors) => {
  */
 export function matchInstalledMod(current, mods) {
   if (current?.phase !== 'ready' || current.status !== 'custom') return null
+  if (current.effectModel) {
+    const matches = (mods || []).filter(mod => current.effectModel.sha256 &&
+      mod?.modifications?.effect_slots?.sha256 === current.effectModel.sha256)
+    return matches.length === 1 ? matches[0] : null
+  }
   if (current.sidebModel) {
     const matches = (mods || []).filter(mod =>
       current.sidebModel.sha256 && mod?.modifications?.sideb_model?.sha256 === current.sidebModel.sha256)

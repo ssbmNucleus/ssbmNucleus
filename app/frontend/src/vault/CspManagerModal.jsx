@@ -3,7 +3,8 @@
  *
  * One grid: the original portrait, each alternate, and an Add tile. The active
  * card is highlighted; click any other card to make it the one the game uses.
- * Alternates can be removed (hover), the original can be replaced (hover).
+ * Alternates can be removed (hover), the original can be replaced (hover), and
+ * each one can be exported (hover).
  * HD is a small info pill only -- Retake CSP / Bulk Retake write HD themselves.
  *
  * Every action is applied immediately (no Save/Cancel). Grouping of the flat
@@ -14,6 +15,7 @@ import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { getAppContentPortalTarget } from '../shared/ui/appContentPortal'
 import { playSound, playHoverSound } from '../shared/audio/sounds'
+import ExportPicture from './lib/ExportPicture'
 import './CspManagerModal.css'
 
 const X_ICON = (
@@ -31,7 +33,7 @@ const UPLOAD_ICON = (
   </svg>
 )
 
-function PortraitCard({ portrait, lastImageUpdate, busy, onSetActive, onRemove, onReplace }) {
+function PortraitCard({ portrait, skinName, lastImageUpdate, busy, onSetActive, onRemove, onReplace }) {
   const p = portrait
   const clickable = !p.isActive && !busy
   return (
@@ -71,6 +73,8 @@ function PortraitCard({ portrait, lastImageUpdate, busy, onSetActive, onRemove, 
           {UPLOAD_ICON}<span>Replace</span>
         </button>
       )}
+      <ExportPicture src={`${p.exportUrl}?t=${lastImageUpdate}`} parts={[skinName, p.label, 'csp']} what="portrait"
+        className="csp-manager-card-action csp-manager-card-action--export" />
     </div>
   )
 }
@@ -132,6 +136,7 @@ export default function CspManagerModal({
             <PortraitCard
               key={p.key}
               portrait={p}
+              skinName={skin.color || skin.name || skin.id}
               lastImageUpdate={lastImageUpdate}
               busy={busy}
               onSetActive={onSetActive}

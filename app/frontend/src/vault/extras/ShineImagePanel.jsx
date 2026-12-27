@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { API_URL } from '../../shared/config/config.js'
+import { API_URL, backendMediaUrl } from '../../shared/config/config.js'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp']
 
@@ -45,7 +46,7 @@ export default function ShineImagePanel({
   const modShot = editingMod?.screenshot
     ? `${staticBase}/storage/${owner}/${editingMod.screenshot}`
     : (editingMod?.id
-        ? `${API_URL}/storage/extras/effect-image/${character}/${extraType.id}?mod=${editingMod.id}`
+        ? backendMediaUrl(`${API_URL}/storage/extras/effect-image/${character}/${extraType.id}?mod=${editingMod.id}`)
         : null)
   const previewSrc = localPreview || modShot
   const size = extraType.imageModel
@@ -104,6 +105,8 @@ export default function ShineImagePanel({
           An image shine replaces the hexagon with a picture, so it has no
           edge/fill colors. The image is stretched to {size} with transparency
           kept; the sparkles and startup flash stay whatever they are.
+          <div><ExportPicture src={!localPreview && modShot} parts={[editingMod?.name, 'shine']} what="image"
+            className="btn-secondary" /></div>
         </div>
       </div>
 

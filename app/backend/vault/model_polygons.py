@@ -12,7 +12,9 @@ from shared.rendering.dat_colours import (
     _direct_width, _PRIMITIVES, chain, tree,
 )
 from shared.rendering.datprobe import DatFile
-from shared.rendering.lowpoly_promote import _iter_dobjs, _share_joint_root
+from shared.rendering.lowpoly_promote import (
+    _chain, _iter_dobjs, _share_joint_root, _walk_jobjs_game, _walk_matanim_joints,
+)
 
 
 def _compact_display(dat, polygon, buffers):
@@ -58,8 +60,57 @@ def _compact_display(dat, polygon, buffers):
     return display, commands
 
 
-def finish_model(original, imported, edits):
-    """Splice native polygons after Blender and HSDRaw have finished in scratch."""
+def texture_animations(d, root):
+    """{part: its texture animations}. The two trees pair joint by joint, then part by part."""
+    animated = next((offset for name, offset in d.roots if name.endswith('_matanim_joint')), None)
+    if animated is None:
+        return {}
+    parts = {dobj for _, dobj in _iter_dobjs(d, root)}
+    return {dobj: _chain(d, d.ptr(material + 8), 0)
+            for joint, node in zip(_walk_jobjs_game(d, root), _walk_matanim_joints(d, animated))
+            if d.ptr(joint + 0x10) in parts
+            for dobj, material in zip(_chain(d, d.ptr(joint + 0x10), 4), _chain(d, d.ptr(node + 8), 0))}
+
+
+def _own_texture(dat, part, pictures, images, animations):
+    """Give one part its own copy of a texture. Every other part keeps the shared one.
+
+    ``pictures`` is the still texture, then each frame of its blink. None keeps the one there.
+    """
+    def copy(start, size):
+        dest = dat.append(dat.raw(start, size), align=4)
+        dat.relocs.update(dest + i for i in range(0, size, 4) if start + i in dat.relocs)
+        return dest
+
+    def put(field, picture):
+        if picture and picture not in images:
+            (kind, width, height), pixels = picture
+            images[picture] = dat.append(
+                struct.pack('>IHHIIff', dat.append(pixels), width, height, kind, 0, 0, 0), align=4)
+            dat.relocs.add(images[picture])
+        if picture:
+            dat.repoint(field, images[picture])
+
+    still, *frames = pictures
+    material = copy(dat.ptr(part + 8), 0x18)
+    texture = copy(dat.ptr(material + 8), 0x5C)
+    dat.repoint(part + 8, material)
+    dat.repoint(material + 8, texture)
+    put(texture + 0x4C, still)
+    for animation in animations:
+        count = dat.u16(animation + 0x14)
+        if count:
+            table = copy(dat.ptr(animation + 0xC), 4 * count)
+            dat.repoint(animation + 0xC, table)
+            for i in range(count):
+                put(table + 4 * i, frames.pop(0))
+
+
+def finish_model(original, imported, edits, textures):
+    """Splice native polygons after Blender and HSDRaw have finished in scratch.
+
+    ``textures`` holds the pictures of each part that needs its own texture.
+    """
     old, new = DatFile(original), DatFile(imported)
     before, after = _share_joint_root(old)[1], _share_joint_root(new)[1]
     if before is None or after is None:
@@ -71,7 +122,8 @@ def finish_model(original, imported, edits):
     if len(original_objects) != len(objects) or len(original_joints) != len(joints):
         raise ValueError('Import changed the model layout. No copy saved.')
 
-    buffers, blocks, replacements = {}, {}, {}
+    buffers, blocks, replacements, images = {}, {}, {}, {}
+    animations = texture_animations(old, before) if textures else {}
     for edit in edits:
         i = edit['index']
         field = original_objects[i] + 12
@@ -83,6 +135,8 @@ def finish_model(original, imported, edits):
         head = source.ptr(objects[i] + 12)
         if head is None or target.ptr(field) is None:
             raise ValueError('This part has no drawable geometry.')
+        if i in textures:
+            _own_texture(target, original_objects[i], textures[i], images, animations.get(original_objects[i], ()))
         replacements[field] = head
         for poly in chain(source, head, 4):
             display, commands = _compact_display(source, poly, buffers)

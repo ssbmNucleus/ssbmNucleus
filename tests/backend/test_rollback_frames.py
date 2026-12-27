@@ -246,13 +246,13 @@ def test_analyzer_version_marks_rows_for_re_mining(tmp_path, monkeypatch):
     assert cov == {"mined": 1, "pending": 2, "total": 3, "stale": 1}
 
     started = []
-    monkeypatch.setattr(deep_stats, "start_mining", lambda c: started.append(c) or {"started": True})
+    monkeypatch.setattr(deep_stats, "start_mining", lambda c, source: started.append((c, source)) or {"started": True})
     monkeypatch.setattr(deep_stats, "_resumed", set())
     monkeypatch.setattr(deep_stats.jobs, "active_job", lambda kind: None)
     assert deep_stats.resume_after_update(cov, 2) is True
     assert deep_stats.resume_after_update(cov, 2) is False          # once per run
     assert deep_stats.resume_after_update(dict(cov, stale=0), 9) is False
-    assert started == [2]
+    assert started == [(2, "online")]
 
 
 def test_conversion_sidecars_from_the_old_detector_do_not_upload_again(tmp_path):

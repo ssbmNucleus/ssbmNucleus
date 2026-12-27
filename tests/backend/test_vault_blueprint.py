@@ -36,6 +36,9 @@ def client(monkeypatch):
     # threads that would index and upload for real.
     kicks = []
     monkeypatch.setattr(vault_jobs, "kick_autorun", lambda: kicks.append(True))
+    # The combos routes start the ranking job; its thread would still hold the
+    # database when the teardown below deletes it.
+    monkeypatch.setattr(combo_index, "ensure_ranked", lambda conn: None)
     app = Flask(__name__)
     app.register_blueprint(bp_module.nucleome_bp)
     test_client = app.test_client()

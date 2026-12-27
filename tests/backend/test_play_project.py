@@ -19,8 +19,8 @@ from PIL import Image
 from tests.paths import BACKEND
 from tests.backend.test_play_adding import _disc, _games, _wait, play
 from tests.backend.test_vanilla_refs import build_mini_iso
-from core import jobs
-from play import launch, managed, platforms, project, session_settings, shelf
+from core import jobs, log_redaction
+from play import crash_report, launch, managed, platforms, project, report, session_settings, shelf
 from play.routes.play import play_bp
 from core.stages import ALL_STAGES
 from projects.install import melee_unlocked, mod_sources, unlocked_project
@@ -686,6 +686,105 @@ def test_reexport_rebuilds_the_catalog_and_keeps_saves_replays_and_settings(work
     assert shelf.project_entry(new['projectKey'])['name'] == 'New name'
 
 
+def _source(ws, entry_id, *known):
+    answer = ws.web.post(f'/api/play/shelf/{entry_id}/project', json={'known': [str(path) for path in known]},
+                         headers={'X-Nucleus-UI-Key': 'window-only-key'})
+    assert answer.status_code == 200, answer.json
+    return answer.json['projectPath']
+
+
+def _copy_project(ws, name):
+    folder = ws.project.parent.with_name(name)
+    shutil.copytree(ws.project.parent, folder)
+    return folder / ws.project.name
+
+
+def _change_card(entry_id, **fields):
+    data = shelf.read_json(shelf.play_root() / shelf.SHELF_FILE, {})
+    row = next(row for row in data['entries'] if row['id'] == entry_id)
+    for key, value in fields.items():
+        row.pop(key, None)
+        if value is not None:
+            row[key] = value
+    shelf.write_json(shelf.play_root() / shelf.SHELF_FILE, data)
+
+
+def test_a_card_finds_the_project_it_was_exported_from(workspace, monkeypatch):
+    setup_mods(workspace, monkeypatch)
+    other = _copy_project(workspace, 'another project')
+    card = export_result(workspace)['entryId']
+    assert _source(workspace, card) == str(workspace.project)
+    assert _source(workspace, 'retail', other, workspace.project) is None
+
+    # A card from before the location was saved is found among the projects the picker lists.
+    _change_card(card, projectPath=None)
+    assert _source(workspace, card) is None
+    assert _source(workspace, card, other, workspace.project) == str(workspace.project)
+
+    # Moved and renamed, with another project now at the saved location.
+    _change_card(card, projectPath=str(workspace.project))
+    moved = workspace.project.parent.with_name('moved') / 'Renamed.mexproj'
+    workspace.project.parent.rename(moved.parent)
+    (moved.parent / workspace.project.name).rename(moved)
+    shutil.copytree(other.parent, workspace.project.parent)
+    assert _source(workspace, card, other, workspace.project) is None
+    assert _source(workspace, card, other, moved) == str(moved)
+
+    # The next export records where it is now.
+    workspace.current[0] = moved
+    assert export_result(workspace)['entryId'] == card
+    assert _source(workspace, card) == str(moved)
+    shutil.rmtree(moved.parent)
+    assert _source(workspace, card, other, moved) is None
+
+
+def test_moving_the_data_folder_does_not_send_a_card_to_the_old_copy(workspace, monkeypatch):
+    setup_mods(workspace, monkeypatch)
+    card = export_result(workspace)['entryId']
+    copy = _copy_project(workspace, 'new data folder')
+    assert _source(workspace, card, copy) == str(copy)
+    assert _source(workspace, card, copy, workspace.project) == str(workspace.project)
+
+
+def test_a_card_from_before_card_ids_finds_its_project_by_location(workspace, monkeypatch):
+    setup_mods(workspace, monkeypatch)
+    card = export_result(workspace)['entryId']
+    (workspace.project.parent / mod_sources.RECORD).unlink()
+    _change_card(card, projectPath=None, projectKey=os.path.normcase(str(workspace.project)))
+    assert _source(workspace, card, workspace.project) == str(workspace.project)
+    assert not (workspace.project.parent / mod_sources.RECORD).exists()
+
+
+def test_the_project_location_is_in_nothing_a_player_sends(workspace, monkeypatch, caplog):
+    setup_mods(workspace, monkeypatch)
+    private = workspace.project.parent.with_name('Private place')
+    workspace.project.parent.rename(private)
+    workspace.current[0] = private / workspace.project.name
+    caplog.set_level('DEBUG')
+    result = export_result(workspace)
+    entry = shelf.get(result['entryId'])
+    assert _source(workspace, entry['id']) == str(workspace.current[0])
+    work = shelf.data_dir(entry)
+    work.mkdir(parents=True)
+    (work / launch.LOG_FILE).write_text('started\n')
+    session = crash_report.collect_session(entry, {'started_at': 0, 'result': {'outcome': 'crashed'}})
+    sent = [workspace.web.get('/api/play/shelf').get_data(as_text=True), json.dumps(jobs.list_jobs()),
+            json.dumps(report.collect(entry['id'])[0]), json.dumps(session['info']), caplog.text,
+            *(item['data'].decode() for item in session['files'])]
+    with zipfile.ZipFile(BytesIO(crash_report.build_zip(session))) as archive:
+        sent += [archive.read(name).decode() for name in archive.namelist()]
+    assert not [text for text in sent if 'Private place' in text]
+
+    # The app's log names every project that is opened. What is sent of it does not.
+    name, place = workspace.current[0].name, str(private)
+    for line in (f'Running MexCLI command: mexcli.exe info {private / name}', json.dumps({'projectPath': str(private / name)}),
+                 f'{private.as_posix().upper()}/{name}', f'Project Dir: {place}'):
+        clean = log_redaction.redact_log_text(line)
+        assert 'private place' not in clean.casefold() and log_redaction.PRIVATE_FOLDER in clean
+        assert name.casefold() in clean.casefold() or 'Project Dir' in clean
+    assert 'Private places' in log_redaction.redact_log_text(place + 's')
+
+
 @pytest.mark.parametrize('crashed', [False, True])
 def test_project_session_merges_saved_settings_with_current_shared_settings(workspace, monkeypatch, crashed):
     setup_mods(workspace, monkeypatch)
@@ -1062,6 +1161,24 @@ def test_cancel_is_declined_during_the_shelf_swap(workspace, monkeypatch, write_
         updated = shelf.get(entry['id'])
         assert updated['name'] == 'Updated game'
         assert list(old_game.parent.iterdir()) == [shelf.game_dir(updated)]
+
+
+def test_exporting_again_keeps_the_games_name_and_description(workspace, monkeypatch):
+    setup_mods(workspace, monkeypatch)
+
+    def export(**fields):
+        record = _wait(project.start(**fields))
+        assert record['status'] == 'done', record
+        card = shelf.get(record['result']['entryId'])
+        assert record['result']['name'] == card['name']
+        return card['id'], card['name'], card['description']
+
+    ident, name, description = export(default_name='Project folder')
+    assert (name, description) == ('Project folder', '')
+    shelf.update(ident, name='Friday build', description='For the locals')
+    assert export(default_name='Project folder') == (ident, 'Friday build', 'For the locals')
+    assert export(name='New name', default_name='Project folder') == (ident, 'New name', 'For the locals')
+    assert export(description='') == (ident, 'New name', '')
 
 
 def test_export_from_deep_project_path(workspace, monkeypatch):

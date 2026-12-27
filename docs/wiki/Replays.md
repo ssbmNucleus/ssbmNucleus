@@ -9,8 +9,25 @@ connect codes from the start of the game.
 With a saved connect code, the list includes your games and **Offline** replays from consoles
 or local play. Choose **Any result → Offline** to see only games where no player has a code.
 Ports identify players, such as **P2 Falco vs P4 Marth**. Either character filter matches any
-offline port. Games without a timestamp appear under **Unknown date**. Offline games have
-no personal win or loss and do not affect stats or opponent history.
+offline port. Games without a timestamp appear under **Unknown date**.
+
+Games with a CPU in them and games you played alone, such as Training, are left out of the list and its
+counts, and out of the Combo Video pickers. Turn on **Show CPU and practice games** in the filters to
+include them; Tracker remembers your choice. Target Test and Home-Run Contest recordings are never listed.
+
+A console does not record who you are, so an offline game has no win or loss until you say which
+player you were: click your character in the row. If you used that character in other offline games,
+Nucleus offers to mark those too, where only one player used it. Click your character again to clear it.
+The phone app shows the same result after the next sync. Games you marked count in
+[Stats](Stats-And-Tournaments.md) under **Offline** and **All**. They never affect opponent history.
+
+To mark many at once, ask Randall or [your own AI](Assistant.md): "mark all the blue Falco games today as me".
+You can name the character, costume color, port, stage and dates. A game that two players fit, such as two
+blue Falcos, is left alone and reported; say the port to settle it. It can also unmark, or just tell you what it
+would mark.
+
+A game that was cut off, for example by switching the Wii off, is listed up to where the recording
+stopped, once the file has been unchanged for ten minutes.
 
 ## Replay folders
 
@@ -25,6 +42,11 @@ drive that is unplugged, it is left out of the list without a warning and comes 
 scanning it, change the folder in the game's settings.
 Select **Add folder…** to include another directory and its subfolders.
 Separate copies of a replay count as separate games.
+
+Tracker reads `.slp` replays and compressed `.slpz` ones (made by the slpz tool or Nucleus Unlocked), and
+stats, combos, **Lite**, **Watch** and Combo Video work the same for both. A `.slp` and a `.slpz` with the same
+name in the same folder count as one game, and a replay you compress or unpack in place keeps its history.
+To play a `.slpz`, Nucleus unpacks a temporary copy in its own data folder, never in your replay folder.
 
 If a listed folder with indexed games disappears or a scan finds no replays in it, Tracker shows **Missing**
 and keeps its indexed games. A chosen folder is not shown as Missing: it leaves the list instead, and its games

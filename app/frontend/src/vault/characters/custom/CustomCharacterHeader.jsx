@@ -1,6 +1,7 @@
 import { playHoverSound, playSound } from '../../../shared/audio/sounds'
 import { CharacterFranchiseLine } from './CharacterSeriesSection'
 import { backendMediaUrl } from '../../../shared/config/config.js'
+import ExportPicture from '../../lib/ExportPicture'
 
 // Header of a custom character's page: editable icon, name and franchise,
 // and the result-screen banner.
@@ -23,6 +24,8 @@ export default function CustomCharacterHeader({
         ) : (
           <span className="custom-char-icon-placeholder">{(character.name || '?')[0]}</span>
         )}
+        <ExportPicture src={iconUrl} parts={[character.name, 'css_icon']} what="icon"
+          className="custom-char-icon-edit custom-char-export" />
         <span className="custom-char-icon-edit">✎</span>
       </div>
       <input
@@ -101,6 +104,8 @@ export default function CustomCharacterHeader({
             alt="result banner"
             className="custom-char-banner-img"
           />
+          <ExportPicture src={backendMediaUrl(bigBanner.url, assetBust || undefined)} what="banner"
+            parts={[character.name, 'banner']} className="custom-char-icon-edit custom-char-export" />
           <span className="custom-char-icon-edit">✎</span>
         </div>
       )}

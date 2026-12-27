@@ -51,6 +51,7 @@ from core.child_procs import own
 from core.config import OUTPUT_PATH, PROJECT_ROOT
 
 from ..store.slp_meta import parse_slp
+from ..store.slpz import playable
 from . import seek
 from .dolphin_config import (_ASPECT_KEY, _clear_old_dumps, _dolphin_ini, _ensure_video_backend,
                              _force_aspect, _force_render_window, _game_settings_dir, _gfx_ini,
@@ -413,7 +414,7 @@ def _run_job(job, replay_path, vanilla_iso, selections, stage=None, record=False
             fd, comm_path = tempfile.mkstemp(suffix=".json", prefix="nucleome_comm_")
             if record:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump({"mode": "normal", "replay": replay_path,
+                    json.dump({"mode": "normal", "replay": playable(replay_path),
                                "isRealTimeMode": False,
                                "commandId": uuid.uuid4().hex}, f)
             else:

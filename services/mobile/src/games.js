@@ -6,6 +6,9 @@
 import { charName, stageName, formatDuration } from '../../../app/frontend/src/shared/data/meleeNames'
 import { cachedRank, fetchRanks, rankAsked } from './api'
 import { emptyLibraryText } from './library-status'
+import { isOffline, portName } from '../../../app/frontend/src/tracker/replays/replayLabel.js'
+import { PRACTICE_LABEL, practiceShown, setPracticeShown } from '../../../app/frontend/src/tracker/replays/practiceGames.js'
+import { shownGames } from './listed-games'
 import {
   el, esc, stockSrc, stockFallback, stageSrc, rankSrc, shortDate, monthLabel, num,
   sheet, sheetRow,
@@ -60,14 +63,22 @@ function opps(g) {
     : (g.players || []).slice(1)
 }
 
+// Who "me" can be for the character filters: in an offline game nobody is
+// marked in, either player (as on the desktop).
+function sides(g) {
+  const m = me(g)
+  return m ? [m] : isOffline(g.players || []) ? g.players : []
+}
+
 export function applyFilters(games, f, sort) {
   const out = games.filter((g) => {
-    const m = me(g)
     const os = opps(g)
-    if (f.myChar !== '' && (!m || String(m.character) !== f.myChar)) return false
-    if (f.oppChar !== '' && !os.some((p) => String(p.character) === f.oppChar)) return false
+    if (f.myChar !== '' || (f.oppChar !== '' && sides(g).length > 1)) {
+      if (!sides(g).some((m) => (f.myChar === '' || String(m.character) === f.myChar)
+        && (f.oppChar === '' || g.players.some((p) => p !== m && String(p.character) === f.oppChar)))) return false
+    } else if (f.oppChar !== '' && !os.some((p) => String(p.character) === f.oppChar)) return false
     if (f.stage !== '' && String(g.stage) !== f.stage) return false
-    if (f.result !== '' && g.result !== f.result) return false
+    if (f.result === 'offline' ? !isOffline(g.players || []) : f.result !== '' && g.result !== f.result) return false
     if (f.teams === 'singles' && g.is_teams) return false
     if (f.teams === 'doubles' && !g.is_teams) return false
     if (f.opponent) {
@@ -128,12 +139,12 @@ export function paintRanks(root) {
   }
 }
 
-function sideHtml(p, side, stocks) {
+function sideHtml(p, side, stocks, offline) {
   if (!p) return `<div class="pl pl--${side}"></div>`
   const icon = `<img class="pl-char" src="${stockSrc(p.character, p.costume)}" alt=""
     onerror="${stockFallback(p.character)}" title="${esc(charName(p.character))}">`
   const id = `<span class="pl-id">
-      <span class="pl-name">${esc(playerName(p))}</span>
+      <span class="pl-name">${esc(offline ? portName(p) : playerName(p))}</span>
       ${p.code ? `<span class="pl-tag">${esc(p.code)}</span>` : ''}
       ${stockPips(p, stocks)}
     </span>`
@@ -149,20 +160,23 @@ export function rowHtml(g, i, animate) {
   const res = g.result || 'unknown'
   const badge = res === 'win' ? 'W' : res === 'loss' ? 'L' : '–'
 
+  const ps = g.players || []
+  const offline = isOffline(ps)
+
   let body
-  if (m && os.length === 1) {
+  if (ps.length === 2 && (m || offline)) {
+    const [left, right] = m ? [m, os[0]] : ps
     body = `<div class="versus">
-        ${sideHtml(m, 'left', st[String(m.port)])}
+        ${sideHtml(left, 'left', st[String(left.port)], offline)}
         <span class="vs-mid">vs</span>
-        ${sideHtml(os[0], 'right', st[String(os[0].port)])}
+        ${sideHtml(right, 'right', st[String(right.port)], offline)}
       </div>`
   } else {
-    const ps = g.players || []
     body = `<div class="multi">
         <span class="multi-chars">${ps.map((p, k) => `${k ? '<span class="vs-mid">vs</span>' : ''}
           <img class="pl-char" src="${stockSrc(p.character, p.costume)}" alt=""
-               onerror="${stockFallback(p.character)}">${esc(charName(p.character))}`).join('')}</span>
-        <span class="multi-opp">${esc(os.map((p) => p.name || p.code || 'Player').join(', '))}</span>
+               onerror="${stockFallback(p.character)}">${esc(offline ? portName(p) : charName(p.character))}`).join('')}</span>
+        <span class="multi-opp">${esc(offline ? 'Offline' : os.map((p) => p.name || p.code || 'Player').join(', '))}</span>
       </div>`
   }
 
@@ -176,7 +190,7 @@ export function rowHtml(g, i, animate) {
              onerror="this.style.display='none'">
         <span class="stg">${esc(stageName(g.stage))}</span>
         <span class="dot">·</span>
-        <span>${shortDate(g.start_at)}</span>
+        <span>${offline ? 'Offline · ' : ''}${g.start_at ? shortDate(g.start_at) : 'Unknown date'}</span>
         <span class="grow"></span>
         <span class="dur">${formatDuration(g.duration_s)}</span>
       </span>
@@ -187,11 +201,12 @@ export function rowHtml(g, i, animate) {
 export function facetsOf(games) {
   const my = new Map(), opp = new Map(), stages = new Map()
   for (const g of games) {
-    const m = me(g)
-    if (m && m.character != null) my.set(m.character, (my.get(m.character) || 0) + 1)
-    for (const p of opps(g)) {
-      if (p.character != null) opp.set(p.character, (opp.get(p.character) || 0) + 1)
+    const m = sides(g)
+    const count = (map, players) => {
+      for (const c of new Set(players.map((p) => p.character))) if (c != null) map.set(c, (map.get(c) || 0) + 1)
     }
+    count(my, m)
+    count(opp, m.length > 1 ? m : opps(g))
     if (g.stage != null) stages.set(g.stage, (stages.get(g.stage) || 0) + 1)
   }
   const sorted = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])
@@ -202,7 +217,7 @@ const filterCount = (f) => ['myChar', 'oppChar', 'stage', 'result', 'teams', 'st
   .filter((k) => f[k] !== '').length
 
 // ── the filter sheet: grouped chip sections, applied live ─────────────────
-function openFilterSheet(facets, onChange) {
+function openFilterSheet(facets, onChange, onPractice) {
   const sh = sheet('Filters')
   const f = state.filters
 
@@ -223,8 +238,18 @@ function openFilterSheet(facets, onChange) {
     sh.body.appendChild(row)
   }
 
-  chipGroup('Result', [['win', 'Wins'], ['loss', 'Losses']], 'result')
+  chipGroup('Result', [['win', 'Wins'], ['loss', 'Losses'], ['offline', 'Offline']], 'result')
   chipGroup('Mode', [['singles', 'Singles'], ['doubles', 'Doubles']], 'teams')
+  // a remembered preference, not a filter: no pill, no dot, and Clear leaves it
+  const practice = sheetRow({ label: PRACTICE_LABEL, checked: practiceShown() })
+  practice.setAttribute('aria-pressed', String(practiceShown()))
+  practice.addEventListener('click', () => {
+    setPracticeShown(!practiceShown())
+    onPractice()
+    sh.close()
+  })
+  sh.body.appendChild(practice)
+
   // No top-N caps. A filter you cannot reach is not a filter: Corneria sat
   // outside the tenth-most-played stage and simply did not exist in this
   // sheet, and the same was true of every character past the twelfth. The
@@ -275,7 +300,7 @@ function pillsHtml(f) {
   const out = []
   const add = (key, label, value) => out.push(
     `<span class="pill" data-k="${key}"><b>${label}</b> ${esc(value)}<span class="x">×</span></span>`)
-  if (f.result) add('result', '', f.result === 'win' ? 'Wins' : 'Losses')
+  if (f.result) add('result', '', { win: 'Wins', loss: 'Losses', offline: 'Offline' }[f.result])
   if (f.teams) add('teams', '', f.teams === 'singles' ? 'Singles' : 'Doubles')
   if (f.myChar !== '') add('myChar', 'Me:', charName(Number(f.myChar)))
   if (f.oppChar !== '') add('oppChar', 'Vs:', charName(Number(f.oppChar)))
@@ -286,10 +311,11 @@ function pillsHtml(f) {
 
 // `status` explains an empty list: {synced, codes, loading} — see
 // library-status.js (bug #64). Optional; callers without it get the old text.
-export function renderGames(root, games, onOpen, onSettings, status = null) {
+export function renderGames(root, library, onOpen, onSettings, status = null) {
+  let games = shownGames(library)
   root.innerHTML = ''
   const head = el(`<div class="head frosted">
-    <div><h1>Games</h1><div class="sub">${num(games.length)} synced</div></div>
+    <div><h1>Games</h1><div class="sub" id="h-count">${num(games.length)} synced</div></div>
     <span class="grow"></span>
     <button class="headbtn" id="h-sort" aria-label="Sort">${SORT_ICON}</button>
     <button class="headbtn" id="h-filter" aria-label="Filter">${FILTER_ICON}</button>
@@ -300,7 +326,7 @@ export function renderGames(root, games, onOpen, onSettings, status = null) {
   const body = el('<div class="pagebody"></div>')
   root.appendChild(body)
 
-  const facets = facetsOf(games)
+  let facets = facetsOf(games)
 
   const search = el(`<div class="searchrow">
     <input type="search" placeholder="Search opponent name or code"
@@ -337,7 +363,12 @@ export function renderGames(root, games, onOpen, onSettings, status = null) {
   }
   const refresh = () => { syncFilterDot(); pills.innerHTML = pillsHtml(state.filters); renderList() }
   head.querySelector('#h-sort').addEventListener('click', () => openSortSheet(refresh))
-  filterBtn.addEventListener('click', () => openFilterSheet(facets, refresh))
+  filterBtn.addEventListener('click', () => openFilterSheet(facets, refresh, () => {
+    games = shownGames(library)
+    facets = facetsOf(games)
+    head.querySelector('#h-count').textContent = `${num(games.length)} synced`
+    refresh()
+  }))
   head.querySelector('#h-gear').addEventListener('click', () => onSettings && onSettings())
   syncFilterDot()
   pills.innerHTML = pillsHtml(state.filters)
@@ -381,8 +412,7 @@ export function renderGames(root, games, onOpen, onSettings, status = null) {
     const frag = document.createDocumentFragment()
     const animate = firstRender && shown === 0
     const fold = grouped()
-    let lastYm = shown > 0 && filtered[shown - 1].start_at
-      ? filtered[shown - 1].start_at.slice(0, 7) : null
+    let lastYm = shown > 0 ? ymOf(filtered[shown - 1]) : null
     let drawn = 0
     let i = shown
     for (; i < filtered.length && drawn < CHUNK; i++) {
@@ -460,8 +490,8 @@ export function renderGames(root, games, onOpen, onSettings, status = null) {
     sentinel.addEventListener('click', appendChunk)
     listHost.appendChild(sentinel)
     if (!filtered.length) {
-      const why = !games.length && status
-        ? emptyLibraryText({ ...status, listed: games.length }) : null
+      const why = !library.length && status
+        ? emptyLibraryText({ ...status, listed: library.length }) : null
       listHost.insertBefore(el(`<p class="empty">${esc(why || 'No games match these filters.')}</p>`), sentinel)
       sentinel.hidden = true
       return

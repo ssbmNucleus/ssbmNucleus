@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from core import config
+from core import config, gates
 from core.metadata import load_metadata, metadata_transaction
 from randall.website.website import prepare_download, apply_download
 from randall.website.website_posts import inspect_website_mod, set_website_mod_like
@@ -489,6 +489,38 @@ SCHEMAS.append(_schema('undo_delivery',
     'saved copy is a different thing the user has to ask for separately, and this tool cannot do '
     'it. Needs the exact receipt_id from the delivery result; never guess one.',
     {'receipt_id': STRING}, ('receipt_id',)))
+SCHEMAS.append(_schema('mark_my_games',
+    'Tracker: mark which player the user was in many OFFLINE games at once (console and other local replays, which '
+    'hold no connect codes), so those games get a win or loss and count in Stats under Offline. "Mark all the blue '
+    'Falco games today as me" is character Falco, color blue, date today. Describe the user\'s own player with '
+    'character, color and port, and narrow the games with stage, date, since, until or game_ids; every filter given '
+    'must fit. A game where nobody or more than one player fits (two blue Falcos) is left alone and reported in '
+    'left_alone, with its game_ids: a port settles it. Online games and games against a CPU are never touched, and a '
+    'game already marked as another player stays unless replace is true. dry_run reports the same without changing '
+    'anything: use it first when the description is loose. unmark clears the marks of the games that fit. Marks are '
+    'the ones the Replays page sets by clicking a character, and can be changed back at any time.',
+    {'character': {'type': 'string', 'description': 'The character the user played ("Falco", "doc").'},
+     'color': {'type': ['string', 'integer'], 'description': 'Their costume: default, red, blue, green, yellow, black, white, pink, orange, purple, aqua or gray (needs character), or the costume number.'},
+     'port': {'type': 'integer', 'minimum': 1, 'maximum': 4, 'description': 'The controller port the user played on.'},
+     'stage': {'type': 'string', 'description': 'Only games on this stage ("Battlefield", "FD").'},
+     'date': {'type': 'string', 'description': 'One day on this computer\'s calendar: today, yesterday or YYYY-MM-DD (YYYY-MM or YYYY for a whole month or year).'},
+     'since': {'type': 'string', 'description': 'From this day on, instead of date. The same forms.'},
+     'until': {'type': 'string', 'description': 'Up to this day, inclusive.'},
+     'game_ids': {'type': 'array', 'items': {'type': 'integer'}, 'minItems': 1, 'maxItems': 5000, 'description': 'Only these games.'},
+     'unmark': {'type': 'boolean', 'description': 'Clear the marks of the games that fit instead.'},
+     'replace': {'type': 'boolean', 'description': 'Also change games already marked as another player.'},
+     'dry_run': {'type': 'boolean', 'description': 'Only report what would change.'}}))
+
+
+def mark_my_games(**arguments):
+    from tracker.mcp.mark_games import mark_my_games as mark
+    return mark(**arguments)
+
+
+def switched_on(name):
+    """Whether the feature a tool belongs to is on in this build; one that is not is neither offered nor run."""
+    return name != 'mark_my_games' or gates.enabled('nucleome')
+
 
 REGISTRY = {fn.__name__: ToolSpec('automatic', fn) for fn in
             (search_vault, inspect_mod, present_vault_skins, search_docs, preview_portrait, search_website_mods, inspect_website_mod, list_projects, inspect_project)}
@@ -508,6 +540,7 @@ REGISTRY['deliver_to_game'] = ToolSpec('approval', None, prepare_deliver, apply_
 # inventing one, and it is itself reversible by delivering again. Making someone approve
 # an undo is the second 'are you sure?' the product review asks us not to add.
 REGISTRY['undo_delivery'] = ToolSpec('automatic', undo_delivery_tool)
+REGISTRY['mark_my_games'] = ToolSpec('automatic', mark_my_games)
 REGISTRY['organize_skins'] = ToolSpec('approval', organize_skins, _prepare_organization,
                                     lambda args, plan: organize_skins(**args, _expected=plan))
 
@@ -553,7 +586,7 @@ def prepare(name, arguments):
         # supposed to enable.
         raise UnknownTool('This tool is not available. Available operations: '
                           + ', '.join(sorted(REGISTRY)) + '.')
-    if spec.policy not in ('automatic', 'approval'):
+    if spec.policy not in ('automatic', 'approval') or not switched_on(name):
         raise DisabledOperation(f'{name} is not available: it is not enabled in this build.')
     args = json.loads(arguments) if isinstance(arguments, str) else arguments
     if not isinstance(args, dict):

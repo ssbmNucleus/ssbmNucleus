@@ -153,6 +153,8 @@ def create_extra():
             if effect_model.is_image_mod(existing):
                 return jsonify({'success': False,
                                 'error': 'Save color changes as a new color mod; this mod contains an image.'}), 400
+            if (existing.get('modifications') or {}).get('effect_slots') and modifications != existing['modifications']:
+                return jsonify(success=False, error='This Extra contains a model. Create a separate color mod.'), 400
             if sideb_model.is_model_mod(existing) and modifications != existing.get('modifications'):
                 return jsonify({'success': False,
                                 'error': 'This mod contains an afterimage model. Create a separate color mod to change colors.'}), 400

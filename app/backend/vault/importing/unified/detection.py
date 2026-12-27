@@ -671,24 +671,56 @@ def _classify_effect_dats(archive_path, names):
     """For every member that is a known effect file, which extra types can
     read it and whether they differ from vanilla. None when no member is an
     effect file at all."""
-    from .effect_detect import match_target, candidate_effects
+    from .effect_detect import match_target, candidate_effects, target_from_root
+    from . import effect_detect
+    from vault.extras import effect_slots as slots
     found = []
     dat_members = [n for n in names
                    if _looks_like_dat_extension(Path(n).suffix.lower())
                    and not n.endswith('/')][:MAX_FALLBACK_DAT_PARSES]
     for member in dat_members:
-        target, entries = match_target(Path(member).name)
-        if not target:
-            continue
+        target, _ = match_target(Path(member).name)
         data = _read_member(archive_path, member)
         if not data:
             continue
         try:
-            cands = candidate_effects(data, Path(member).name)
+            archive = slots.EffectDat(data)
+            symbol = archive.root_name()
+        except slots.EffectModelError:
+            symbol = ''
+        loose = slots.loose_index(symbol) is not None or slots.loose_resource(symbol)
+        if loose:
+            target = slots.FOX
+        elif symbol.startswith(('ftData', 'eff')):
+            target = target_from_root(symbol) or target
+        if symbol == 'ftDataKirbyCopyFox':
+            target = 'PlKbCpFx.dat'
+        if not target:
+            continue
+        reason = None
+        try:
+            ref = effect_detect._vanilla_ref(target)
+            if ref and Path(ref).read_bytes() == data:
+                reason = 'This file is identical to the original game. There is nothing to import.'
+                cands = []
+            elif symbol and target in slots.SLOTS and archive.root_count > 1:
+                reason = 'This file includes extra data tables. Importing them would change more than the visual effect.'
+                cands = []
+            else:
+                cands = candidate_effects(data, target)
+            if (not reason and symbol.startswith('ftData') and cands and
+                    all(c['differs'] is False for c in cands)):
+                reason = 'No supported visual change was found. Fighter scripts and gameplay changes are not imported.'
+            if loose and not any(c['differs'] for c in cands):
+                reason = ('This effect matches the original game. There is nothing to import.' if cands else
+                          'This model number is not in the Fox and Falco effect file.')
         except Exception as e:
             logger.warning(f'effect detection failed for {member}: {e}')
+            reason = str(e)
             cands = []
-        found.append({'dat': Path(member).name, 'member': member,
+        if not reason and not match_target(target)[0]:
+            continue
+        found.append({'dat': Path(member).name, 'member': member, 'reason': reason, 'loose': loose,
                       'target_file': target, 'candidates': cands})
     if not found:
         return None

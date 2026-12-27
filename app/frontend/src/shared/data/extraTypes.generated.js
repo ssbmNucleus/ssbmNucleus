@@ -44,6 +44,14 @@ export const EXTRA_TYPES = {
       "vanillaHue": 15,
       "properties": [{"id":"color","name":"Fire Color","description":"Falcon Punch fire/bird texture color","format":"RGB"}],
     },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfCaData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Marth": [
     {
@@ -56,6 +64,14 @@ export const EXTRA_TYPES = {
       "icon": "sword",
       "offsets": {"inner":{"size":3,"format":"RGB"},"outer":{"size":3,"format":"RGB"},"alpha_blade":{"size":1,"format":"BYTE"},"alpha_tail":{"size":1,"format":"BYTE"}},
     },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfMsData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Roy": [
     {
@@ -67,6 +83,14 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"inner","name":"Inner Edge","description":"Color along the hilt-side edge of the trail","format":"RGB"},{"id":"outer","name":"Outer Edge","description":"Color along the tip-side edge of the trail","format":"RGB"}],
       "icon": "sword",
       "offsets": {"inner":{"size":3,"format":"RGB"},"outer":{"size":3,"format":"RGB"},"alpha_blade":{"size":1,"format":"BYTE"},"alpha_tail":{"size":1,"format":"BYTE"}},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfFeData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
     },
   ],
   "Link": [
@@ -93,6 +117,17 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Primary","description":"Up-B trail bright core","format":"RGB"},{"id":"color2","name":"Secondary","description":"Up-B trail tint/glow","format":"RGB"}],
       "icon": "spin_attack_trail",
     },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfLkData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+      "shared": true,
+      "owner": "Link",
+      "sharedWith": ["Young Link"],
+    },
   ],
   "Peach": [
     {
@@ -103,6 +138,14 @@ export const EXTRA_TYPES = {
       "type": "model",
       "modelPath": "ftDataPeach/Articles/Articles_3/Model_/RootModelJoint",
       "icon": "effect",
+    },
+    {
+      "id": "turnip",
+      "name": "Turnip",
+      "targetFile": "PlPe.dat",
+      "format": "effect_slots",
+      "description": "Import a Turnip model from a PlPe.dat file.",
+      "offsets": {},
     },
   ],
   "Young Link": [
@@ -194,6 +237,25 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Primary","description":"Cheek spark core color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Cheek spark ambient/glow color","format":"RGB"}],
       "icon": "thunder",
     },
+    {
+      "id": "bolt_model",
+      "name": "Thunder Model",
+      "targetFile": "EfPkData.dat",
+      "format": "effect_slots",
+      "description": "Import a Thunder Model model from a EfPkData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfPkData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+      "shared": true,
+      "owner": "Pikachu",
+      "sharedWith": ["Pichu"],
+    },
   ],
   "Pichu": [
     {
@@ -206,6 +268,14 @@ export const EXTRA_TYPES = {
       "vanilla": {"color1":"FFFFFF","color2":"FFFF00"},
       "properties": [{"id":"color1","name":"Primary","description":"Main bolt color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Bolt glow color","format":"RGB"}],
       "icon": "thunder",
+    },
+    {
+      "id": "pichu_fsmash",
+      "name": "Forward Smash",
+      "targetFile": "EfPkData.dat",
+      "format": "effect_slots",
+      "description": "Import a Forward Smash model from a EfPkData.dat file.",
+      "offsets": {},
     },
   ],
   "Mewtwo": [
@@ -230,6 +300,30 @@ export const EXTRA_TYPES = {
       "vanilla": {"color1":"6600CC","color2":"000000"},
       "properties": [{"id":"color1","name":"Primary","description":"Main swirl color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Swirl secondary color","format":"RGB"}],
       "icon": "shadowball",
+    },
+    {
+      "id": "teleport",
+      "name": "Teleport",
+      "targetFile": "EfMtData.dat",
+      "format": "effect_slots",
+      "description": "Import a Teleport model from a EfMtData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "mewtwo_fsmash",
+      "name": "Forward Smash",
+      "targetFile": "EfMtData.dat",
+      "format": "effect_slots",
+      "description": "Import a Forward Smash model from a EfMtData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfMtData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
     },
   ],
   "Falco": [
@@ -404,6 +498,17 @@ export const EXTRA_TYPES = {
       "properties": [],
       "icon": "effect",
     },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfFxData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+      "shared": true,
+      "owner": "Fox",
+      "sharedWith": ["Falco"],
+    },
   ],
   "Samus": [
     {
@@ -449,6 +554,22 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Ball Color","description":"Fired charge-shot ball color (blue glow / pink ring / white core, recolored together)","format":"RGB"}],
       "icon": "shadowball",
     },
+    {
+      "id": "charge_projectile",
+      "name": "Charge Shot Model",
+      "targetFile": "PlSs.dat",
+      "format": "effect_slots",
+      "description": "Import a Charge Shot Model model from a PlSs.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfSsData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Luigi": [
     {
@@ -491,6 +612,22 @@ export const EXTRA_TYPES = {
       "vanilla": {"color1":"B5F6FF","color2":"0C17D7","hitspark_s11_c1":"B5F6FF","hitspark_s11_c2":"0C17D7"},
       "properties": [{"id":"color1","name":"Primary","description":"Contact-flash inner burst core color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Contact-flash inner burst glow color","format":"RGB"}],
       "icon": "spark",
+    },
+    {
+      "id": "luigi_fireball_model",
+      "name": "Fireball Model",
+      "targetFile": "EfLgData.dat",
+      "format": "effect_slots",
+      "description": "Import a Fireball Model model from a EfLgData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfLgData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
     },
   ],
   "Mario": [
@@ -566,6 +703,30 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Coin Color","description":"Up-B coin sprite color (spin poses; shared with Dr. Mario)","format":"RGB"}],
       "icon": "upb",
     },
+    {
+      "id": "fireball_model",
+      "name": "Fireball Model",
+      "targetFile": "PlMr.dat",
+      "format": "effect_slots",
+      "description": "Import a Fireball Model model from a PlMr.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "fireball_flare",
+      "name": "Fireball Flare",
+      "targetFile": "EfMrData.dat",
+      "format": "effect_slots",
+      "description": "Import a Fireball Flare model from a EfMrData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfMrData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Dr. Mario": [
     {
@@ -577,6 +738,14 @@ export const EXTRA_TYPES = {
       "vanilla": {"color1":"FFFFFF","color2":"FFFFFF","cloth_c1":"FFFFFF","cloth_c2":"FFFFFF"},
       "properties": [{"id":"color1","name":"Primary","description":"Cape cloth color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Cape cloth secondary/shading color","format":"RGB"}],
       "icon": "sideb",
+    },
+    {
+      "id": "pill",
+      "name": "Pill",
+      "targetFile": "PlDr.dat",
+      "format": "effect_slots",
+      "description": "Import a Pill model from a PlDr.dat file.",
+      "offsets": {},
     },
   ],
   "Ness": [
@@ -665,6 +834,25 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Flash Core","description":"Transform chest-flash core color (down-B, both forms)","format":"RGB"},{"id":"color2","name":"Flash Glow","description":"Transform chest-flash environmental glow color (down-B, both forms)","format":"RGB"}],
       "icon": "downb",
     },
+    {
+      "id": "nayru",
+      "name": "Nayru's Love",
+      "targetFile": "EfZdData.dat",
+      "format": "effect_slots",
+      "description": "Import a Nayru's Love model from a EfZdData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfZdData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+      "shared": true,
+      "owner": "Zelda",
+      "sharedWith": ["Sheik"],
+    },
   ],
   "Bowser": [
     {
@@ -690,6 +878,30 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Flame Texture Color","description":"Fire breath flame body texture color","format":"RGB"}],
       "icon": "fireball",
     },
+    {
+      "id": "koopa_klaw",
+      "name": "Koopa Klaw",
+      "targetFile": "EfKpData.dat",
+      "format": "effect_slots",
+      "description": "Import a Koopa Klaw model from a EfKpData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "whirling_fortress",
+      "name": "Whirling Fortress",
+      "targetFile": "EfKpData.dat",
+      "format": "effect_slots",
+      "description": "Import a Whirling Fortress model from a EfKpData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfKpData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Jigglypuff": [
     {
@@ -701,6 +913,14 @@ export const EXTRA_TYPES = {
       "vanilla": {"note_red_core":"FFFFFF","note_red_glow":"FF0000","note_blue_core":"FFFFFF","note_blue_glow":"0000FF","note_green_core":"FFFFFF","note_green_glow":"00FF00"},
       "properties": [{"id":"note_red_core","name":"Red Note Core","description":"Red note bright core","format":"RGB"},{"id":"note_red_glow","name":"Red Note Glow","description":"Red note fill/glow","format":"RGB"},{"id":"note_blue_core","name":"Blue Note Core","description":"Blue note bright core","format":"RGB"},{"id":"note_blue_glow","name":"Blue Note Glow","description":"Blue note fill/glow","format":"RGB"},{"id":"note_green_core","name":"Green Note Core","description":"Green note bright core","format":"RGB"},{"id":"note_green_glow","name":"Green Note Glow","description":"Green note fill/glow","format":"RGB"}],
       "icon": "upb",
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfPrData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
     },
   ],
   "Ganondorf": [
@@ -796,6 +1016,30 @@ export const EXTRA_TYPES = {
       "properties": [{"id":"color1","name":"Primary","description":"Copied fireball smoke/trail/particle core color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Copied fireball sustained tint / glow","format":"RGB"}],
       "icon": "fireball",
     },
+    {
+      "id": "final_cutter",
+      "name": "Final Cutter",
+      "targetFile": "EfKbData.dat",
+      "format": "effect_slots",
+      "description": "Import a Final Cutter model from a EfKbData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "kirby_dash",
+      "name": "Dash Attack",
+      "targetFile": "EfKbData.dat",
+      "format": "effect_slots",
+      "description": "Import a Dash Attack model from a EfKbData.dat file.",
+      "offsets": {},
+    },
+    {
+      "id": "particles",
+      "name": "Particle Effects",
+      "targetFile": "EfKbData.dat",
+      "format": "effect_slots",
+      "offsets": {},
+      "description": "Particle colors and images can affect several moves.",
+    },
   ],
   "Ice Climbers": [
     {
@@ -807,6 +1051,16 @@ export const EXTRA_TYPES = {
       "vanilla": {"birth_a_c1":"79B8F7","birth_a_c2":"0101F9","birth_b_c1":"2E66FF","birth_b_c2":"0B07EE","birth_c_c1":"679CFE","sparkle_c1":"FAFCFF","sparkle_c2":"515DFF","sparkle2_c1":"BAEEFF","variant_a_c1":"FAFCFF","variant_a_c2":"2E17FF","variant_b_c1":"1AB4DE","variant_c_c1":"FAFCFF","variant_c_c2":"2E17FF","variant_d_c1":"82EBFF"},
       "properties": [{"id":"color1","name":"Primary","description":"Ice Shot birth swirl and sparkle core color","format":"RGB"},{"id":"color2","name":"Secondary","description":"Ice Shot sustained blue tint","format":"RGB"}],
       "icon": "neutralb",
+    },
+  ],
+  "Sheik": [
+    {
+      "id": "needles_chain",
+      "name": "Needles and Chain",
+      "targetFile": "PlSk.dat",
+      "format": "effect_slots",
+      "description": "Import a Needles and Chain model from a PlSk.dat file.",
+      "offsets": {},
     },
   ],
 }

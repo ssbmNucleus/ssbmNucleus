@@ -75,7 +75,7 @@ def api_fixture(monkeypatch):
                      _user_codes=lambda c: [], _synced_game_ids=lambda c, ids: set(),
                      _int_arg=lambda name: int(request.args[name]) if name in request.args else None,
                      _float_arg=lambda name: float(request.args[name]) if name in request.args else None,
-                     _day_arg=lambda name: request.args.get(name))
+                     _day_arg=lambda name: request.args.get(name), _practice_arg=lambda: False)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'tracker-share-routes', 'exec'), namespace)
     app = Flask(__name__)
     app.config['TESTING'] = True

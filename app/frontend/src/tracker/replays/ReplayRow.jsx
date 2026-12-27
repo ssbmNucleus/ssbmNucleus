@@ -97,9 +97,22 @@ function PlayerSide({ player, rank, side, stocks }) {
 
 // One replay row: result badge, the versus block, stage, time, Watch.
 // `instant` skips the staggered entrance (page swaps within a month).
-export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instant, selected, onSelect, muReplay = null, onMuWatch }) {
+export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instant, selected, onSelect, onMe, muReplay = null, onMuWatch }) {
   const checkingMu = muReplay?.checkingPath != null && muReplay.checkingPath === g.path
   const offline = isOffline(g.players)
+  // an offline game says who sat in which port, not who you are: you pick
+  const nameEl = (p) => {
+    const name = offline ? portName(p) : charName(p.character)
+    if (!offline || p.type === 1) return name
+    const mine = p.port === g.user_port
+    return (
+      <button type="button" className={`replay-me ${mine ? 'is-me' : ''}`} aria-pressed={mine}
+              onMouseEnter={playHoverSound} onClick={() => onMe(g, mine ? null : p.port)}
+              title={mine ? 'You played this port. Click to clear' : 'This was me'}>
+        {name}
+      </button>
+    )
+  }
   const me = g.players.find((p) => p.port === g.user_port)
   const opps = g.players.filter((p) => p.port !== g.user_port)
   const gs = stocks[g.id] || {}
@@ -129,7 +142,7 @@ export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instan
         </a>}
       </span>
       </div>
-      {me && opps.length === 1 ? (
+      {me && opps.length === 1 && !offline ? (
         <div className="replay-versus">
           <PlayerSide player={me} rank={ranks[me.code]} side="left" stocks={gs[me.port]} />
           <span className="replay-vs-mid">vs</span>
@@ -142,12 +155,12 @@ export default function ReplayRow({ g, i, ranks, stocks, onWatch, onLite, instan
               <span key={p.port}>
                 {idx > 0 && <span className="replay-vs"> vs </span>}
                 <StockIcon player={p} />
-                {offline ? portName(p) : charName(p.character)}
+                {nameEl(p)}
               </span>
             ))}
           </span>
           <span className="replay-opponent">
-            {offline ? 'Offline · No connect codes' : opps.map((p) => p.name || p.code || (p.type === 1 ? 'CPU' : 'Player')).join(', ')}
+            {offline ? `Offline · ${me ? `You were P${me.port}` : 'Click your character'}` : opps.map((p) => p.name || p.code || (p.type === 1 ? 'CPU' : 'Player')).join(', ')}
           </span>
         </div>
       )}

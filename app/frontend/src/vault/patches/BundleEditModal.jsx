@@ -4,6 +4,7 @@
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { backendMediaUrl } from '../../shared/config/config.js'
 import { appConfirm } from '../../shared/ui/appDialogs'
+import ExportPicture from '../lib/ExportPicture'
 import './PatchEditModal.css'
 
 export default function BundleEditModal({
@@ -59,6 +60,8 @@ export default function BundleEditModal({
           >
             ✎
           </button>
+          <ExportPicture src={bundle.imageUrl} parts={[bundle.name]} what="image" label="Export image"
+            className="btn-export-screenshot" />
         </div>
 
         <div className="edit-field">

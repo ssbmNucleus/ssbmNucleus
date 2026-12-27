@@ -15,7 +15,7 @@ from pathlib import Path
 from flask import Blueprint, request, jsonify
 
 from core.config import PROJECT_ROOT, VANILLA_ASSETS_DIR, STORAGE_PATH
-from core.constants import CHAR_PREFIXES, VANILLA_CSS_COLOR_ORDER, vanilla_costume_specs
+from core.constants import CHAR_PREFIXES, VANILLA_CSS_COLOR_ORDER, VANILLA_TEAM_SLOTS, vanilla_costume_specs
 from core.state import get_mex_manager, reload_mex_manager, mexcli_lock, get_current_project_path
 from core.metadata import load_metadata
 from core.active_portrait import (keep_rendered_portraits, needs_portrait, prepare_install_zip,
@@ -223,22 +223,6 @@ _VANILLA_COSTUME_NAMES = {
     'Or': 'Orange', 'La': 'Purple', 'Aq': 'Aqua', 'Gy': 'Gray',
 }
 
-# Vanilla team selections are not always the literal red/blue/green costume
-# filenames (Mario, Peach, Luigi, Marth, etc. use different defaults).
-_VANILLA_TEAM_SLOTS = {
-    'Mario': (0, 3, 4), 'Fox': (1, 2, 3), 'C. Falcon': (2, 5, 4),
-    'DK': (2, 3, 4), 'Kirby': (3, 2, 4), 'Bowser': (1, 2, 0),
-    'Link': (1, 2, 0), 'Sheik': (1, 2, 3), 'Ness': (0, 2, 3),
-    'Peach': (0, 3, 4), 'Ice Climbers': (3, 0, 1),
-    'Pikachu': (1, 2, 3), 'Samus': (0, 4, 3), 'Yoshi': (1, 2, 0),
-    'Jigglypuff': (1, 2, 3), 'Mewtwo': (1, 2, 3),
-    'Luigi': (3, 2, 0), 'Marth': (1, 0, 2), 'Zelda': (1, 2, 3),
-    'Young Link': (1, 2, 0), 'Dr. Mario': (1, 2, 3),
-    'Falco': (1, 2, 3), 'Pichu': (1, 2, 3),
-    'Mr. Game & Watch': (1, 2, 3), 'Ganondorf': (1, 2, 3),
-    'Roy': (1, 2, 3),
-}
-
 _VANILLA_RESET_PAIRS = {
     'Zelda': ('Zelda', 'Sheik'),
     'Sheik': ('Zelda', 'Sheik'),
@@ -344,7 +328,7 @@ def _build_vanilla_reset_manifest(temp_dir, requested_character):
                 for color, slot in specs
             ],
         }
-        team = _VANILLA_TEAM_SLOTS.get(character)
+        team = VANILLA_TEAM_SLOTS.get(character)
         if team:
             entry.update({
                 'redCostumeIndex': team[0],

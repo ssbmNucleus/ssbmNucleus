@@ -29,6 +29,8 @@ import time
 
 from core.hashing import sha256_file
 from ..store import indexer
+from ..store.slp_meta import SlpParseError
+from ..store.slpz import plain_file
 
 # Bump when the derived payload's shape or content changes, so a sync re-pushes
 # what it already sent. Cheap to bump; the alternative is stale blobs that no
@@ -160,7 +162,8 @@ def _relabel_unchanged(conn):
 # --- identity -------------------------------------------------------------
 
 def content_hash(conn, path, mtime=None, size=None):
-    """SHA-256 of the .slp itself, cached by (path, mtime, size).
+    """SHA-256 of the .slp itself, cached by (path, mtime, size). A .slpz has
+    the hash of the .slp it holds: the same game, not a second upload.
 
     Hashes the replay rather than the derived blob deliberately: this is the
     identity of the *game*, so it must not move when the deriver changes. It is
@@ -179,7 +182,11 @@ def content_hash(conn, path, mtime=None, size=None):
     if row and abs(row[0] - mtime) < 1e-6 and row[1] == size:
         return row[2]
 
-    sha = sha256_file(path, _HASH_CHUNK)
+    try:
+        with plain_file(path) as slp:
+            sha = sha256_file(slp, _HASH_CHUNK)
+    except SlpParseError as e:      # a .slpz damaged since it was indexed
+        raise OSError(str(e)) from None
     conn.execute(
         "INSERT INTO vault_hashes(path, mtime, size, sha) VALUES(?,?,?,?) "
         "ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, "
@@ -378,6 +385,16 @@ def adopt_remote(conn, remote_rows, on_progress=None):
 
 # --- planning -------------------------------------------------------------
 
+def played_only(conn):
+    """SQL for "g is not a CPU or practice game" (indexer.PRACTICE_GAME_IDS).
+    Those stay on this PC: they would only use the player's cloud storage.
+    True for every game where the players were never indexed."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='game_players'").fetchone():
+        return "1"
+    return f"g.id NOT IN ({indexer.PRACTICE_GAME_IDS})"
+
+
 def plan(conn, limit=None, newest_first=True, game_ids=None):
     """Games that still need pushing, NEWEST first by default.
 
@@ -392,7 +409,7 @@ def plan(conn, limit=None, newest_first=True, game_ids=None):
     spent hours uploading ~18k 2021-22 games with no `user_port`, and the
     phone sat on "0 games" the whole time. Recent games first means the first
     batch is already something the phone can show. Undated rows (NULL
-    start_at) sort last under DESC; the phone can't list them anyway.
+    start_at) sort last under DESC.
 
     `newest_first=False` keeps the old oldest-first order for anyone who
     explicitly wants it (CLI `--oldest-first`).
@@ -416,6 +433,9 @@ def plan(conn, limit=None, newest_first=True, game_ids=None):
          ORDER BY g.start_at {order}
     """
     params = [DERIVER, DERIVER]
+    if not game_ids:
+        # A practice game the user shares by id still uploads.
+        sql = sql.replace("ORDER BY", f"AND {played_only(conn)} ORDER BY")
     if game_ids:
         ids = [int(g) for g in game_ids]
         # Spliced before ORDER BY, so the f-string above has to be reopened
@@ -433,28 +453,33 @@ def status(conn):
     """Counts for the Sync button: what is up, what is pending.
 
     A game is up when either transport settled it: a frames row at the
-    current deriver, or a raw row at the current codec (F-E-2). The raw
+    current deriver, or a raw row in a codec we store (F-E-2). The raw
     ledger exists only once raw uploads were used.
     """
-    total = conn.execute(
-        "SELECT COUNT(*) FROM games WHERE parse_ok = 1").fetchone()[0]
+    # Practice games are never planned (plan()), so they are not pending
+    # either; the few uploaded before that rule still count, as up.
+    played = played_only(conn)
     pushed, sent_bytes = conn.execute(
         "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM vault_objects "
         "WHERE deriver = ?", (DERIVER,)).fetchone()
     raw_up = ""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                     "AND name='vault_raw'").fetchone():
-        from .vault_raw import RAW_CODEC
+        from .vault_raw import STORED_CODECS
         raw_up = (" OR EXISTS (SELECT 1 FROM vault_raw r WHERE r.game_id = g.id "
-                  f"AND r.codec = '{RAW_CODEC}')")
+                  f"AND r.codec IN {STORED_CODECS})")
         pushed += conn.execute(
             "SELECT COUNT(*) FROM games g JOIN vault_raw r ON r.game_id = g.id "
-            "WHERE g.parse_ok = 1 AND r.codec = ? AND NOT EXISTS (SELECT 1 FROM "
+            f"WHERE g.parse_ok = 1 AND r.codec IN {STORED_CODECS} AND NOT EXISTS (SELECT 1 FROM "
             "vault_objects o WHERE o.game_id = g.id AND o.deriver = ?)",
-            (RAW_CODEC, DERIVER)).fetchone()[0]
+            (DERIVER,)).fetchone()[0]
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM games g WHERE g.parse_ok = 1 AND ({played} OR EXISTS "
+        f"(SELECT 1 FROM vault_objects o WHERE o.game_id = g.id AND o.deriver = ?){raw_up})",
+        (DERIVER,)).fetchone()[0]
     skipped = conn.execute(
         "SELECT COUNT(*) FROM vault_skips s JOIN games g ON g.id = s.game_id "
-        "WHERE s.deriver = ? AND g.parse_ok = 1 "
+        f"WHERE s.deriver = ? AND g.parse_ok = 1 AND {played} "
         "AND s.mtime IS g.mtime AND s.size IS g.size "
         f"AND NOT (0{raw_up})", (DERIVER,)).fetchone()[0]
     return {"games": total, "pushed": pushed, "skipped": skipped,

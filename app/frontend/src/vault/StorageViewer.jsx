@@ -872,11 +872,7 @@ export default function StorageViewer({ metadata, onRefresh, onSkinCreatorChange
         isRetest={retestingItem !== null}
       />
 
-      <DuplicateImportDialog
-        show={showDuplicateDialog}
-        data={duplicateDialogData}
-        onChoice={handleDuplicateChoice}
-      />
+      {importDuplicateDialog}
 
       <ConfirmDialog
         show={showConfirmDialog}

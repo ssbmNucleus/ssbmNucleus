@@ -104,6 +104,8 @@ for a requested character and date window. Never invent a time window.
 Outcome comparisons (damage, kills, death percentage) require matching rank
 tiers; execution comparisons (L-cancels, tech rate, APM) can cross tiers.
 No claimed player or no data: say so, never use demo statistics.
+offline_included in a result = how much of it came from offline games: say so.
+Pass source only when they ask for online or offline games alone.
 Display clips only with exact [[clip:...]] tokens returned by tools, or use
 queue_clips with their exact ref/clip numbers. Whole games use game_id. Never
 both inline and queue the same moment. If no current token exists, fetch it.

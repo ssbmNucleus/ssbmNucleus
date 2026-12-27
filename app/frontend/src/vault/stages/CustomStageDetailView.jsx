@@ -6,6 +6,7 @@ import { useInGameTest } from '../hooks/useInGameTest'
 import { AUDIO_ACCEPT, toUploadableAudio } from '../../shared/audio/audioConvert'
 import { API_URL, backendMediaUrl } from '../../shared/config/config.js'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 import './StagePlaylist.css'
 
 export default function CustomStageDetailView({ stage, onBack, onDelete, onRename }) {
@@ -258,6 +259,8 @@ export default function CustomStageDetailView({ stage, onBack, onDelete, onRenam
             ) : (
               <span className="custom-char-icon-placeholder">{(stage.name || '?')[0]}</span>
             )}
+            <ExportPicture src={iconUrl} parts={[stage.name, 'sss_icon']} what="icon"
+              className="custom-char-icon-edit custom-char-export" />
             <span className="custom-char-icon-edit">✎</span>
           </div>
           <input
@@ -320,6 +323,8 @@ export default function CustomStageDetailView({ stage, onBack, onDelete, onRenam
             ) : (
               <span className="custom-stage-banner-empty">+ banner</span>
             )}
+            <ExportPicture src={bannerUrl} parts={[stage.name, 'banner']} what="banner"
+              className="custom-char-icon-edit custom-char-export" />
             <span className="custom-char-icon-edit">✎</span>
           </div>
           <input

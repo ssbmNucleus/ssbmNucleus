@@ -26,7 +26,7 @@ MOMENT_KINDS = {
 GAME_END_FRAMES = 180
 MOMENT_SECONDS = 30.0
 GROUPS = ('overview', 'character', 'matchup', 'stage', 'opponent', 'month', 'session', 'time_of_day', 'quits')
-SORTS = ('recent', 'damage', 'moves', 'start_percent', 'duration')
+SORTS = ('recent', 'damage', 'moves', 'start_percent', 'duration', 'best')
 METRIC_GLOSSARY = {
     'openings_per_min': 'neutral: openings won per minute', 'neutral_wins_pct': 'neutral: share of neutral exchanges won',
     'center_control': 'neutral: share of time nearer the centre', 'corner_pct': 'neutral: share of time cornered',
@@ -47,6 +47,9 @@ _FILTERS = {
     'since': {'type': 'string', 'description': 'From this date on: YYYY, YYYY-MM or YYYY-MM-DD.'},
     'until': {'type': 'string', 'description': 'Up to this date, inclusive: YYYY, YYYY-MM or YYYY-MM-DD.'},
 }
+_SOURCE = {'source': {'type': 'string', 'enum': ['online', 'offline', 'all'], 'description': (
+    'online (default): games under the player\'s connect codes. offline: games without connect codes (console and '
+    'other local play) where the player marked who they were, on the Replays page or with mark_my_games. all: both.')}}
 _RO = {'readOnlyHint': True, 'openWorldHint': False}
 
 
@@ -69,7 +72,7 @@ TOOLS = [
          'Ranked and unranked are not told apart (replays do not record it in the index). Reads only; frame '
          'stats (punish, neutral, defence) are tracker_deep_stats.'),
      'inputSchema': _obj({'group_by': {'type': 'string', 'enum': list(GROUPS), 'description': 'Default overview.'},
-                          **_FILTERS,
+                          **_FILTERS, **_SOURCE,
                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200,
                                     'description': 'Rows of the breakdown (default 50).'}}),
      'annotations': {'title': 'Tracker stats', **_RO}},
@@ -79,8 +82,9 @@ TOOLS = [
          '(win, loss or null when it cannot be decided), how it ended, the player and the opponent (character, '
          'tag, code) and the stocks and percent each had at the end. Filters: character, opponent_character, '
          'opponent, stage, since, until, result. Pages of at most 50 (offset for more; total says how many). '
-         'tracker_game gives one game in full. Reads only.'),
-     'inputSchema': _obj({**_FILTERS,
+         'tracker_game gives one game in full. source offline also lists the games nobody is marked in yet (they have '
+         'no player and no result). Reads only.'),
+     'inputSchema': _obj({**_FILTERS, **_SOURCE,
                           'result': {'type': 'string', 'enum': ['win', 'loss']},
                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'description': 'Default 20.'},
                           'offset': {'type': 'integer', 'minimum': 0, 'maximum': 1000000}}),
@@ -107,7 +111,7 @@ TOOLS = [
          'games are mined; mining runs from the Stats tab in Nucleus (it is not started from here). Reads only.'),
      'inputSchema': _obj({'character': _FILTERS['character'] | {'description': 'The character the player used.'},
                           'opponent_character': _FILTERS['opponent_character'], 'stage': _FILTERS['stage'],
-                          'since': _FILTERS['since'], 'until': _FILTERS['until'],
+                          'since': _FILTERS['since'], 'until': _FILTERS['until'], **_SOURCE,
                           'last_n': {'type': 'integer', 'minimum': 1, 'maximum': 100000},
                           'situations': {'type': 'boolean', 'description': (
                               'Also the option tables per matchup for out of shield, ledge, tech and knockdown '
@@ -125,8 +129,11 @@ TOOLS = [
          'character), opponent_character, opponent, stage, since, until, min_moves, min_damage, killed (true: '
          'only combos that took a stock; false: only ones that did not), min_seconds / max_seconds (its length), '
          'kind (true: hitstun the whole way; string: the victim got out between hits), min_start_percent, '
-         'max_start_percent. sort recent (default), damage, moves, start_percent or duration (largest first; '
-         'ascending for smallest). Pages of at most 50 (offset; total). A combo_id or its game_id and frames '
+         'max_start_percent. sort recent (default), damage, moves, start_percent, duration or best (largest '
+         'first; ascending for smallest). best is the pick for a combo video, the Combos tab\'s highlight score: '
+         'kills count most, then many different moves, speed, true combos and early kills; throw chains, two-hit '
+         'combos and CPU games rank low; each combo then has score and why. Pages of at most 50 (offset; total). '
+         'A combo_id or its game_id and frames '
          'make a Combo Video clip. Reads only.'),
      'inputSchema': _obj({'role': {'type': 'string', 'enum': ['mine', 'against_me']}, **_FILTERS,
                           'min_moves': {'type': 'integer', 'minimum': 1, 'maximum': 100},
@@ -172,7 +179,9 @@ TOOLS = [
 NAMES = frozenset(tool['name'] for tool in TOOLS)
 INSTRUCTIONS = ('Tracker (the replay side of Nucleus): tracker_stats, tracker_games, tracker_game, tracker_deep_stats, '
                 "tracker_combos and tracker_moments (taunts, respawns and other filler) read the player's own Slippi "
-                'replays; they change nothing. Replay positions are Slippi frames (60 a second, -123 = first frame).')
+                'replays; they change nothing. mark_my_games says which player they were in offline games (no connect '
+                'codes), which source offline or all then counts. Replay positions are Slippi frames (60 a second, '
+                '-123 = first frame).')
 
 
 def _connect():
@@ -199,8 +208,12 @@ def _filters(arguments):
     return named, ids
 
 
-def _needs_identity(codes):
-    if not codes:
+def _source(arguments):
+    return choice(arguments, 'source', ('online', 'offline', 'all'), 'online')
+
+
+def _needs_identity(codes, source='online'):
+    if not codes and source == 'online':
         raise ValueError('The Tracker does not know which connect codes are the player yet. Open Nucleus > Tracker '
                          '> Settings > Replays and set your connect code (or sign in to Slippi Launcher), then ask '
                          'again.')
@@ -213,20 +226,26 @@ def _named_table(rows, key, namer):
 
 
 def tracker_stats(arguments):
-    allowed(arguments, ('group_by', 'limit', *_FILTERS))
+    allowed(arguments, ('group_by', 'limit', 'source', *_FILTERS))
+    source = _source(arguments)
     group = choice(arguments, 'group_by', GROUPS, 'overview')
     limit = integer(arguments, 'limit', low=1, high=200, default=50)
     named, ids = _filters(arguments)
     from ..stats import aggregate
+    from ..store import indexer
     conn = _connect()
     try:
         codes = _codes(conn)
-        _needs_identity(codes)
+        _needs_identity(codes, source)
         stats = aggregate.compute_stats(conn, codes, my_char=ids['my_char'], start=ids['start'], end=ids['end'],
-                                        opp_char=ids['opp_char'], opponent=ids['opponent'], stage=ids['stage'])
+                                        opp_char=ids['opp_char'], opponent=ids['opponent'], stage=ids['stage'], source=source)
+        offline = indexer.offline_single_counts(conn) if source != 'online' else None
     finally:
         conn.close()
     out = {'player_codes': codes, 'filters': named, 'overview': stats['overview']}
+    if offline is not None:
+        out['source'] = source
+        out['offline_games'] = offline      # unmarked: not counted until the player says which one they were
     rows, note = None, None
     if group == 'character':
         rows = _named_table(stats['my_characters'], 'character', char_name)
@@ -303,7 +322,8 @@ def _final_states(conn, ids):
 
 
 def tracker_games(arguments):
-    allowed(arguments, ('result', 'limit', 'offset', *_FILTERS))
+    allowed(arguments, ('result', 'limit', 'offset', 'source', *_FILTERS))
+    source = _source(arguments)
     named, ids = _filters(arguments)
     result = choice(arguments, 'result', ('win', 'loss'))
     limit = integer(arguments, 'limit', low=1, high=50, default=20)
@@ -312,10 +332,12 @@ def tracker_games(arguments):
     conn = _connect()
     try:
         codes = _codes(conn)
-        _needs_identity(codes)
+        _needs_identity(codes, source)
         found = indexer.query_games(conn, codes, my_char=ids['my_char'], opp_char=ids['opp_char'],
                                     stage=ids['stage'], opponent=ids['opponent'], result=result, teams=0,
-                                    limit=limit, offset=offset, start=ids['start'], end=ids['end'])
+                                    limit=limit, offset=offset, start=ids['start'], end=ids['end'],
+                                    scope=('personal' if source == 'online' else
+                                           'browser' if source == 'all' and codes else 'offline'))
         states = _final_states(conn, [g['id'] for g in found['games']])
     finally:
         conn.close()
@@ -350,6 +372,8 @@ def _combo(c):
            if c.get('start_frame') is not None and c.get('end_frame') is not None else None}
     if more:
         out['move_list_cut'] = more
+    if c.get('score_why') and c['score'] is not None:      # sort best, and ranked
+        out['score'], out['why'] = c['score'], c['score_why']
     return out
 
 
@@ -367,7 +391,7 @@ def tracker_game(arguments):
             raise ValueError(f'No game {game_id} in the Tracker. tracker_games lists the games.')
         codes = set(_codes(conn))
         players = json.loads(row['players']) if row['players'] else []
-        user_port = next((p['port'] for p in players if (p.get('code') or '').upper() in codes), None)
+        user_port = indexer.user_port_of(row, players, codes)
         game = {'id': row['id'], 'start_at': row['start_at'], 'stage': row['stage'], 'duration_s': row['duration_s'],
                 'last_frame': row['last_frame'], 'players': players, 'user_port': user_port,
                 'result': indexer._result_for(row, user_port) if len(players) == 2 else None}
@@ -375,8 +399,10 @@ def tracker_game(arguments):
         combos = [dict(r) for r in conn.execute(
             'SELECT * FROM combos WHERE game_id=? ORDER BY start_frame, id', (game_id,))]
         deep_stats.ensure_schema(conn)
-        deep = conn.execute("SELECT row FROM deep_rows WHERE game_id=? AND analyzer_version=? AND status='complete'",
-                            (game_id, deep_stats.ANALYZER_VERSION)).fetchone()
+        # mined for another port than the one marked now: not this player's numbers
+        deep = conn.execute("SELECT row FROM deep_rows WHERE game_id=? AND analyzer_version=? AND status='complete' "
+                            "AND (perspective_code NOT LIKE 'port:%' OR perspective_code = ?)",
+                            (game_id, deep_stats.ANALYZER_VERSION, f'port:{user_port}')).fetchone()
     finally:
         conn.close()
     out = _game_summary(game, final_state)
@@ -409,7 +435,9 @@ def tracker_game(arguments):
 # ------------------------------------------------------------------ tracker_deep_stats
 
 def tracker_deep_stats(arguments):
-    allowed(arguments, ('character', 'opponent_character', 'stage', 'since', 'until', 'last_n', 'situations'))
+    allowed(arguments, ('character', 'opponent_character', 'stage', 'since', 'until', 'last_n', 'situations',
+                        'source'))
+    source = _source(arguments)
     character = char_id(arguments.get('character'), 'character')
     if character is None:
         raise ValueError('character is required: the character the player used.')
@@ -418,11 +446,11 @@ def tracker_deep_stats(arguments):
     since, until = day(arguments, 'since'), day(arguments, 'until', end=True)
     last_n = integer(arguments, 'last_n', low=1, high=100000)
     from ..stats import analyzer, deep_stats
-    pack = deep_stats.build_player_pack(character, since=since, until=until, last_n=last_n)
+    pack = deep_stats.build_player_pack(character, since=since, until=until, last_n=last_n, source=source)
     if pack is None:
         conn = _connect()
         try:
-            coverage = deep_stats.char_status(conn, character)
+            coverage = deep_stats.char_status(conn, character, source)
         finally:
             conn.close()
         return {'character': char_name(character), 'mined': False, 'coverage': coverage,
@@ -496,6 +524,7 @@ def tracker_combos(arguments):
             killed=killed, min_frames=round(shortest * 60) if shortest is not None else None,
             max_frames=round(longest * 60) if longest is not None else None)
         counts = combo_index.counts(conn)
+        unranked = sort == 'best' and combo_index.rank_pending(conn)
     finally:
         conn.close()
     combos = [_combo(c) for c in found['combos']]
@@ -506,6 +535,9 @@ def tracker_combos(arguments):
     if not found['total']:
         out['note'] = ("No combos match. Combos are found by the Combos tab's scan in Nucleus: "
                        f"{counts.get('games_scanned')} games scanned, {counts.get('games_pending')} waiting.")
+    elif unranked:
+        out['note'] = ('Some older combos are not ranked yet and sort last; opening the Combos tab in Nucleus '
+                       'ranks them (about a minute).')
     return out
 
 

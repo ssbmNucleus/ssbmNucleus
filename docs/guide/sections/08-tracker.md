@@ -10,7 +10,7 @@ All of it goes to your phone too — see [Nucleus on your phone](#nucleus-on-you
 
 ## Replays
 
-Open **Settings → Tracker → Replays** to see where Tracker looks for `.slp` files. The Slippi Launcher folder is
+Open **Settings → Tracker → Replays** to see where Tracker looks for `.slp` files and compressed `.slpz` ones. The Slippi Launcher folder is
 picked up automatically (Nucleus Unlocked saves its replays there too), and any folder you previously chose carries over.
 If you choose a replay folder in Nucleus Unlocked's own settings (**Game → Replays**), Tracker lists it as
 **Nucleus Unlocked (chosen folder)** and scans it, month folders included, also when you chose it in a game you
@@ -33,7 +33,12 @@ with no player names in the replay metadata, Tracker reads names and connect cod
 Games with no connect codes appear as **Offline**, with the port and character for each player
 (for example, **P2 Falco vs P4 Marth**). Choose **Any result → Offline** to see just those games.
 Either character filter can match any offline port. Check **Unknown date** for games with no recorded date.
-You can watch them and use them in Combo Video. They stay out of personal stats and opponent history.
+You can watch them and use them in Combo Video. Click your character in the row to say which player you were:
+the game then shows your win or loss, and Nucleus offers to mark your other offline games with that character.
+Marked games count in Stats under **Offline**. To mark many at once, ask Randall: "mark all the blue Falco games today as me".
+Offline games stay out of opponent history.
+
+Games against a CPU and games you played alone, such as Training, are hidden. Turn on **Show CPU and practice games** in the filters to list them, here and in the Combo Video pickers. Tracker remembers your choice.
 
 ![The Replays list](../img/08-replays.png)
 
@@ -51,7 +56,7 @@ On clients that support **Speed**, choose **1x**, **0.5x**, **0.25x**, **0.2x** 
 
 ## Combos
 
-Combos found in your replays. Filter by character, opponent, move count and damage, or **Kills only**. Multiple hits from one move count as one move. A long combo's moves scroll sideways inside its row: use the mouse wheel over them, drag them, or swipe on a trackpad.
+Combos found in your replays. Filter by character, opponent, move count and damage, or **Kills only**. Multiple hits from one move count as one move. Sort by **Best** for the ones to put in a combo video, each with a short reason. A long combo's moves scroll sideways inside its row: use the mouse wheel over them, drag them, or swipe on a trackpad.
 
 Tracker keeps follow-ups together through hitstun, tumble, knockdowns, techs, shield stun, and grabs or throws. A sustained return to control or a counterattack starts a separate exchange. Use **Analyze now** to apply the updated detection to previously analyzed replays. Existing results stay available as games are reanalyzed.
 
@@ -83,6 +88,8 @@ Click **Save project** to reopen it later. **Quick export (light)** saves the Wa
 
 Win rates, matchups, stage results and character-specific stats, with baseline comparisons where baseline data exists.
 
+If you have offline games, choose **Online**, **Offline** or **All** at the top. **Offline** counts the games you marked yourself in.
+
 ![The Stats page](../img/08-stats.png)
 
 ## Ask about your replays and stats
@@ -90,6 +97,8 @@ Win rates, matchups, stage results and character-specific stats, with baseline c
 Open **Tracker → AI** and select **Link Patreon** to chat with Randall. Join the Patreon campaign as a free member for a limited amount of chat. Paid memberships include a monthly allowance. If you just joined, select **Check again** in the AI tab.
 
 Ask a question in plain English, such as “How often do I win after losing the first stock?” Add and scan your replay folders in **Settings → Tracker → Replays**, then add any missing Slippi connect codes on **Replays**.
+
+Randall counts your online games and the offline games you marked yourself in. Add “online only” or “offline only” to narrow an answer. Rivals and sets are online only.
 
 The usage meter in chat history shows when your allowance refills. If you reach the session limit, restart Nucleus to continue.
 

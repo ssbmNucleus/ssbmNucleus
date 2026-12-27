@@ -33,7 +33,7 @@ Click a card to open the editor. Click the name to rename it. Every change appli
 
 Portraits are the character select pictures (CSPs). Hover a skin's portrait for **Portraits**, **Pose** and **Retake CSP**.
 
-**Portraits** shows the original and any alternates. Click one to make it active, add an alternate from an image, or replace the original. An HD tag marks portraits that also have a 4x copy for texture packs.
+**Portraits** shows the original and any alternates. Click one to make it active, add an alternate from an image, or replace the original. Hover any of them for **Export**. An HD tag marks portraits that also have a 4x copy for texture packs.
 
 ![The CSP manager](../img/04-csp-manager.png)
 
@@ -61,7 +61,7 @@ Drop the ZIP into the Vault to import the skins. If the Vault already has an ide
 
 **Create New Mod** on a character's page. Start from any skin or a vanilla costume.
 
-To change the shape of a saved skin, click its pencil and choose **Edit model** beside **Edit Textures**. Select a part on the model or in the list. Hide it, move it with the X, Y and Z sliders, or adjust **Scale**. To swap it, choose another Vault skin of the same fighter and check **Use matching part**. The parts must have compatible models and textures.
+To change the shape of a saved skin, click its pencil and choose **Edit model** beside **Edit Textures**. Select a part on the model or in the list. Hide it, move it with the X, Y and Z sliders, or adjust **Scale**. To swap it, choose another Vault skin of the same fighter and check **Use matching part**. Only that part changes, so you can take one glove and leave the other. **Edit all parts with this texture** changes them together. The skins must have the same part layout.
 
 **Save as new skin** keeps the original. Saving model edits requires Blender from **Settings → Nucleus → AI → Model import tools**. For Ice Climbers, choose Popo or Nana. Each save copies both climbers. To edit the second climber, open the new copy.
 
@@ -83,7 +83,11 @@ Mr. Game & Watch has no textures, so his page has **Create New Color** instead: 
 
 Use **Extras** on a character's page to recolour effects such as Fox's laser and shine, or to replace models such as Peach's Toad.
 
-Pick an effect and **Create New Mod**. Click a part of the diagram and set its colour; the in-game picture highlights the part you're on. **Recolor whole effect** shifts everything at once.
+For a downloaded effect, set your original Melee ISO in **Settings** and use **Import** in the Vault. You can drop a fighter or effect DAT, a ZIP with separate variants, or a loose HSDRaw model. A loose model number does not identify a fighter. Choose **Import for Fox / Falco** only if the author made the file for their shared effects.
+
+Look under the fighter’s **Extras**. A file can add several moves and a **Particle Effects** entry shared by several moves. In **Install**, select the fighter, open **Extras**, choose a move and a saved entry, then click **Import Selected**. Repeat for each part you want. Use × on **Currently in MEX** to remove a model without removing a different move. Imported models can be renamed or deleted.
+
+To make a recolor, pick an editable effect and **Create New Mod**. Click a part of the diagram and set its colour; the in-game picture highlights the part you're on. **Recolor whole effect** shifts everything at once.
 
 ![The effect editor](../img/04-extras-editor.png)
 
@@ -153,7 +157,7 @@ Install one from the Menus view of the Install tab (see [Building your game](05-
 
 ![A custom stage-select background in game](../img/04-menu-sss-in-game.png)
 
-Hover a card to rename, swap its preview, export or delete. Icon grids, pause screens and fonts open an editor when clicked, and the **+** card at the end of each kind starts a new one from the vanilla textures. Doors and backgrounds take an image file.
+Hover a card to rename, swap its preview, export or delete. Icon grids, pause screens and fonts open an editor when clicked, and the **+** card at the end of each kind starts a new one from the vanilla textures. In those editors, **Export** beside a picture saves it as a PNG to paint over, the original if you haven't replaced it. Doors and backgrounds take an image file.
 
 ## Patches
 

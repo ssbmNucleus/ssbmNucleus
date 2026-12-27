@@ -7,7 +7,9 @@ the same payload is what the coach will eventually read as context, so keep
 it JSON-plain.
 
 Scope rules (mirrors the Replays browser): parsed 2-player singles on
-vanilla stages with vanilla characters, human opponents only. W/L comes
+vanilla stages with vanilla characters, human opponents only, under the
+user's connect codes unless `source` asks for the offline games they marked
+themselves in. W/L comes
 from indexer.infer_result (placements for real endings, end-of-game state
 for old files and quits); undecidable games stay in the totals but out of
 winrates.
@@ -16,7 +18,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from ..store.indexer import _STAGE_MARKS, _NO_MODDED_CHARS, infer_result
+from ..store.indexer import infer_result, my_singles
 
 # a gap this long between game starts = a new play session
 SESSION_GAP_S = 45 * 60
@@ -26,8 +28,10 @@ def _parse_dt(iso):
     if not iso:
         return None
     try:
-        return datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    except ValueError:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        # a Wii writes its own clock's time with no zone: take it as local
+        return dt if dt.tzinfo else dt.astimezone()
+    except (ValueError, OSError):
         return None
 
 
@@ -56,75 +60,40 @@ def _wl(wins, losses):
 
 
 def _fetch_rows(conn, user_codes, my_char=None, start=None, end=None,
-                opp_char=None, opponent=None, stage=None):
-    """One row per (game, opponent) for the user's 2p vanilla singles vs
-    humans, oldest first. Drives from idx_gp_code via CROSS JOIN — never
-    let SQLite plan this from the games table (83s vs 0.2s on 20k games).
+                opp_char=None, opponent=None, stage=None, source="online"):
+    """The user's 2p vanilla singles vs humans, oldest first
+    (indexer.my_singles). `source`: online (default), offline (the games
+    without connect codes they marked themselves in) or all.
 
     start/end are inclusive YYYY-MM-DD day bounds, compared as string
-    prefixes of start_at — the same local-date idiom as the browser's
+    prefixes of start_at, the same local-date idiom as the browser's
     month filter (indexer._build_filter). opp_char (external id), opponent
     (part of a connect code or name, as the browser matches it) and stage
     narrow further; the Stats tab sends none of them, the user's own AI may
     (tracker/mcp/data_tools.py)."""
-    codes = [c.upper() for c in user_codes if c]
-    if not codes:
-        return []
-    marks = ",".join("?" for _ in codes)
-    where = [
-        f"me.code IN ({marks})",
-        "g.parse_ok = 1",
-        "g.is_teams = 0",
-        f"g.stage IN ({_STAGE_MARKS})",
-        _NO_MODDED_CHARS,
-        "op.type = 0",
-        "(SELECT COUNT(*) FROM game_players x WHERE x.game_id = g.id) = 2",
-    ]
-    params = list(codes)
-    if my_char is not None:
-        where.append("me.character = ?")
-        params.append(my_char)
-    if start:
-        where.append("substr(g.start_at, 1, 10) >= ?")
-        params.append(start)
-    if end:
-        where.append("substr(g.start_at, 1, 10) <= ?")
-        params.append(end)
-    if opp_char is not None:
-        where.append("op.character = ?")
-        params.append(opp_char)
-    if opponent:
-        where.append("(op.code LIKE ? OR op.name LIKE ?)")
-        params.extend([f"%{opponent.upper()}%", f"%{opponent}%"])
-    if stage is not None:
-        where.append("g.stage = ?")
-        params.append(stage)
-    rows = conn.execute(
-        f"""SELECT g.id, g.start_at, g.stage, g.duration_s, g.end_method,
-                   g.lras_initiator, g.placements, g.final_state,
-                   me.port AS my_port, me.character AS my_char,
-                   op.character AS opp_char, op.code AS opp_code,
-                   op.name AS opp_name
-            FROM game_players me CROSS JOIN games g ON g.id = me.game_id
-            JOIN game_players op ON op.game_id = g.id AND op.port != me.port
-            WHERE {' AND '.join(where)}
-            ORDER BY g.start_at, g.id""",
-        params).fetchall()
-    # a game where BOTH codes are the user's (played yourself) matches twice —
-    # keep the first perspective only
-    seen, out = set(), []
-    for r in rows:
-        if r["id"] in seen:
-            continue
-        seen.add(r["id"])
-        out.append(r)
-    return out
+    where, params = [], []
+    for sql, *values in (
+            ("me.character = ?", my_char),
+            ("substr(g.start_at, 1, 10) >= ?", start or None),
+            ("substr(g.start_at, 1, 10) <= ?", end or None),
+            ("op.character = ?", opp_char),
+            ("(op.code LIKE ? OR op.name LIKE ?)", *((f"%{opponent.upper()}%", f"%{opponent}%")
+                                                       if opponent else (None,))),
+            ("g.stage = ?", stage)):
+        if values[0] is not None:
+            where.append(sql)
+            params.extend(values)
+    return my_singles(
+        conn, user_codes,
+        """g.stage, g.duration_s, g.end_method, g.lras_initiator, g.placements, g.final_state,
+           me.port AS my_port, me.code AS my_code, me.character AS my_char, op.character AS opp_char,
+           op.code AS opp_code, op.name AS opp_name""", where, params, source)
 
 
 def compute_stats(conn, user_codes, my_char=None, start=None, end=None,
-                  opp_char=None, opponent=None, stage=None):
+                  opp_char=None, opponent=None, stage=None, source="online"):
     rows = _fetch_rows(conn, user_codes, my_char=my_char, start=start, end=end,
-                       opp_char=opp_char, opponent=opponent, stage=stage)
+                       opp_char=opp_char, opponent=opponent, stage=stage, source=source)
 
     overview = {"games": len(rows), "playtime_s": 0.0,
                 "first_at": None, "last_at": None}
@@ -223,7 +192,8 @@ def compute_stats(conn, user_codes, my_char=None, start=None, end=None,
 
     # ── sessions: split the timeline on 45-minute gaps ──
     sessions = []
-    for dt, res in timed:  # already oldest-first
+    timed.sort(key=lambda t: t[0])  # a Wii's local times among UTC ones
+    for dt, res in timed:
         if not sessions or (dt - sessions[-1][-1][0]).total_seconds() > SESSION_GAP_S:
             sessions.append([])
         sessions[-1].append((dt, res))
@@ -285,7 +255,7 @@ def compute_stats(conn, user_codes, my_char=None, start=None, end=None,
         riv.pop("chars", None)
 
     return {
-        "filters": {"my_char": my_char},
+        "filters": {"my_char": my_char, "source": source},
         "overview": overview,
         "my_characters": _table(by_my_char, "character"),
         "matchups": _table(by_matchup, "character"),

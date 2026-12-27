@@ -234,8 +234,20 @@
   pointer-events: none;
 }
 
+/* Export, in the opposite corner from the pencil */
+.custom-char-export {
+  left: 4px;
+  right: auto;
+  width: auto;
+  padding: 0 6px;
+  border: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
 .custom-char-icon-wrap:hover .custom-char-icon-edit,
-.custom-char-banner-wrap:hover .custom-char-icon-edit {
+.custom-char-banner-wrap:hover .custom-char-icon-edit,
+.custom-char-export:focus-visible {
   opacity: 1;
 }
 

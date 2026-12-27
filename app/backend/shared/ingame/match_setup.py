@@ -46,7 +46,7 @@ def _noop(*_a, **_k):
     pass
 
 
-def patch_one_player(d, log=_noop, retries=15):
+def patch_one_player(d, log=_noop, retries=300):
     """Relax the CSS start gate to allow a SOLO match. Returns True if 1-player
     starts are enabled (patched now or already), False if the hook never read as
     expected (caller should fall back to adding a 2nd player).
@@ -65,7 +65,7 @@ def patch_one_player(d, log=_noop, retries=15):
             if d.u32(HOOK_1P) == HOOK_1P_PATCH:
                 log("1-player start enabled (patched 0x80263064 cmpwi r4,2 -> r4,1)")
                 return True
-        time.sleep(0.2)
+        time.sleep(0.01)
     log(f"1-player hook never settled at 0x80263064 (last 0x{(last or 0):08X}); "
         f"falling back to a 2nd player")
     return False
@@ -252,7 +252,7 @@ KB_ONDEATH_B1_NOP = 0x60000000
 FTKIND_KIRBY = 0x04
 
 
-def arm_kirby_copy_ondeath(d, log=_noop, retries=15):
+def arm_kirby_copy_ondeath(d, log=_noop, retries=300):
     """NOP ftKb_Init_OnDeath's team-fighter gate so `unk4D != 4` alone installs
     a copy ability on every Kirby (re)spawn. MUST run in the early boot phase
     (with patch_one_player), before the JIT compiles the function at Kirby's
@@ -269,7 +269,7 @@ def arm_kirby_copy_ondeath(d, log=_noop, retries=15):
                 log("kirby-copy armed (NOP'd ftKb_Init_OnDeath b1 gate "
                     "@0x800EE638)")
                 return True
-        time.sleep(0.2)
+        time.sleep(0.01)
     log(f"kirby-copy arm FAILED: 0x800EE638 read 0x{(last or 0):08X} "
         f"(expected beq 0x4182002C)")
     return False
@@ -385,10 +385,33 @@ def install_kirby_copy_via_rebirth(d, donor_ftkind, port=0, log=_noop,
     return hat
 
 
-def warp_to_stage_select(d):
+def warp_to_stage_select(d, timeout=3.0):
     """Routing poke: break the CSS frame loop with the SSS minor pending, so the VS
     major re-inits onto the stage-select screen -- skipping the cursor lock and the
     START 'ready player' gate. Only valid once on the vanilla CSS (the Slippi menu
-    doesn't run the vanilla scene engine)."""
-    d.write_u8(PENDING_SCENE, 0x02)   # SSS minor (0x01) + 1
-    d.write_u8(LOOP_BREAK, 1)
+    doesn't run the vanilla scene engine).
+
+    Waits (`timeout` at the most) until the stage-select screen runs, with the
+    speed limit off, and says the poke again if the CSS took no notice: written
+    while it still loads, it is wiped by the CSS's own loop as that starts."""
+    from . import nav, speed
+
+    def said():
+        d.write_u8(PENDING_SCENE, 0x02)   # SSS minor (0x01) + 1
+        d.write_u8(LOOP_BREAK, 1)
+
+    said()
+    seen = [d.u32(nav.FRAME_COUNTER), 0]
+
+    def each():
+        if not nav.at_offline_css(d):
+            return
+        now = d.u32(nav.FRAME_COUNTER)
+        if now != seen[0]:
+            seen[:] = now, seen[1] + 1
+        if seen[1] >= 5:                  # it runs on: that poke is gone
+            said()
+            seen[1] = 0
+
+    with speed.unlimited(d):
+        return nav.scene_runs(d, nav.VS_MAJOR, nav.SSS_MINOR, timeout, each=each)

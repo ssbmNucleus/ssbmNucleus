@@ -174,7 +174,8 @@ def annotations(name):
 def names():
     """The Randall tool names offered over MCP, in the chat's order."""
     advertised = [s['function']['name'] for s in tools.SCHEMAS]
-    return [n for n in advertised if n in tools.REGISTRY and n not in HIDDEN] + [t['name'] for t in EXTRA_TOOLS]
+    return [n for n in advertised if n in tools.REGISTRY and n not in HIDDEN
+            and tools.switched_on(n)] + [t['name'] for t in EXTRA_TOOLS]
 
 
 def listed():
@@ -183,7 +184,7 @@ def listed():
     for schema in tools.SCHEMAS:
         fn = schema['function']
         name = fn['name']
-        if name not in tools.REGISTRY or name in HIDDEN:
+        if name not in tools.REGISTRY or name in HIDDEN or not tools.switched_on(name):
             continue
         params = json.loads(json.dumps(fn['parameters']))
         params.setdefault('type', 'object')

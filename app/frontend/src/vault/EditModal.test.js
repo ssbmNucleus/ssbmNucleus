@@ -13,7 +13,7 @@ const stubs = {
   '../shared/viewer/InGameTestPanel': {},
   '../shared/audio/sounds': {},
   '../shared/config/config.js': { API_URL: 'http://127.0.0.1:5000/api/mex' },
-  './lib/imageDownload.js': {},
+  './lib/ExportPicture': {},
   './PortraitRetake': () => null,
   './SkinSoundPack': ({ skin, ActionButton, disabled }) =>
     React.createElement(ActionButton, { label: 'Sound pack for ' + skin.id, disabled }),

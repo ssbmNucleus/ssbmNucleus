@@ -20,9 +20,11 @@ from core.child_env import child_environment
 from core.path_safety import NotLocalPath
 from tracker.cloud import vault_client, vault_sync
 from tracker.routes import nucleome
-from tracker.routes.nucleome import _day_arg, _synced_game_ids, nucleome_bp
+from tracker.routes.nucleome import _day_arg, _practice_arg, _synced_game_ids, nucleome_bp
 from tracker.store import identity, indexer
 from tracker.store.games import _validate_indexed_path
+from tracker.store.slp_meta import SlpParseError
+from tracker.store.slpz import playable
 
 
 # identity code helpers moved to tracker.store.identity so other
@@ -209,7 +211,8 @@ def _browser_filters(conn):
     return dict(user_codes=_user_codes(conn), scope=scope,
                 my_char=_int_arg("my_char"), opp_char=_int_arg("opp_char"),
                 stage=_int_arg("stage"), opponent=request.args.get("opponent") or None,
-                result=_result_arg(), teams=_teams_arg(), start=day, end=day)
+                result=_result_arg(), teams=_teams_arg(), start=day, end=day,
+                practice=_practice_arg())
 
 
 @nucleome_bp.route("/replays", methods=["GET"])
@@ -240,13 +243,41 @@ def list_replays():
         conn.close()
 
 
+@nucleome_bp.route("/replays/me", methods=["POST"])
+def mark_me():
+    """Which player the user was in offline games: {marks: {game id: port or
+    null}}. Answers `similar`, the unmarked offline games (same shape) where
+    one player used the same character, when a single game was marked;
+    `practice` includes the games a list with practice=1 shows."""
+    body = request.get_json(silent=True) or {}
+    marks = body.get("marks")
+    if not isinstance(marks, dict) or not marks:
+        return jsonify({"error": "marks must map game ids to ports"}), 400
+    with closing(indexer.connect()) as conn:
+        try:
+            with conn:
+                for game_id, port in marks.items():
+                    indexer.set_me_port(conn, int(game_id), port)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        (game_id, port), *more = marks.items()
+        similar = ({} if more or port is None
+                   else indexer.same_character_games(conn, int(game_id), port,
+                                                     practice=body.get("practice") is True))
+        return jsonify({"similar": similar})
+
+
 @nucleome_bp.route("/replays/facets", methods=["GET"])
 def replay_facets():
     conn = indexer.connect()
     try:
         scope = request.args.get("scope")
+        source = request.args.get("source") or "online"  # the Stats page's filter
+        if source not in indexer.STATS_SOURCES:
+            return jsonify({"error": "bad source"}), 400
         codes = [] if scope == "library" else _user_codes(conn)
-        return jsonify(indexer.filter_facets(conn, codes, include_offline=scope == "browser"))
+        return jsonify(indexer.filter_facets(conn, codes, include_offline=scope == "browser",
+                                             practice=_practice_arg(), source=source))
     finally:
         conn.close()
 
@@ -275,6 +306,7 @@ def watch_replay():
     if not valid:
         return jsonify({"error": "unknown replay path"}), 404
     try:
+        valid = playable(valid)
         if sys.platform == "win32":
             os.startfile(valid)  # opens with the .slp handler (Slippi Launcher)
         elif sys.platform == "darwin":
@@ -282,7 +314,7 @@ def watch_replay():
         else:
             subprocess.Popen(["xdg-open", valid], env=child_environment())
         return jsonify({"ok": True})
-    except OSError as e:
+    except (OSError, SlpParseError) as e:
         return jsonify({"error": str(e)}), 500
 
 

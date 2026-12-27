@@ -26,6 +26,10 @@ class _Scene:
             return self.minor
         raise AssertionError(f'unexpected address: {address:#x}')
 
+    def u32(self, address):
+        assert address == nav.FRAME_COUNTER
+        return 0                              # a boot screen that does not count: only the clock ends the grace
+
 
 class _Pipe:
     def __init__(self, scene, prompt_destination=nav.MENU_MAJOR):
@@ -65,6 +69,7 @@ def _fake_time(monkeypatch):
     monkeypatch.setattr(nav.time, 'time', clock.time)
     monkeypatch.setattr(nav.time, 'sleep', clock.sleep)
     monkeypatch.setattr(nav, 'wait_game_frames', lambda *_a, **_k: True)
+    monkeypatch.setattr(nav, '_quick_to_css', lambda *_a, **_k: False)      # these are about the buttons
     return clock
 
 

@@ -8,10 +8,15 @@
 // filters live in the games-tab bottom sheet instead of a chip strip, and the
 // bar charts are tappable — desktop leans on hover tooltips that simply don't
 // exist on touch, so each chart gets one shared readout line under it instead.
-import { charName, stageName } from '../../../app/frontend/src/shared/data/meleeNames'
-import { el, esc, stockSrc, stageSrc, monthLabel, shortDate, pct, num, sheet } from './ui'
+import { charName, stageName } from '../../../app/frontend/src/shared/data/meleeNames.js'
+import { isOffline } from '../../../app/frontend/src/tracker/replays/replayLabel.js'
+import {
+  STATS_SOURCES, countsUnder, openingSource, pickSource, pickedSource, unmarkedNote,
+} from '../../../app/frontend/src/tracker/stats/statsSource.js'
+import { el, esc, stockSrc, stageSrc, monthLabel, shortDate, pct, num, sheet } from './ui.js'
 
-export const state = { myChar: '', start: '', end: '' }
+// source: null until picked (openingSource then decides, as on the desktop)
+export const state = { myChar: '', start: '', end: '', source: pickedSource() }
 
 const SESSION_GAP_MS = 45 * 60 * 1000
 // the 6 tournament-legal stages, same shortlist the desktop collapses to
@@ -35,8 +40,9 @@ export function compute(games, f) {
     if (players.length !== 2 || g.is_teams) return false
     if (!players.every((p) => p.type === 0)) return false
     if (g.user_port == null) return false
+    if (!countsUnder(f.source || 'online', g)) return false
     const m = me(g)
-    if (f.myChar !== '' && (!m || String(m.character) !== f.myChar)) return false
+    if (f.myChar !== '' && String(m.character) !== f.myChar) return false
     if (f.start && (!g.start_at || g.start_at.slice(0, 10) < f.start)) return false
     if (f.end && (!g.start_at || g.start_at.slice(0, 10) > f.end)) return false
     return true
@@ -377,8 +383,18 @@ function section(title, sub, child) {
 
 const filterCount = () => (state.myChar !== '' ? 1 : 0) + (state.start || state.end ? 1 : 0)
 
-function openFilterSheet(charFacet, onChange) {
+function openFilterSheet(charFacet, source, onChange) {
   const sh = sheet('Filter stats')
+
+  if (source) {
+    sh.body.appendChild(el('<div class="sheet-group">Games to count</div>'))
+    sh.body.appendChild(segmented(STATS_SOURCES, source, (value) => {
+      state.source = value
+      pickSource(value)
+      onChange()
+      sh.close()
+    }))
+  }
 
   sh.body.appendChild(el('<div class="sheet-group">My character</div>'))
   const row = el('<div class="sheet-chiprow"></div>')
@@ -415,8 +431,11 @@ function openFilterSheet(charFacet, onChange) {
   }
 }
 
-function pillsHtml() {
+function pillsHtml(source) {
   const out = []
+  if (source !== 'online') {
+    out.push(`<span class="pill" data-k="source"><b>Games:</b> ${source === 'all' ? 'Online and offline' : 'Offline'}<span class="x">×</span></span>`)
+  }
   if (state.myChar !== '') {
     out.push(`<span class="pill" data-k="myChar"><b>Me:</b> ${esc(charName(Number(state.myChar)))}<span class="x">×</span></span>`)
   }
@@ -425,6 +444,16 @@ function pillsHtml() {
   }
   return out.join('')
 }
+
+/** Offline 1v1s that would count once the player says which one they were. */
+export const unmarkedSingles = (games) => games.filter((g) => {
+  const players = g.players || []
+  return players.length === 2 && !g.is_teams && g.user_port == null
+    && players.every((p) => p.type === 0) && isOffline(players)
+}).length
+
+const unmarkedHint = (n) => el(`<p class="footnote">${esc(unmarkedNote(n))}
+  Mark them in Nucleus on your computer, in the Tracker's Replays tab.</p>`)
 
 export function renderStats(root, games) {
   root.innerHTML = ''
@@ -440,21 +469,26 @@ export function renderStats(root, games) {
   const pagebody = el('<div class="pagebody"></div>')
   root.appendChild(pagebody)
 
+  const all = { myChar: '', start: '', end: '' }
+  const online = compute(games, { ...all, source: 'online' })
+  const marked = compute(games, { ...all, source: 'offline' })
+  const unmarked = unmarkedSingles(games)
+  const source = () => state.source || openingSource(online.overview.games, marked.overview.games)
+  // someone with no offline games has nothing to choose between
+  const showSources = () => source() !== 'online' || marked.overview.games + unmarked > 0
+
   // facet from the unfiltered library, so picking a character never hides the
   // other options
-  const chars = new Map()
-  for (const g of games) {
-    const m = me(g)
-    if (m && m.character != null) chars.set(m.character, (chars.get(m.character) || 0) + 1)
-  }
-  const charFacet = [...chars.entries()].sort((a, b) => b[1] - a[1])
+  const charFacet = () => compute(games, { ...all, source: source() })
+    .my_characters.map((r) => [r.key, r.games])
 
   const pills = el('<div class="pills"></div>')
   pagebody.appendChild(pills)
   pills.addEventListener('click', (e) => {
     const pill = e.target.closest('.pill')
     if (!pill) return
-    if (pill.dataset.k === 'dates') { state.start = ''; state.end = '' }
+    if (pill.dataset.k === 'source') { state.source = 'online'; pickSource('online') }
+    else if (pill.dataset.k === 'dates') { state.start = ''; state.end = '' }
     else state.myChar = ''
     refresh()
   })
@@ -467,22 +501,26 @@ export function renderStats(root, games) {
     filterBtn.querySelector('.dot')?.remove()
     if (filterCount() > 0) filterBtn.appendChild(el('<span class="dot"></span>'))
   }
-  const refresh = () => { syncFilterDot(); pills.innerHTML = pillsHtml(); drawBody() }
-  filterBtn.addEventListener('click', () => openFilterSheet(charFacet, refresh))
+  const refresh = () => { syncFilterDot(); pills.innerHTML = pillsHtml(source()); drawBody() }
+  filterBtn.addEventListener('click', () => openFilterSheet(charFacet(), showSources() && source(), refresh))
   syncFilterDot()
-  pills.innerHTML = pillsHtml()
+  pills.innerHTML = pillsHtml(source())
 
   function drawBody() {
-    const s = compute(games, state)
+    const counted = source()
+    const s = compute(games, { ...state, source: counted })
     const o = s.overview
-    sub.textContent = filterCount() > 0
+    sub.textContent = filterCount() > 0 || counted !== 'online'
       ? `${num(o.games)} of ${num(games.length)} games`
       : `${num(games.length)} games`
     body.innerHTML = ''
     if (!o.games) {
-      body.appendChild(el('<p class="empty">No games in this period.</p>'))
+      body.appendChild(el(`<p class="empty">${filterCount() > 0 ? 'No games match these filters.'
+        : counted === 'offline' ? 'No offline games marked as you yet.' : 'No games in this period.'}</p>`))
+      if (counted !== 'online' && unmarked) body.appendChild(unmarkedHint(unmarked))
       return
     }
+    if (counted !== 'online' && unmarked) body.appendChild(unmarkedHint(unmarked))
 
     // The desktop's editorial statline, per user preference over the big
     // winrate hero: five values split by hairline dividers, winrate carrying
@@ -495,8 +533,8 @@ export function renderStats(root, games) {
       <span class="stat-div"></span>
       <span class="stat"><span class="stat-num">${playtimeLabel(o.playtime_s)}</span><span class="stat-label">played</span></span>
       <span class="stat-div"></span>
-      <span class="stat"><span class="stat-num">${num(o.opponents)}</span><span class="stat-label">opponents</span></span>
-      <span class="stat-div"></span>
+      ${counted === 'offline' ? '' : `<span class="stat"><span class="stat-num">${num(o.opponents)}</span><span class="stat-label">opponents</span></span>
+      <span class="stat-div"></span>`}
       <span class="stat"><span class="stat-num">${num(s.sessions.count)}</span><span class="stat-label">sessions</span></span>
     </div>`))
     body.appendChild(el(`<p class="statline-caption">

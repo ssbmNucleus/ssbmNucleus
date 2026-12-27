@@ -31,7 +31,7 @@ def mixed(library, monkeypatch):
     players = [{"port": 2, "character": 20}, {"port": 4, "character": 9}]
     library.add("console.slp", replay(game_start(players, version=(3, 8, 0)),
                                      dict(metadata(), playedOn="wii", startAt="2026-01-09T12:00:00Z")))
-    library.add("local.slp", replay(game_start([{"port": 1}, {"port": 3, "type": 1}]),
+    library.add("local.slp", replay(game_start([{"port": 1}, {"port": 3}]),
                                    {"lastFrame": 200}))
     assert library.scan()["added"] == 2
     with closing(indexer.connect()) as conn:

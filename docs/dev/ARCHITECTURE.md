@@ -21,8 +21,12 @@ development and build tools. The Cloudflare workers and mobile PWA in
    `backend/app.py`; prod: the PyInstaller exe `mex_backend` from
    `process.resourcesPath`. Packaged builds get feature-gate env vars (§7).
 2. `app.py` picks a free port from 5000 and prints `BACKEND_PORT:<n>` to
-   **both** stdout and stderr; Electron regex-matches it (60 s timeout) and keeps
-   an 80-line ring buffer of backend output for the `backend-diagnostics` IPC.
+   **both** stdout and stderr; Electron regex-matches it, waits until the port takes connections, and keeps
+   an 80-line ring buffer of backend output for the `backend-diagnostics` IPC. `BACKEND_STAGE:<loading|library>`
+   lines before it say how far the start is. No timeout ends a start: `runtime/backend-startup.js` shows a small
+   window after 8 s and offers Keep waiting or Retry every 60 s. When the process ends instead,
+   `runtime/backend-startup-report.js` names the cause (file missing, blocked, library, disk, data folder in use,
+   port, error). Causes that can pass by themselves are retried once before the window reports them.
    If the backend dies after this point outside a quit, `runtime/backend.js` sends
    `backend:exited` to the window and records the exit in `backend-diagnostics`;
    `shared/ui/BackendStoppedScreen.jsx` covers the app and offers Restart
@@ -128,6 +132,12 @@ It rejects stale credentials and clears account-derived checkpoints on token
 change. See [the replay wire contract](raw-slp-vault.md) and
 [Tracker endpoints](API_REFERENCE.md#tracker-blueprint-nucleome_bp).
 
+`tracker/combos/highlight.py` is the one definition of a "best" combo: a
+score from a stored combo row's own columns, used by the Combos tab's **Best**
+sort, `tracker_combos` and the coach's `find_moments`. New rows are scored when
+stored; the `combo_rank` job scores the rest when the tab opens, once per
+`SCORE_VERSION`, without reading a replay.
+
 ### 3.4 External tools — how Flask reaches them
 
 | Tool | Path constant (`core/config.py`) | Invocation style |
@@ -221,7 +231,10 @@ the newest 20 ended records per kind, and screens read it through `useJob(id)` /
 `useActiveJob(kind)` / `useLatestJob(kind)`;
 `jobOutcome(job)` turns an ended record into `{ ok, result | error }`.
 The project export panel submits `POST /api/play/shelf/add` through `shelfAdd.js`, with a chosen
-cover sent as multipart. Re-exporting the same project updates its card. The shelf lists exported
+cover sent as multipart. Re-exporting the same project updates its card. The card keeps the project's location
+(`projectPath`), which is private: `shelf.public` leaves it out and `core/log_redaction.py` masks it in reports.
+`POST /api/play/shelf/<id>/project` finds the project by the card id in its folder, among the files the project
+picker lists. The shelf lists exported
 projects and the two built-ins. Older entries that play a modded disc stay in the stored shelf
 but are skipped when reading it. Vault patch and bundle playback uses its separate Dolphin routes.
 
@@ -376,7 +389,8 @@ because they are persisted and sent as assistant context.
 - **State:** `useState` + prop drilling from `App.jsx`; shared hooks; 
   `localStorage` for cross-session flags; one React context (`TipCtx` in
   `tracker/stats/StatsTooltip.jsx`). Window events `nucleus:open-settings`,
-  `nucleus:entitlement-changed` as a tiny bus.
+  `nucleus:open-play` (Export to Unlocked Games), `nucleus:open-install` (Games to Install: a project to
+  open, or the picker), `nucleus:entitlement-changed` as a tiny bus.
 - **Electron IPC:** `window.electron.*` (~45 call sites) for dialogs, updater,
   `openExternal`, and the `viewer*` family driving HSDRawViewer.
 - **Styling:** global CSS, BEM-ish names, `var(--color-*)` everywhere. Two

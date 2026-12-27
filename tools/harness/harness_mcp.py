@@ -272,7 +272,7 @@ class Session:
                 raise RuntimeError("match never started")
             if not wait_in_game(d, timeout=25.0, log=log):
                 raise RuntimeError("never reached in-game")
-            if not wait_game_frames(d, 200):   # past READY / GO!
+            if not wait_game_frames(d, 200, unlimited=True):   # past READY / GO!
                 # Scene flags become "in-game" before allocation/READY. Keep
                 # preload evidence before cleaning our own failed Dolphin child.
                 diagnostic={"global_frame":d.u32(FRAME_COUNTER),"regions":{}}
@@ -1921,7 +1921,7 @@ TOOLS = [
 
     ("boot_match", "Boot an ISO into a solo offline match (no CPU, no CSS "
      "cursor -- player block written straight to RAM) and FREEZE it, ready "
-     "for do_move/step/screenshot/poke tools. Takes ~60-90 s. One session at "
+     "for do_move/step/screenshot/poke tools. Takes about 10 s. One session at "
      "a time; end_session when done.", _obj({
          "iso": _ISO, "char": _CHAR,
          "debug_draw": {"type": "string", "enum": ["off", "overlay", "collision"],

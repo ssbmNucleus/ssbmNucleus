@@ -35,7 +35,8 @@ handles combos, stats, Randall and conversion uploads for older viewers.
 
 ## Defaults chosen (2026-10-18, owner said "use your recommended defaults")
 
-- **Codec:** `gz1` = gzip level 6, `mtime=0`, no filename. The phone already inflates with
+- **Codec:** `gz1` = gzip level 6, `mtime=0`, no filename (`slpz0` is built and off, see
+  [Storing .slpz](#storing-slpz)). The phone already inflates with
   `DecompressionStream('gzip')`. Brotli only after a gated prod spike proves R2-stored
   `Content-Encoding: br` decodes in iOS/Android PWAs. The `codec` field makes a later switch safe.
 - **Public shares (changed 2026-11-12, owner):** a share link serves the game's **raw `.slp`**
@@ -58,7 +59,7 @@ This lives beside `vault_sync.py` and reuses its helpers (`content_hash`, the `v
 CREATE TABLE IF NOT EXISTS vault_raw (
     game_id      INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
     content_hash TEXT NOT NULL,      -- sha256 of the UNCOMPRESSED .slp (same as vault_objects)
-    codec        TEXT NOT NULL,      -- 'gz1'
+    codec        TEXT NOT NULL,      -- 'gz1' or 'slpz0'
     bytes        INTEGER NOT NULL,   -- compressed size actually PUT
     pushed_at    TEXT
 );
@@ -97,16 +98,16 @@ pending. Duplicate hashes share one upload. Cancellation is checked around
 parse/transport/acknowledgement, and account replacement clears this ledger.
 
 ```python
-RAW_CODEC = "gz1"
+RAW_CODEC = GZ_CODEC                               # what new uploads are stored as
 
 def ensure_raw_schema(conn) -> None
 def compress_slp(path) -> bytes                    # gzip-6, mtime=0, deterministic
 def plan_raw(conn, limit=None, newest_first=True, game_ids=None) -> list[item]
     # Same selection rules as vault_sync.plan() (parse_ok, not refused for this codec; newest first),
-    # minus games already in vault_raw with codec == RAW_CODEC. Items look
+    # minus games already in vault_raw in either STORED_CODECS. Items look
     # like plan()'s: {id, path, mtime, size, ...}.
 def push_raw(conn, items, mint_urls, put, commit=None, on_progress=None,
-             batch=100, should_cancel=None, compress_workers=4, put_workers=6)
+             batch=100, should_cancel=None, compress_workers=4, put_workers=6, codec=None)
     -> {"pushed": n, "skipped": n, "failed": [(game_id, reason)], "timings": {...}}
 ```
 
@@ -162,7 +163,8 @@ A rollback file comes with it. The new columns are nullable, so old clients are 
 - `mint`:
   - `{token, kind?: "frames"|"slp"|"conv", items:[{content_hash, bytes, codec?}]}`;
   - `kind` defaults to `"frames"`, the current behaviour unchanged;
-  - `kind:"slp"` requires `codec == "gz1"` and signs `content-type: application/gzip` for `slpObjectKey`;
+  - `kind:"slp"` requires `codec == "gz1"` and signs `content-type: application/gzip` for `slpObjectKey`
+    (with the `.slpz` change: or `slpz0`, signed as `application/octet-stream`);
   - same quota RPC.
   - `kind:"conv"` requires `codec == "json-gz1"`; `convObjectKey(uid, hash)` is
     `v1/{uid}/conv/{hash}.json.gz`. Slp and conv mints echo their kind, so an old
@@ -213,6 +215,31 @@ stored objects alone.
 No R2 CORS change is needed: browsers only read through the Worker and the
 signed GET URLs, and nothing is PUT from a phone.
 **Quota:** `api_claim_vault_upload` daily byte cap 21474836480 → 68719476736.
+
+## Storing .slpz
+
+Built 2026-12-21 (issue 197), **off**. `slpz0` is a [.slpz](https://github.com/AlexanderHarrison/slpz)
+version 0 file at zstd level 9: about half the size of `gz1` (200 of the owner's replays, mean
+508 KB gzipped, 257 KB as `.slpz`), byte-identical when unpacked. The content id stays the sha256 of the `.slp`.
+
+- **Key:** `v1/{uid}/slp/{hash}.slpz`, next to `{hash}.slp.gz`. The row's `slp_key` says which one a game has.
+- **Readers** (phone, share page) tell the two apart by the first bytes, so `vault-read`, `vault-public`
+  and the replay Worker are unchanged. `replays/slpz.js` unpacks in the derive worker with three.js's
+  own zstd decoder (WebAssembly; browsers have no zstd `DecompressionStream`). Both formats play forever.
+- **Writer:** `store/slpz.py` `pack` checks every body unpacks to the file before it is sent. A recording that
+  was cut off (raw length 0) does not fit the format, and a very short game (under about 0.3 MB raw) is
+  usually smaller gzipped. Both are stored as `gz1`, so a batch can mix codecs.
+- **The switch** is `RAW_CODEC` in `vault_raw.py`. Changing it uploads nothing again: a game stored in
+  either codec is done. A server that answers "slp codec must be gz1" gets gzip for 24 hours.
+
+**Turn-on order:** phone site and share page, then `vault-sync`, then a desktop release with
+`RAW_CODEC = SLPZ_CODEC`. Pages from before the first step cannot play a `.slpz` game (they say they
+could not load it). Once games are stored this way, do not roll the site or `vault-sync` back past it.
+
+**Do not convert stored objects by swapping the file and `slp_key` alone.** A desktop's later metadata
+commit sends the codec in its own ledger, and the server works `slp_key` out from that, so the row would
+point back at the gzip file. The server must first keep an existing key. For the same reason a game
+uploaded again from another PC in the other codec leaves the older object behind, unused.
 
 ## Phases
 

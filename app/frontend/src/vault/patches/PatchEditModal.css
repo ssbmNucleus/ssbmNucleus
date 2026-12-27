@@ -45,7 +45,24 @@
   box-shadow: var(--shadow-lg);
 }
 
-.edit-preview:hover .btn-edit-screenshot {
+.btn-export-screenshot {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.edit-preview:hover .btn-edit-screenshot,
+.edit-preview:hover .btn-export-screenshot,
+.btn-export-screenshot:focus-visible {
   opacity: 1;
 }
 

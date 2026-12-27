@@ -37,7 +37,7 @@ function disposeMesh(mesh) {
   mesh.material.dispose()
 }
 
-export default function ModelPreview({ base, donor, edits, selected, onSelect, highlight }) {
+export default function ModelPreview({ base, donor, edits, selected, onSelect, highlighted }) {
   const host = useRef(null)
   const view = useRef(null)
   const [unavailable, setUnavailable] = useState(false)
@@ -131,10 +131,10 @@ export default function ModelPreview({ base, donor, edits, selected, onSelect, h
       active.visible = !edit?.hidden && (!base.parts[index].variant || index === selected)
       active.position.copy(active.userData.center).add(new T.Vector3(...(edit?.move || [0,0,0])))
       active.scale.setScalar(edit?.scale ?? 1)
-      active.material.emissive.setHex(highlight && index === selected ? 0x007680 : 0)
+      active.material.emissive.setHex(highlighted.includes(index) ? 0x007680 : 0)
     }
     render()
-  }, [base, donor, edits, selected, highlight])
+  }, [base, donor, edits, selected, highlighted])
 
   if (unavailable) return <div className="viewer-placeholder" role="alert">
     The 3D preview requires WebGL 2. You can still select parts from the list.

@@ -307,6 +307,10 @@ def replace_pause_texture(mod_id):
 
         tex_dir = PAUSE_PATH / mod_id / 'textures'
         upload = request.files['file'].read()
+        done = {'success': True, 'index': index, 'url': f'/api/mex/menus/pause/texture/{mod_id}/{index}'}
+        shown = tex_dir / entry['file']
+        if shown.exists() and shown.read_bytes() == upload:
+            return jsonify(done)   # exported and put straight back: keep the slot, and the pair's other layer
         for idx in indices:
             pair_entry = next(t for t in mod['textures'] if t['index'] == idx)
             tex_path = tex_dir / pair_entry['file']
@@ -320,8 +324,7 @@ def replace_pause_texture(mod_id):
 
         logger.info(f'[OK] Replaced pause texture t{index} on mod {mod_id}'
                     + (f' (paired: {indices})' if len(indices) > 1 else ''))
-        return jsonify({'success': True, 'index': index,
-                        'url': f'/api/mex/menus/pause/texture/{mod_id}/{index}'})
+        return jsonify(done)
     except Exception as e:
         logger.error(f'Replace pause texture error: {e}', exc_info=True)
         return jsonify({'success': False, 'error': str(e)}), 500

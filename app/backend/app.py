@@ -97,7 +97,15 @@ if "--build-smoke-test" in sys.argv[1:]:
         raise SystemExit(1) from exc
     raise SystemExit(0)
 
+
+def _stage(name):
+    """Tell Electron how far the start is (runtime/backend.js), so a slow or failed one says where it was."""
+    if __name__ == '__main__':
+        print(f'BACKEND_STAGE:{name}', flush=True)
+
+
 # --- Imports: Flask, core configuration, every blueprint object ---
+_stage('loading')
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_socketio import SocketIO
@@ -294,6 +302,7 @@ def handle_disconnect():
 
 
 # --- Startup configuration: data dirs, logging, feature switches, vault backend ---
+_stage('library')
 # Ensure directories exist
 STORAGE_PATH.mkdir(exist_ok=True)
 LOGS_PATH.mkdir(exist_ok=True)
@@ -551,6 +560,11 @@ if __name__ == '__main__':
             _report_preview.sweep()
         except OSError as _exc:
             print(f"WARNING: bug report preview sweep failed: {_exc}")
+        try:
+            from core.unpacked_leftovers import sweep_in_background
+            sweep_in_background(_core_config.SCRATCH_PATH)
+        except Exception as _exc:  # noqa: BLE001 - never blocks startup
+            print(f"WARNING: unpacked program file sweep did not start: {_exc}")
         try:
             import csp_logs as _csp_logs
             _swept = _csp_logs.sweep(_core_config.SCRATCH_PATH)

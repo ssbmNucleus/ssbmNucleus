@@ -29,8 +29,8 @@ truncated, or still-being-written file returns empty structures, never raises.
 import struct
 
 from ..store.game_trace import settled_rows
-from ..store.slp_meta import (HEADER, MAX_SLP_BYTES, RAW_START, SlpParseError,
-                              _parse_payload_sizes)
+from ..store.slp_meta import (HEADER, MAX_SLP_BYTES, SlpParseError,
+                              _open, _parse_payload_sizes, _size, raw_block_end)
 
 CMD_FRAME_START = 0x3A
 CMD_ITEM_UPDATE = 0x3B
@@ -62,30 +62,16 @@ def _read_raw_block(path):
     """(data, sizes, first_event_off, raw_end) for the raw event block, or
     None on any structural problem. `data` is the file's bytes from offset 0
     through the end of the raw block — event offsets index into it directly."""
-    import os
     try:
-        size = os.path.getsize(path)
-        if size > MAX_SLP_BYTES:
-            return None
-        with open(path, "rb") as f:
+        with _open(path) as f:
+            size = _size(f)
+            if size > MAX_SLP_BYTES:
+                return None
             head = f.read(4096)
             if not head.startswith(HEADER):
                 return None
-            raw_len = struct.unpack(
-                ">i", head[len(HEADER):len(HEADER) + 4])[0]
-            if raw_len <= 0:
-                # Killed sessions leave the raw length 0; locate the metadata
-                # footer from the tail instead (same recovery as parse_slp).
-                f.seek(max(0, size - 65536))
-                tail_chunk = f.read()
-                idx = tail_chunk.rfind(b"U\x08metadata{")
-                if idx < 0:
-                    return None
-                raw_len = (max(0, size - 65536) + idx) - RAW_START
-                if raw_len <= 0:
-                    return None
+            raw_end = min(raw_block_end(f, head, size), size)
             sizes, first_off = _parse_payload_sizes(head)
-            raw_end = min(RAW_START + raw_len, size)
             f.seek(0)
             data = f.read(raw_end)
     except (OSError, SlpParseError, struct.error, IndexError):

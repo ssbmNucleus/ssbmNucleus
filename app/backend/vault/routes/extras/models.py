@@ -276,10 +276,18 @@ def install_model_extra():
                 'error': f'Model file not found: {dae_path}'
             }), 404
 
+        from vault.extras import effect_slots
+        if effect_slots.supports(type_config) and (found_mod.get('modifications') or {}).get('effect_slots'):
+            with helpers.project_dat_lock(dat_path, files_dir):
+                effect_slots.install(dat_path, helpers.STORAGE_PATH / storage_char, found_mod, type_config)
+            return jsonify(success=True)
+
         # Stage the result before replacing the fighter file. Older Vault
         # entries and COLLADA uploads have only the DAE.
         source_dat = dae_path.with_suffix('.dat')
         with helpers.project_dat_lock(dat_path, files_dir), helpers.temporary_dat(dat_path, files_dir.parent) as temp_output:
+            if effect_slots.has_records(dat_path.read_bytes()):
+                return jsonify(success=False, error='Restore the imported effects before installing a DAE model.'), 409
             if type_config.get('preserve_dat_model') and source_dat.is_file():
                 check_model_layout(dat_path, source_dat, jobj_path)
                 copy_model_between_dats(dat_path, jobj_path, source_dat, temp_output)

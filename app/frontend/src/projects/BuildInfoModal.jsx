@@ -8,6 +8,7 @@ import { playSound, playHoverSound } from '../shared/audio/sounds'
 import { rgbaToDataUrl } from './banner'
 import './BuildInfoModal.css'
 import { api } from '../shared/transport/api'
+import ExportPicture from '../vault/lib/ExportPicture'
 
 // GameCube banner field byte limits (mirror the backend truncation).
 const FIELDS = [
@@ -118,6 +119,7 @@ export default function BuildInfoModal({ show, onClose }) {
                 >
                   Replace image…
                 </button>
+                <ExportPicture src={previewSrc} parts={[form.shortName, 'banner']} what="banner" className="action-btn" />
                 <span className="build-banner-note">96 × 32 · any image, auto-resized</span>
               </div>
             </div>

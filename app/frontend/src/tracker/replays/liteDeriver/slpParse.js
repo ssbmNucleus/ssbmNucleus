@@ -148,6 +148,18 @@ const FRAME_TYPES = {
   hitBy: Uint8Array,
 }
 
+// Before 2.0 a replay does not say whether a fighter is airborne, so read it
+// off the action state (ids: Melee's common states). A character's own moves
+// (341 up) can be either: airborne while the height changes, else as before.
+const AIR_STATES = [[0, 13], [25, 38], [65, 69], [84, 91], [202, 206], [236, 236], [244, 244], [247, 248], [251, 263]]
+function inferAirborne(a) {
+  for (let i = 0; i < a.state.length; i++) {
+    const state = a.state[i]
+    a.airborne[i] = state < 341 ? AIR_STATES.some(([lo, hi]) => state >= lo && state <= hi)
+      : i > 0 && (a.y[i] !== a.y[i - 1] || a.airborne[i - 1])
+  }
+}
+
 function fighter(h, index, slot, n) {
   const a = Object.fromEntries(Object.entries(FRAME_TYPES).map(([key, Type]) => [key, new Type(n)]))
   if (atLeast(h.version, 3, 8) && h.sizes[0x38] >= 76) a.hitlag = new Float32Array(n)
@@ -195,6 +207,7 @@ function fighter(h, index, slot, n) {
       if (preSize >= 50) a.buttons[i] = v.getUint16(pre + 48)
     }
   }
+  if (!atLeast(version, 2)) inferAirborne(a)
   return a
 }
 

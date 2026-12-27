@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react'
 import DownloadModal from './vault/import/DownloadModal'
 import HexagonLoader from './shared/ui/HexagonLoader'
-import AppDialogHost from './shared/ui/AppDialogHost'
 import BackendStoppedScreen from './shared/ui/BackendStoppedScreen'
 import ErrorBoundary from './shared/ui/ErrorBoundary'
 import InterruptedJobsNotice from './shared/jobs/InterruptedJobsNotice'
@@ -432,6 +431,24 @@ function App() {
     return () => window.removeEventListener('nucleus:open-play', openPlay)
   }, [mode])
 
+  // And back: "Edit mods" and "Add a game" on Unlocked Games (play/openInstall.js) land on Install.
+  // MexPanel does what installJump asks; leaving Install drops it.
+  const [installJump, setInstallJump] = useState(null)
+  useEffect(() => {
+    if (!PLAY_ENABLED) return undefined
+    const openInstall = event => navigateFromAssistant(() => {
+      setInstallJump(event.detail)
+      setActiveTab('mex')
+      setAssistantOpen(false)
+      switchMode('nucleus')
+    })
+    window.addEventListener('nucleus:open-install', openInstall)
+    return () => window.removeEventListener('nucleus:open-install', openInstall)
+  }, [assistantEditor])
+  useEffect(() => {
+    if (mode !== 'nucleus' || activeTab !== 'mex' || assistantOpen) setInstallJump(null)
+  }, [mode, activeTab, assistantOpen])
+
   // Passive "a new release dropped" signal from Electron's background check:
   // a gold dot on the Settings tab (both modes) plus a one-time banner. The
   // banner dismissal is per-version, so the next release shows it again.
@@ -684,7 +701,6 @@ function App() {
   if (setupNeeded === null) {
     return (
       <>
-        <AppDialogHost />
         <BackendStoppedScreen />
         <div className="app">
           <div className="app-loading">
@@ -705,7 +721,6 @@ function App() {
   // that used to sit in the assistant panel was removed with its home screen).
   return (
     <div className="app">
-      <AppDialogHost />
       <BackendStoppedScreen />
       <InterruptedJobsNotice />
       {/* Problem reports the user's own AI wrote (MCP report_problem): sent only from here. */}
@@ -933,7 +948,7 @@ function App() {
                   {/* the vault's Pose Manager (apply a pose to all) is portaled out of this panel too */}
                   <VaultActiveContext.Provider value={activeTab === 'mex' && !(assistantOpen && !assistantEditor)}>
                     <MexPanel active={activeTab === 'mex'} vaultMetadata={metadata} playEnabled={PLAY_ENABLED}
-                      unlockedFighters={unlockedFighters} />
+                      unlockedFighters={unlockedFighters} jump={installJump} onJumpDone={() => setInstallJump(null)} />
                   </VaultActiveContext.Provider>
                 </Suspense>
               </div>

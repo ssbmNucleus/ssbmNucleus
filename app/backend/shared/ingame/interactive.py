@@ -12,7 +12,7 @@ from .boot import DolphinBoot, DolphinBootCancelled
 from .boot_errors import DolphinGraphicsError
 from .melee_mem import Dolphin
 from .melee_sss import StageCursor
-from . import match_setup, nav
+from . import match_setup, nav, speed
 from .observe import FRAME_COUNTER, is_in_game
 
 
@@ -169,7 +169,9 @@ def run_interactive_test(iso_path, slippi_path, runs_root, manifest=None,
         if not nav.nav_to_css(memory, pipe, log=log, check_startup=check):
             raise RuntimeError("Could not reach the offline character-select screen.")
         emit("at_css", 40, "Waiting for character select to finish loading...")
-        if not _wait_css_initialized(memory, pipe, stop_event, check, log):
+        with speed.unlimited(memory):
+            ready = _wait_css_initialized(memory, pipe, stop_event, check, log)
+        if not ready:
             raise RuntimeError("The offline character-select screen did not finish loading. "
                                "Retry the preview; if it repeats, check the Dolphin window.")
         match_setup.force_time_infinite(memory, log=log)

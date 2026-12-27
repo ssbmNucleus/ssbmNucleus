@@ -31,7 +31,7 @@ def is_in_game(d):
     return d.u8(SCENE_MAJOR) == 0x02 and d.u8(SCENE_SUBSTATE) == 0x02
 
 
-def wait_in_game(d, timeout=30.0, poll=0.1, log=None):
+def wait_in_game(d, timeout=30.0, poll=0.01, log=None):
     """Block until the match is actually IN-GAME, then return True. This absorbs
     host-variable stage LOAD time: a slower machine simply spends longer on the
     black load screen, and we wait for the real scene flag instead of guessing
@@ -48,8 +48,13 @@ def wait_in_game(d, timeout=30.0, poll=0.1, log=None):
     return is_in_game(d)
 
 
-def wait_game_frames(d, frames, fps_floor=10.0, poll=0.02, log=None):
+def wait_game_frames(d, frames, fps_floor=10.0, poll=0.02, log=None, unlimited=False):
     """Observe every requested game frame, with a bounded inactivity deadline.
+
+    `unlimited`: for a caller that only wants these frames behind it (the READY
+    and GO! before it freezes the game): Dolphin's speed limit is off for all
+    but the last 30, which run at 60 a second like the rest of what follows, so
+    the wait ends on the same frame as it does without.
 
     Concurrent emulators can advance below the assumed throughput without
     hanging. The old total wall-clock deadline rejected those healthy loads.
@@ -59,6 +64,16 @@ def wait_game_frames(d, frames, fps_floor=10.0, poll=0.02, log=None):
     scene changes from renewing the wait forever.
     """
     frames = max(0, int(frames))
+    if unlimited and frames > 30:
+        from . import speed
+        with speed.unlimited(d):
+            before = d.u32(FRAME_COUNTER)
+            if not wait_game_frames(d, frames - 30, fps_floor, 0.002, log):
+                return False
+        # (what the limit's return let through comes off the rest)
+        now = d.u32(FRAME_COUNTER)
+        ran = now - before if before is not None and now is not None and now >= before else frames - 30
+        frames = max(0, frames - ran)
     if not frames:
         return True
     timeout = max(2.0, frames / max(1.0, fps_floor) + 2.0)

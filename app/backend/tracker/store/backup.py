@@ -64,7 +64,7 @@ ACCOUNT_KV_KEYS = (
 #: list (vault_client.CODES_REMOVED_KEY, read against vault_codes_base) and the day-long pause after the server
 #: refused raw uploads (vault_client.RAW_RETRY_AFTER_KEY). Both start empty again, as on a new install.
 SYNC_KV_KEYS = ('vault_last_sync_at', 'combos_wire_refresh', 'combos_wire_refresh_pos', 'vault_codes_base',
-                'vault_codes_removed', 'vault_raw_retry_after')
+                'vault_codes_removed', 'vault_raw_retry_after', 'vault_slpz_retry_after')
 SYNC_TABLES = ('vault_objects', 'vault_upload_history', 'vault_shared_links',
                'vault_raw', 'vault_raw_conv', 'vault_raw_combos')
 #: Render records and last failure messages are derived from rendering a saved Combo Video clip.
@@ -99,9 +99,9 @@ _CACHE_ROWS = ('vault_hashes',)                        # by primary key, this co
 MERGED_TABLES = (_GAMES, *_GAME_ROWS, *_NEW_ROWS, *_CACHE_ROWS, 'kv')
 #: Not merged (a replace restores them): Combo Video's songs and timelines name their files in the Vault by row id.
 NOT_MERGED = ('cv_songs', 'cv_timelines')
-#: kv rows about this store's own rows, so a merge keeps this computer's: the combo frame basis
-#: (tracker/combos/combo_index.py) and the end-of-game stock caches, keyed by game id (tracker/routes/replays.py).
-_STORE_KV_KEYS = ('combos_frame_basis',)
+#: kv rows about this store's own rows, so a merge keeps this computer's: the combo frame basis and score
+#: version (tracker/combos/combo_index.py) and the end-of-game stock caches, keyed by game id (tracker/routes/replays.py).
+_STORE_KV_KEYS = ('combos_frame_basis', 'combos_score_version')
 _STORE_KV_PREFIX = 'stocks:'
 
 
@@ -462,6 +462,8 @@ def _merge_kv(conn):
     if ('combos_at' in {name for name, _kind, _pk in _columns(conn, _GAMES)}
             and conn.execute(basis.format('main')).fetchone() != conn.execute(basis.format('bk')).fetchone()):
         conn.execute('UPDATE main.games SET combos_at = NULL WHERE id IN (SELECT new FROM temp.merged_games)')
+    # Merged combos may have no Best score, or another version's: the Combos tab ranks every row again.
+    conn.execute("DELETE FROM main.kv WHERE key = 'combos_score_version'")
 
 
 def forget_schema_caches():

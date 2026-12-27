@@ -727,7 +727,9 @@ def test_the_job_says_when_an_ask_waits_on_the_users_ai(client, vault, tmp_path,
     assert answered == [{'up': '+z'}] and jobs.get(job_id)['extra']['asking'] is False
 
 
-def test_the_documented_tool_count_is_the_served_one(client):
+def test_the_documented_tool_count_is_the_served_one(client, monkeypatch):
+    from randall.mcp import port_tools
+    monkeypatch.setattr(port_tools, 'available', lambda: False)     # the bench's own tools come with the rigswap in use
     listed = rpc(client, 'tools/list').get_json()['result']['tools']
     doc = (REPO / 'docs' / 'dev' / 'APP_MCP.md').read_text(encoding='utf-8')
     import re

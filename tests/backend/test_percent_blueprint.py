@@ -215,7 +215,7 @@ def test_glyph_editor_flow(client):
     # Replace the 7 — lands on every slot showing a 7 (9 anim frames)
     res = client.post(f"/api/mex/menus/percent/{mod['id']}/replace_glyph", data={
         'key': '7',
-        'file': (io.BytesIO(_glyph_png_bytes('7')), 'seven.png'),
+        'file': (io.BytesIO(_glyph_png_bytes('7', color=(0, 200, 80, 255))), 'seven.png'),
     }, content_type='multipart/form-data')
     assert res.get_json()['success'] is True
 
@@ -235,6 +235,33 @@ def test_glyph_editor_flow(client):
     res = client.get(f"/api/mex/menus/percent/{mod['id']}/glyphs")
     seven = next(g for g in res.get_json()['glyphs'] if g['key'] == '7')
     assert seven['replaced'] is False and seven['overridden'] is False
+
+
+@needs_hud_manifest()
+def test_an_exported_glyph_put_straight_back_changes_nothing(client):
+    """Export saves the picture the editor shows. Uploading it again must not
+    mark the glyph edited, which would install it in another texture format."""
+    mod_id = client.post('/api/mex/menus/percent/create', json={'name': 'Base'}).get_json()['mod']['id']
+    mod_file = percent_module.PERCENT_PATH / mod_id / 'mod.json'
+
+    def export():
+        return client.get(f'/api/mex/menus/percent/glyph/{mod_id}/7').data
+
+    def replace(png):
+        res = client.post(f'/api/mex/menus/percent/{mod_id}/replace_glyph', data={
+            'key': '7', 'file': (io.BytesIO(png), 'seven.png')}, content_type='multipart/form-data')
+        assert res.get_json()['success'] is True
+
+    before = mod_file.read_bytes()
+    replace(export())
+    assert mod_file.read_bytes() == before, 'the vanilla glyph stays vanilla'
+
+    mine = _glyph_png_bytes('7', color=(0, 200, 80, 255))
+    replace(mine)
+    edited = mod_file.read_bytes()
+    assert edited != before and export() == mine, 'the export is the replacement'
+    replace(export())
+    assert mod_file.read_bytes() == edited and export() == mine
 
 
 def _word_pack_zip():

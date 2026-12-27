@@ -105,7 +105,8 @@ This is about preserving your library state, not exporting an ISO or rebuilding 
 
 ## Export a Project to Unlocked
 
-Open the project in **Nucleus → Install → Export**. Set its name, description and optional cover,
+Open the project in **Nucleus → Install → Export**, or click **Add a game** under **Unlocked → Games**
+and pick it. Set its name, description and optional cover,
 then click **Add Unlocked Game**. Its card appears under **Unlocked → Games** and runs your clean
 Melee disc with supported mods from the project's installed files in the game's **Mods** menu.
 A Pokémon Stadium skin and its four transformations appear together. **Mods → Manage → Stages**
@@ -122,8 +123,9 @@ menu and HUD mods, and unsupported changes to stage, fighter and menu records. N
 project's menu install records to detect edits to graphics that m-ex rebuilds on save. The first
 export may take a few minutes to prepare a clean project for comparison. **Changed** shows costumes
 in a different color slot. Exporting the project
-again refreshes the same card after a move or rename. You can cancel until the final shelf save starts.
-A canceled export or a failed save preserves the current card. The card keeps its saves and replays and
+again refreshes the same card after a move or rename. To get back to a game's project from its card, open
+**⋯ → Edit mods**. You can cancel until the final shelf save starts.
+A canceled export or a failed save preserves the current card. The card keeps its name, description, cover, saves and replays and
 merges preferences saved during play into the shelf's shared settings. Choices in the game's
 **Mods** folder stay with that card.
 

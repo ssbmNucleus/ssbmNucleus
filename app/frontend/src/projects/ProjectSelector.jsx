@@ -19,15 +19,18 @@ import {
   getProjectDisplayName, getProjectDirectory, isManagedProject, mergeProjectCollections,
   readStoredProjects, rememberProject, forgetProject,
 } from './projectCatalog'
+import { openProject } from './openProject'
 import { DAS_NOTICE_TITLE, dasInstallFailureNotice, dasInstallNotice } from './stages/dasInstall'
 
 export default function ProjectSelector({
   active = true,
   showModal,
   onClose,
+  onCancel = onClose,
   onProjectOpened,
   onProjectDeleted,
   onCreateProjectOverlayChange,
+  addingGame = false,
 }) {
   const [projects, setProjects] = useState([])
   const [projectsLoading, setProjectsLoading] = useState(true)
@@ -51,6 +54,9 @@ export default function ProjectSelector({
   // that starts inside the modal (e.g. selecting text in the name input) and
   // releases over the backdrop must not close the modal and eat the typed name.
   const nameOverlayMouseDownRef = useRef(false)
+  // Opened by Games' "Add a game": the keyboard starts here.
+  const shellRef = useRef(null)
+  useEffect(() => { if (addingGame) shellRef.current?.focus() }, [addingGame])
 
   const syncCreateProjectOverlay = (nextState) => {
     const overlayState = {
@@ -129,13 +135,7 @@ export default function ProjectSelector({
     setOpeningProject(true)
 
     try {
-      console.log('Opening project:', projectPath)
-
-      const data = await api.post('/project/open', { projectPath })
-      setProjectGeneration(data.generation)
-
-      console.log('[OK] Project opened:', data.project.name)
-      rememberProject(projectPath, data.project.name, data.project)
+      await openProject(projectPath)
       await onProjectOpened()
       if (onClose) {
         onClose()
@@ -162,13 +162,7 @@ export default function ProjectSelector({
         return
       }
 
-      console.log('Selected project:', filePath)
-
-      const data = await api.post('/project/open', { projectPath: filePath })
-      setProjectGeneration(data.generation)
-
-      console.log('[OK] Project opened:', data.project.name)
-      rememberProject(filePath, data.project.name, data.project)
+      await openProject(filePath)
       await onProjectOpened()
       if (onClose) {
         onClose()
@@ -357,7 +351,7 @@ export default function ProjectSelector({
         progress: 96,
         status: 'Loading fighters, stages, and vault data...'
       })
-      await onProjectOpened()
+      await onProjectOpened({ created: true })
       if (onClose) {
         onClose()
       }
@@ -642,7 +636,17 @@ export default function ProjectSelector({
         onMouseEnter={playHoverSound}
         onClick={() => { playSound('start'); handleOpenProjectFromPath(project.path) }}
       >
-        <div className="recent-project-details">
+        <div
+          className="recent-project-details"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            playSound('start')
+            handleOpenProjectFromPath(project.path)
+          }}
+        >
           <div className="project-entry-header">
             <div className="recent-project-name">{getProjectDisplayName(project)}</div>
             <div className="project-entry-badges">
@@ -686,7 +690,7 @@ export default function ProjectSelector({
 
   const viewConfig = showModal
     ? {
-        title: 'Switch Project',
+        title: addingGame ? 'Add a Game' : 'Switch Project',
         headingTag: 'h2',
         projectListClassName: 'recent-projects-list-modal',
         projectItemClassName: 'recent-project-item-modal',
@@ -761,7 +765,8 @@ export default function ProjectSelector({
   }
 
   const projectManagementMenu = (
-    <div className={`project-management-shell${showModal ? ' project-management-shell--modal' : ''}`}>
+    <div ref={shellRef} tabIndex={-1} aria-label={addingGame ? 'Add a game' : 'Projects'} role="group"
+      className={`project-management-shell${showModal ? ' project-management-shell--modal' : ''}`}>
       {showModal && (
         <div className="project-management-header">
           <HeadingTag>{viewConfig.title}</HeadingTag>
@@ -771,6 +776,7 @@ export default function ProjectSelector({
       <div className={`project-management-body${showModal ? ' project-management-body--modal' : ''}`}>
         <section className="project-list-panel">
           <div className="project-section-heading">
+            {addingGame && <h3>Choose a project to add to Unlocked</h3>}
             <span className="project-list-count">{projectCountLabel}</span>
           </div>
 
@@ -823,7 +829,7 @@ export default function ProjectSelector({
             <button
               className="btn-cancel-modal"
               onMouseEnter={playHoverSound}
-              onClick={() => { playSound('back'); onClose() }}
+              onClick={() => { playSound('back'); onCancel() }}
             >
               Cancel
             </button>
@@ -846,7 +852,7 @@ export default function ProjectSelector({
   }
 
   return (
-    <div className="project-modal-overlay" onClick={onClose}>
+    <div className="project-modal-overlay" onClick={onCancel}>
       <div className="project-modal-content" onClick={(event) => event.stopPropagation()}>
         {projectManagementMenu}
       </div>

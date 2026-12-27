@@ -344,6 +344,19 @@
   border-color: var(--color-border-focus);
 }
 
+.replays-practice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.replays-practice input { accent-color: var(--color-accent); }
+
 .replays-opponent-search {
   flex: 1;
   min-width: 12rem;
@@ -638,6 +651,28 @@
   font-size: var(--text-xs);
   font-weight: var(--font-regular);
   flex: 0 0 auto;
+}
+
+/* a player in an offline game: click the one you were */
+.replay-me {
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--color-border);
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.replay-me:hover,
+.replay-me.is-me { color: var(--color-accent); border-color: var(--color-accent); }
+.replay-me.is-me { border-bottom-style: solid; }
+
+.replays-me-offer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 /* teams / FFA / spectated fallback */

@@ -197,6 +197,23 @@ def test_texture_editor_replace_and_revert(client, tmp_path):
 
 
 @needs_fixtures
+def test_an_exported_main_graphic_put_straight_back_keeps_both_layers(client):
+    """The game draws two textures there and the editor shows the first. Putting
+    the first one's export back must not paint it over the second."""
+    mod_id = client.post('/api/mex/menus/pause/create', json={'name': 'Base'}).get_json()['mod']['id']
+
+    def state():
+        textures = client.get(f'/api/mex/menus/pause/{mod_id}/textures').get_json()['textures']
+        return [(t['replaced'], client.get(t['url']).data) for t in textures]
+
+    before = state()
+    res = client.post(f'/api/mex/menus/pause/{mod_id}/replace_texture', data={
+        'index': '4', 'file': (io.BytesIO(before[4][1]), 'main.png')}, content_type='multipart/form-data')
+    assert res.get_json()['success'] is True
+    assert state() == before
+
+
+@needs_fixtures
 def test_create_blank_pause_mod(client):
     res = client.post('/api/mex/menus/pause/create', json={'name': 'My Custom Pause'})
     assert res.status_code == 200

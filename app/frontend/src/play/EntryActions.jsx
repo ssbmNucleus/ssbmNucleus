@@ -1,21 +1,25 @@
 /**
- * EntryActions - the menu beside a card's Play button. For a project game it can
- * rename, describe, change the cover or remove the card.
+ * EntryActions - the menu beside a card's Play button. For a project game it can open the
+ * project's mods, rename, describe, change the cover or remove the card.
  * Open data folder and Report are once at the top of the page (PlayApp), not on each card.
  * Every change goes through the Play routes, which need the window's key.
  */
 import { useRef, useState } from 'react'
 import { api } from '../shared/transport/api'
+import { backendMediaUrl } from '../shared/config/config'
 import { playHoverSound, playSound } from '../shared/audio/sounds'
 import { useClickOutside } from '../shared/hooks/useClickOutside'
 import { appAlert, appConfirm, appPrompt } from '../shared/ui/appDialogs'
 import { COVER_TYPES } from '../shared/jobs/shelfAdd'
+import { exportPicture } from '../vault/lib/ExportPicture'
+import { findProject } from './openInstall'
 
 export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, onCheckAndPlay,
-  onCheckForUpdates, checkingForUpdates, clientDetails, onInstalledSkins }) {
+  onCheckForUpdates, checkingForUpdates, clientDetails, onInstalledSkins, onEditMods }) {
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState(false)
   const menuRef = useRef(null)
+  const buttonRef = useRef(null)
   const fileRef = useRef(null)
   useClickOutside(menuRef, open, () => setOpen(false))
   const path = `/api/play/shelf/${encodeURIComponent(entry.id)}`
@@ -31,8 +35,15 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
       onError(entry.id, err.message || 'That did not work.')
     } finally {
       setWorking(false)
+      // The chosen item is gone with the menu: give the keyboard its place back.
+      requestAnimationFrame(() => { if (document.activeElement === document.body) buttonRef.current?.focus() })
     }
   }
+
+  const editMods = () => act(async () => {
+    const projectPath = await findProject(entry)
+    if (projectPath) onEditMods(projectPath, buttonRef.current)
+  })
 
   const rename = () => act(async () => {
     const name = await appPrompt('The name this game has on the shelf.', {
@@ -84,6 +95,7 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
   })
 
   const items = []
+  if (!entry.builtin && onEditMods) items.push({ label: 'Edit mods', run: editMods })
   if (onInstalledSkins) items.push({ label: 'Installed skins', run: () => { setOpen(false); onInstalledSkins() } })
   // The offer may be stale if the connection went away. This still goes through the launch check.
   if (onCheckAndPlay) items.unshift({ label: 'Check and play', run: () => act(onCheckAndPlay) })
@@ -100,6 +112,12 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
       { label: 'Edit description', run: describe },
       { label: 'Change cover', run: chooseCover },
     )
+    if (entry.hasCover) {
+      items.push({ label: 'Export cover', run: () => {
+        setOpen(false)
+        exportPicture(backendMediaUrl(`${path}/cover`, Date.now()), [entry.name, 'cover'])
+      } })
+    }
     items.push({ label: 'Remove from shelf', run: remove, danger: true, disabled: running })
   }
 
@@ -108,6 +126,7 @@ export function EntryMenu({ entry, running, onChanged, onCoverChanged, onError, 
       {items.length > 0 && (
         <div className="play-menu" ref={menuRef}>
           <button
+            ref={buttonRef}
             type="button"
             className="play-quiet play-menu-button"
             aria-label={`More for ${entry.name}`}

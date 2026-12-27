@@ -27,8 +27,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .melee_pipe import (STOCK_PIPE_PREFIX, Pipe, ensure_fifo, pipe_close, pipe_in_use, pipe_open,
-                         pipe_prefix, set_pipe_dir, set_pipe_prefix)
+                         pipe_prefix, pipe_problem, set_pipe_dir, set_pipe_prefix)
 from .boot_errors import DolphinGraphicsError, read_graphics_failure
+from . import speed
 
 logger = logging.getLogger(__name__)
 
@@ -548,7 +549,7 @@ def _patch_logger_ini(user_dir):
         cfg.write(f, space_around_delimiters=True)
 
 
-def _patch_hotkeys(user_dir):
+def _patch_hotkeys(user_dir, speed_limit=""):
     """Neutralise the keyboard hotkeys that fire over BackgroundInput=True.
 
     Because we run with background input on (so the pipe controller works while
@@ -559,7 +560,10 @@ def _patch_hotkeys(user_dir):
     a user could hit by accident while typing (Esc=Stop, Tab=speed limit,
     Y=OSD chat, Enter=send chat). State-save F-keys keep their modifiers/Fn keys
     and are left alone. This only touches the throwaway copy; the real config is
-    untouched."""
+    untouched.
+
+    `speed_limit`: what holds "Disable Emulation Speed Limit" instead of a key
+    (speed.hotkey: a button of the harness's second pipe)."""
     path = os.path.join(user_dir, "Config", "Hotkeys.ini")
 
     def mutate(upsert, _replace):
@@ -569,9 +573,9 @@ def _patch_hotkeys(user_dir):
             "Stop/Hide OSD chat",
             "Toggle OSD chat",
             "Send OSD chat message",
-            "Disable Emulation Speed Limit",
         ):
             upsert(s, f"Keys/{binding}", "")
+        upsert(s, "Keys/Disable Emulation Speed Limit", speed_limit)
 
     _write_ini(path, mutate)
 
@@ -586,8 +590,10 @@ def _patch_turbo(user_dir):
     because nothing listens to it and the DSP costs CPU that the uncapped core
     can use instead.
 
-    `EmulationSpeed = 0` is Dolphin's "unlimited". Slippi's jukebox is muted
-    separately (it is a Slippi addition, not a Dolphin DSP backend)."""
+    `EmulationSpeed = 0` is Dolphin's "unlimited", which Slippi Dolphin puts
+    back to 100% as it boots: there the run's SpeedLine (speed.py) is what keeps
+    the limit off, from the first menu on. Slippi's jukebox is muted separately
+    (it is a Slippi addition, not a Dolphin DSP backend)."""
     path = os.path.join(user_dir, "Config", "Dolphin.ini")
 
     def mutate(upsert, _replace):
@@ -866,6 +872,20 @@ class DolphinBoot:
             return 1     # the copy's first pipe; GCPad1's device is still called slippibot1
         return pipe
 
+    def _has_speed_line(self):
+        """Whether the harness can lift this Dolphin's speed limit: it needs a
+        second pipe that is this Dolphin's own. The memory input backend opens
+        no pipes, and two stock Dolphins on Windows share their pipe names (see
+        dolphin_lock.slot_kit), where the button would reach the wrong one."""
+        if self.input_backend != "pipe" or self.pipe_index is None:
+            return False
+        from . import dolphin_lock
+        return (os.name != "nt" or dolphin_lock.slot_count() == 1
+                or pipe_prefix() != STOCK_PIPE_PREFIX)
+
+    def _speed_hotkey(self):
+        return speed.hotkey(self.pipe_index) if self.input_backend == "pipe" else ""
+
     def _use_slot_pipe(self):
         """After the lock is taken in launch(): move an automatically chosen
         pipe onto the held slot's pipe, and the boot onto the slot's own copy
@@ -878,8 +898,10 @@ class DolphinBoot:
         self.pipe_index = pipe
         _patch_dolphin_ini(str(self.user_dir), f"slippibot{pipe}",
                            render_size=self.render_size, interactive=self.interactive)
+        _patch_hotkeys(str(self.user_dir), self._speed_hotkey())
         if os.name != "nt":
             ensure_fifo(pipe)
+            ensure_fifo(speed.speed_pipe(pipe))
         self.log(f"slot pipe: slippibot{pipe}")
 
     def prepare(self):
@@ -930,7 +952,7 @@ class DolphinBoot:
                                self._route_to_slot() or pick_pipe_index())
         _patch_dolphin_ini(str(self.user_dir), f"slippibot{self.pipe_index}",
                            render_size=self.render_size, interactive=self.interactive)
-        _patch_hotkeys(str(self.user_dir))
+        _patch_hotkeys(str(self.user_dir), self._speed_hotkey())
         if self.input_backend == "memory":
             from .memory_input import prepare
             prepare(self.user_dir, self.iso_path)
@@ -959,6 +981,7 @@ class DolphinBoot:
             # controllers, and melee_pipe must write into THIS run's dir.
             set_pipe_dir(self.user_dir / "Pipes")
             ensure_fifo(self.pipe_index)
+            ensure_fifo(speed.speed_pipe(self.pipe_index))
 
         # Capture only the game's OSReport channel (m-ex / HSD assertions, heap
         # exhaustion messages) to User/Logs/dolphin.log so a hang or crash
@@ -1038,6 +1061,9 @@ class DolphinBoot:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_environment(),
         )
         self._arm_deadline()
+        if self._has_speed_line():
+            speed.register(self.proc.pid, speed.SpeedLine(
+                speed.speed_pipe(self.pipe_index), always=self.turbo, log=self.log))
         on_launch = ON_LAUNCH.get()
         if on_launch is not None:
             try:
@@ -1149,7 +1175,11 @@ class DolphinBoot:
         necessity -- the pipe could be live for half a second before anyone
         noticed, on the critical path of every boot. Probing is a cheap
         CreateFile against a named pipe. Memory mode waits for its RAM hook's
-        heartbeat instead, without probing the global pipe namespace."""
+        heartbeat instead, without probing the global pipe namespace.
+
+        The game's memory is mapped a moment after the pipe. It is waited for
+        here too, so that a caller's own locate() loop (all of them sleep 0.4 s
+        a turn) finds it at once; whether it came is still theirs to ask."""
         if self.input_backend == "memory":
             return self._wait_for_memory_input(timeout)
         deadline = time.time() + timeout
@@ -1160,9 +1190,26 @@ class DolphinBoot:
             h = pipe_open(self.pipe_index)
             if h is not None:
                 pipe_close(h)
+                self._wait_for_memory(min(deadline, time.time() + 5.0))
                 return True
-            time.sleep(0.05)
+            time.sleep(0.02)
+        self.log(f"no controller pipe {pipe_prefix()}{self.pipe_index} after {timeout:.0f}s with Dolphin alive: "
+                 f"{pipe_problem()}")
         return False
+
+    def _wait_for_memory(self, deadline):
+        from .melee_mem import Dolphin
+        try:
+            d = Dolphin(self.pid)
+        except (OSError, ValueError, NotImplementedError):
+            return                  # the caller's own attach says what is wrong
+        try:
+            while d.base is None and time.time() < deadline and self.alive():
+                self.check_graphics_startup()
+                time.sleep(0.02)
+                d.locate()
+        finally:
+            d.close()
 
     def _wait_for_memory_input(self, timeout):
         """Compatibility for existing callers: readiness means a live pad hook.
@@ -1207,6 +1254,7 @@ class DolphinBoot:
             finally:
                 self._memory_input = None
         if self.proc:
+            speed.forget(self.proc.pid)
             try:
                 from . import embed
                 # Park the render window offscreen BEFORE killing the process:

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../shared/transport/api'
 import MatchFilters from '../replays/MatchFilters'
 import { replayName, comboName } from '../replays/replayLabel'
+import { practiceParam } from '../replays/practiceGames'
 import { stageName } from '../../shared/data/meleeNames'
 import ComboPeek from './ComboPeek'
 import EligibilityFilters, { dateFromDays } from './EligibilityFilters'
@@ -80,7 +81,7 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
   useEffect(() => {
     const controller = new AbortController()
     const scope = source === 'combos' ? 'browser' : 'library'
-    api.get('/api/nucleome/replays/facets', { query: { scope }, signal: controller.signal })
+    api.get('/api/nucleome/replays/facets', { query: { scope, practice: practiceParam() }, signal: controller.signal })
       .then(setFacets).catch(() => {})
     return () => controller.abort()
   }, [source])
@@ -112,7 +113,7 @@ export default function AddComboDialog({ search, onSearch, onAddToBin, onAddToTi
     setPicked(null)
     setHovered(null)
     api.get(source === 'combos' ? '/api/nucleome/combos' : `${CV}/replays`,
-      { query, signal: controller.signal })
+      { query: { ...query, practice: practiceParam() }, signal: controller.signal })
       .then(setResult)
       .catch((e) => { if (e.name !== 'AbortError') setError(e.message) })
     return () => controller.abort()

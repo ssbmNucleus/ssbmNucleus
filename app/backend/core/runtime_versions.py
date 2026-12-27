@@ -8,7 +8,7 @@ WINDOWS_PYTHON_MIN = (3, 13, 17)
 # the zipfile decompression bound (CVE-2026-15310) and the other October fixes.
 UNIX_PYTHON_MIN = {(3, 12): (3, 12, 15), (3, 13): (3, 13, 17)}
 # Validate the Electron series shipped by the app and reject older patches.
-ELECTRON_MIN = (45, 7, 0)
+ELECTRON_MIN = (45, 8, 2)
 
 
 def check_windows_python(version=None, platform=None):

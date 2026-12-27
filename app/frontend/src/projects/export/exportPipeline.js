@@ -22,8 +22,9 @@ export const PIPELINES = {
 // Where each step's result is kept on the run.
 const RESULT_KEY = { export: 'exported', patch: 'patch', textures: 'textures', package: 'bundle', project: 'shelf' }
 
-export function projectShelfFields({ name, description, kitPath, gccBin }) {
-  return { project: 'current', name, description, kitPath, gccBin }
+// A blank name or description is left out, so a game exported before keeps its own.
+export function projectShelfFields({ name, defaultName, description, kitPath, gccBin }) {
+  return { project: 'current', name: name.trim() || undefined, defaultName, description: description.trim() || undefined, kitPath, gccBin }
 }
 
 export function nextStep(action, step) {

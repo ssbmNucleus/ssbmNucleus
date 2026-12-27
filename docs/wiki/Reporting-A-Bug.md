@@ -59,10 +59,13 @@ vault are never sent. Untick it to send only the conversation.
 
 ## If Nucleus will not open
 
-Choose **Copy details and close** in the startup error window, then include
-those details in your report. They contain the app version, operating system,
-CPU, and backend error. The window also shows where a copy was saved.
-Nothing is sent automatically.
+The startup window says what went wrong and what to do about it. Follow that
+step, then press **Retry**.
+
+If it keeps failing, press **Copy log** and send it to us on Discord.
+**Show log file** opens the folder with the saved copy. The log contains the
+app version, operating system, CPU, and the error. Nothing is sent
+automatically. If Nucleus opens later, **Report a Bug** attaches that log.
 
 ## Update first
 

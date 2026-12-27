@@ -1,5 +1,7 @@
 'use strict';
 
+const { zstdCompressSync } = require('node:zlib');
+
 // Synthetic events only: two fighters, percent jumps, and one rollback.
 function replayBytes(fids = [-123, -122, -121, -122, -121, -120]) {
   const sizes = { 0x36: 0x2f8, 0x38: 0x54, 0x3a: 12, 0x3c: 8 };
@@ -52,4 +54,26 @@ function replayBytes(fids = [-123, -122, -121, -122, -121, -120]) {
   return new Uint8Array(Buffer.concat([header, raw]));
 }
 
-module.exports = { replayBytes };
+/** The same replay as a .slpz (github.com/AlexanderHarrison/slpz, version 0). */
+function slpzBytes(fids) {
+  const slp = Buffer.from(replayBytes(fids));
+  const sizes = {}, order = [], rows = new Map();
+  const startAt = 16 + slp[16];
+  for (let p = 17; p < startAt; p += 3) sizes[slp[p]] = slp.readUInt16BE(p + 1);
+  const eventsAt = startAt + 1 + sizes[0x36];
+  for (let p = eventsAt; p < slp.length; p += 1 + sizes[slp[p]]) {
+    order.push(slp[p]);
+    rows.set(slp[p], [...(rows.get(slp[p]) || []), slp.subarray(p + 1, p + 1 + sizes[slp[p]])]);
+  }
+  const columns = [...rows.keys()].sort((a, b) => a - b)
+    .flatMap((cmd) => Array.from({ length: sizes[cmd] }, (_, i) => rows.get(cmd).map((r) => r[i])).flat());
+  const block = Buffer.alloc(4 + order.length + columns.length);
+  block.writeUInt32BE(order.length);
+  block.set(order, 4);
+  block.set(columns, 4 + order.length);
+  const head = Buffer.alloc(24), metaAt = 24 + eventsAt - 15;
+  [0, 24, 24 + startAt - 15, metaAt, metaAt, block.length].forEach((v, i) => head.writeUInt32BE(v, i * 4));
+  return new Uint8Array(Buffer.concat([head, slp.subarray(15, eventsAt), zstdCompressSync(block)]));
+}
+
+module.exports = { replayBytes, slpzBytes };

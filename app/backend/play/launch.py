@@ -1465,6 +1465,7 @@ def _launch_dolphin(entry, slippi_path):
 
 REPLAY_NO_PLAYBACK = ('This Nucleus Unlocked cannot play replays: its folder has no SysPlayback folder. '
                       'Update Nucleus Unlocked.')
+REPLAY_SUFFIXES = ('.slp', '.slpz')
 REPLAY_SPEEDS = ('1', '0.5', '0.25', '0.2', '0.1')
 
 
@@ -1485,7 +1486,7 @@ def replay_status():
 
 def checked_replay(path) -> Path:
     """The replay `path` names, once it is one Tracker indexed (the rule /replays/watch uses),
-    on this computer, a .slp file, and within slp_meta's size and shape checks (slp_guard's
+    on this computer, a .slp or .slpz file, and within slp_meta's size and shape checks (slp_guard's
     first step). Raises PlayError."""
     if not isinstance(path, str) or not path.strip():
         raise PlayError('Say which replay to watch.')
@@ -1502,7 +1503,7 @@ def checked_replay(path) -> Path:
         replay = client.local_path(indexed, what='replay')
     except client.ClientError as e:
         raise PlayError(f"That replay can't be opened here: {e}")
-    if replay.suffix.lower() != '.slp' or not replay.is_file():
+    if replay.suffix.lower() not in REPLAY_SUFFIXES or not replay.is_file():
         raise PlayError('That is not a replay file.')
     why = slp_meta.peppi_refusal(str(replay))
     if why:
@@ -1511,11 +1512,11 @@ def checked_replay(path) -> Path:
 
 
 def _clear_recordings(folder: Path):
-    """The viewer's own recordings from earlier replays (only .slp files in _replay/Replays)."""
+    """The viewer's own recordings from earlier replays (only replay files in _replay/Replays)."""
     if not folder.is_dir():
         return
     for item in folder.iterdir():
-        if item.is_file() and item.suffix.lower() == '.slp':
+        if item.is_file() and item.suffix.lower() in REPLAY_SUFFIXES:
             try:
                 item.unlink()
             except OSError:
@@ -1533,9 +1534,14 @@ def watch_replay(path, *, extra_args=()):
     if iso is None:
         raise PlayError(no_iso_message())
     replay = checked_replay(path)
+    from tracker.store import slp_meta, slpz
+    try:
+        plain = slpz.playable(str(replay))      # clients from before .slpz play it too
+    except (OSError, slp_meta.SlpParseError) as e:
+        raise PlayError(f'That replay cannot be played: {e}.')
     _seed_settings(folder)
     try:
-        command = replay_command(client_folder=folder, replay=replay, retail_iso=iso, play_root=shelf.play_root(),
+        command = replay_command(client_folder=folder, replay=plain, retail_iso=iso, play_root=shelf.play_root(),
                                  options=client.launch_options(client.executable(folder)),
                                  extra_args=extra_args)
     except client.ClientError as e:

@@ -3149,6 +3149,32 @@ EXTRA_TYPES = {
     ]
 }
 
+# Model-only moves have no color editor. They are added by the Vault import
+# button and use the same install, list, rename and restore flow as colors.
+for _character, _id, _name, _target in (
+    ('Bowser', 'koopa_klaw', 'Koopa Klaw', 'EfKpData.dat'),
+    ('Bowser', 'whirling_fortress', 'Whirling Fortress', 'EfKpData.dat'),
+    ('Kirby', 'final_cutter', 'Final Cutter', 'EfKbData.dat'),
+    ('Kirby', 'kirby_dash', 'Dash Attack', 'EfKbData.dat'),
+    ('Mewtwo', 'teleport', 'Teleport', 'EfMtData.dat'),
+    ('Mewtwo', 'mewtwo_fsmash', 'Forward Smash', 'EfMtData.dat'),
+    ('Zelda', 'nayru', "Nayru's Love", 'EfZdData.dat'),
+    ('Pikachu', 'bolt_model', 'Thunder Model', 'EfPkData.dat'),
+    ('Pichu', 'pichu_fsmash', 'Forward Smash', 'EfPkData.dat'),
+    ('Luigi', 'luigi_fireball_model', 'Fireball Model', 'EfLgData.dat'),
+    ('Dr. Mario', 'pill', 'Pill', 'PlDr.dat'),
+    ('Mario', 'fireball_model', 'Fireball Model', 'PlMr.dat'),
+    ('Mario', 'fireball_flare', 'Fireball Flare', 'EfMrData.dat'),
+    ('Peach', 'turnip', 'Turnip', 'PlPe.dat'),
+    ('Sheik', 'needles_chain', 'Needles and Chain', 'PlSk.dat'),
+    ('Samus', 'charge_projectile', 'Charge Shot Model', 'PlSs.dat'),
+):
+    EXTRA_TYPES.setdefault(_character, []).append({
+        'id': _id, 'name': _name, 'target_file': _target, 'format': 'effect_slots',
+        'description': f'Import a {_name} model from a {_target} file.', 'offsets': {},
+    })
+
+
 # A move is ONE extra with nested parts. The primary type's mods carry the
 # parts' recipes under modifications['parts'][<part id>]; the part types stay
 # in EXTRA_TYPES for id lookups / install logic but are edited inside the
@@ -3197,3 +3223,13 @@ CHAR_DAT_PREFIX = {
 }
 
 
+for _character in ('C. Falcon', 'Fox', 'Bowser', 'Kirby', 'Mewtwo', 'Zelda', 'Samus',
+                   'Pikachu', 'Luigi', 'Jigglypuff', 'Link', 'Mario', 'Marth', 'Roy'):
+    _code = CHAR_DAT_PREFIX[_character][2:]
+    _shared = {'Fox': 'Falco', 'Link': 'Young Link', 'Pikachu': 'Pichu', 'Zelda': 'Sheik'}.get(_character)
+    EXTRA_TYPES[_character].append({
+        'id': 'particles', 'name': 'Particle Effects', 'target_file': f'Ef{_code}Data.dat',
+        'format': 'effect_slots', 'offsets': {},
+        'description': 'Particle colors and images can affect several moves.',
+        **({'shared': True, 'owner': _character, 'sharedWith': [_shared]} if _shared else {}),
+    })

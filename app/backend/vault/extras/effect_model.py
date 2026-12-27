@@ -356,12 +356,24 @@ def read_texture(dat, cfg):
     except EffectModelError as e:
         logger.debug(f'[effect_model] no display JObj: {e}')
         return None
+    return joint_texture(dat, jobj)
+
+
+def joint_texture(dat, jobj):
+    """First material texture, including on a multi-joint effect."""
     dobj = dat.ptr(jobj + 0x10)
+    visited = set()
     while dobj is not None:
+        if dobj in visited:
+            raise EffectModelError('Cyclic display object list')
+        visited.add(dobj)
         mobj = dat.ptr(dobj + 0x08)
         if mobj is not None:
             tobj = dat.ptr(mobj + 0x08)
             while tobj is not None:
+                if tobj in visited:
+                    raise EffectModelError('Cyclic material texture list')
+                visited.add(tobj)
                 img = dat.ptr(tobj + 0x4C)
                 if img is not None:
                     tlut = dat.ptr(tobj + 0x50)
@@ -444,12 +456,20 @@ def classify_model(dat_bytes, type_config):
         dobj = dat.ptr(j + 0x10)
         if dobj is not None:
             holders += 1
+        visited = set()
         while dobj is not None:
+            if dobj in visited:
+                raise EffectModelError('Cyclic display object list')
+            visited.add(dobj)
             dobjs += 1
             mobj = dat.ptr(dobj + 0x08)
             if mobj is not None:
                 tobj = dat.ptr(mobj + 0x08)
+                textures = set()
                 while tobj is not None:
+                    if tobj in textures:
+                        raise EffectModelError('Cyclic material texture list')
+                    textures.add(tobj)
                     tobjs += 1
                     tobj = dat.ptr(tobj + 0x04)
             dobj = dat.ptr(dobj + 0x04)
@@ -470,7 +490,10 @@ def classify_model(dat_bytes, type_config):
 
 def read_rgba(dat, cfg):
     """(width, height, [(r, g, b, a), ...] row-major) of the model texture."""
-    info = read_texture(dat, cfg)
+    return texture_rgba(dat, read_texture(dat, cfg))
+
+
+def texture_rgba(dat, info):
     if info is None:
         raise EffectModelError(
             'this model has no texture -- it is a color/gradient effect, '

@@ -100,7 +100,20 @@ def test_a_question_with_a_zip_attached_is_an_ordinary_main_model_turn(vault, mo
     routing = run.answer['routing']
     assert not asked, 'no lookup lane answers an assistant turn'
     assert not routing.get('attached_model') and 'model_import_mode' not in routing
-    assert 'import_model' not in offered[0] and 'inspect_mod_file' in offered[0]
+    assert {'import_model', 'inspect_mod_file'} <= offered[0], 'its own turn, and the import there for words no rule knows'
+
+
+def test_words_no_rule_reads_as_an_import_still_have_the_tool_in_an_ordinary_chat_only(vault, monkeypatch):
+    """2026-12-23, live: "I want her as sheik" with a model attached was told the import is not available in this chat."""
+    offered = []
+
+    def provider(messages, schemas, *args, **kwargs):
+        offered.append({s['function']['name'] for s in schemas})
+        yield {'type': 'completion', 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': 'Okay.'}}
+    monkeypatch.setattr(engine, '_provider', provider)
+    for context in ({'files': [ZIP]}, {}, {'files': [ZIP], 'task': 'recolor_part'}):
+        list(live_runs.stream(engine.start(None, 'I want her as sheik', context, request_key='test')))
+    assert ['import_model' in names for names in offered] == [True, False, False]
 
 
 def _zip(name, members):

@@ -195,7 +195,8 @@ def shown(args):
     record = record if isinstance(record, dict) else {}
     source = record.get('source')
     return {'model': record.get('name') or (import_job.costume_name(source) if source else args['project']),
-            'fighter': record.get('fighter'), 'change': args.get('change')}
+            'fighter': record.get('fighter'), 'change': args.get('change') or (
+                'your changes' if args.get('port') else 'what it wears' if args.get('wear') else None)}
 
 
 def _watch_asks(job, folder, over):
@@ -333,6 +334,10 @@ def fix_import(arguments):
 _CARD = ('The card above your reply already shows the saved name, the fighter and its portrait, so do not repeat '
          'them. ')
 _CHANGE = re.compile(r'call import_model (?:again )?with project ("[^"]*") and change')
+
+
+_LOOK_TOO = (' Before you call it good, look at it yourself with port_look: you see it beside the original and the fighter, '
+             'and can put right by eye (port_guide, port_change, port_build) what fix_import cannot.')
 
 
 def mcp_next(text):
@@ -509,6 +514,9 @@ def job_status(arguments):
     reply = record.get('result') if isinstance(record.get('result'), dict) else None
     if reply is not None:
         reply = dict(reply, next=mcp_next(reply['next'])) if isinstance(reply.get('next'), str) else reply
+        from . import port_tools
+        if reply.get('status') == 'done' and isinstance(reply.get('next'), str) and port_tools.available():
+            reply = dict(reply, next=reply['next'] + _LOOK_TOO)
         summary['result'] = reply
         summary['project'] = reply.get('project') or summary['project']
     result = content.tool_result('import_model', summary, is_error=record.get('status') in ('failed', 'interrupted'))

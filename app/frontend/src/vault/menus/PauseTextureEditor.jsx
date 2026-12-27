@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { playSound, playHoverSound } from '../../shared/audio/sounds'
 import { backendMediaUrl } from '../../shared/config/config'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 import './PauseEditor.css'
 
 // Slot geometry on a 720x540 reference canvas (measured from a vanilla
@@ -193,6 +194,7 @@ export default function PauseTextureEditor({ mod, onBack, isDraft = false, onSav
                 <span className="pause-editor-chip-name">{slot.name}</span>
                 <span className="pause-editor-chip-meta">{t.width}x{t.height}</span>
               </div>
+              <ExportPicture src={texUrl(t)} parts={[mod.name, slot.name]} />
               {t.replaced && (
                 <button
                   className="mod-card-btn"

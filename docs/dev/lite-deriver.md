@@ -21,7 +21,7 @@ Rules for everything in this folder:
 - Pure ESM. No DOM, no Node built-ins (`fs`, `Buffer`, `zlib`), no npm dependencies. It runs
   unchanged in node 20+, a browser Web Worker and Electron.
 - Input is a `Uint8Array` (or `ArrayBuffer`) of the **uncompressed** `.slp`. Callers inflate gzip
-  themselves.
+  (or unpack `.slpz`, `replays/slpz.js`) themselves.
 - Never throw on bad data past the header. A truncated or corrupt tail keeps whatever parsed cleanly
   and pushes a string onto `warnings`, the same stance as `stage_items._scan`. A file whose header or
   payload-size table is unusable throws `SlpError`.
@@ -137,8 +137,8 @@ Event 0x10 (message splitter) is a normal sized event: skip it. An unknown comma
 payload-size table) ends the walk with a warning.
 
 **Version gates (match Python):**
-- slp < 2.0.0 has no airborne / l_cancel. `game_trace._parse` refuses those files, so
-  `deriveBundle` throws `SlpError('unsupported: pre-2.0')`. The parser itself still returns them.
+- slp < 2.0.0 has no airborne / l_cancel. `game_trace._parse` still refuses those files. The parser here
+  infers airborne from the action state (`inferAirborne`), so old console replays play; l_cancel is 0.
 - slp < 3.0.0 has no Item Update events, so `items` is `[]`.
 - FoD and Stadium events exist from 3.18.0 only, otherwise empty lists.
 

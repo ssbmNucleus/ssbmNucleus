@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom'
 import { getAppContentPortalTarget } from '../../shared/ui/appContentPortal'
 import { playSound } from '../../shared/audio/sounds'
 import { appConfirm } from '../../shared/ui/appDialogs'
-import { API_URL } from '../../shared/config/config.js'
+import { API_URL, backendMediaUrl } from '../../shared/config/config.js'
 import { api } from '../../shared/transport/api'
+import ExportPicture from '../lib/ExportPicture'
 
 /**
  * ShieldTextureEditorModal - Modal for texture_region extras (common_shield).
@@ -50,9 +51,9 @@ export default function ShieldTextureEditorModal({
   const modShot = editingMod?.screenshot
     ? `${staticBase}/storage/${owner}/${editingMod.screenshot}`
     : (editingMod?.id
-        ? `${API_URL}/storage/extras/texture-region/${character}/${extraType.id}?mod=${editingMod.id}`
+        ? backendMediaUrl(`${API_URL}/storage/extras/texture-region/${character}/${extraType.id}?mod=${editingMod.id}`)
         : null)
-  const vanillaShot = `${API_URL}/storage/extras/texture-region/${character}/${extraType.id}?source=vanilla`
+  const vanillaShot = backendMediaUrl(`${API_URL}/storage/extras/texture-region/${character}/${extraType.id}?source=vanilla`)
 
   const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp']
 
@@ -175,6 +176,10 @@ export default function ShieldTextureEditorModal({
               red/blue/yellow/green tint comes from the player port and is
               applied by the game -- it can't be changed here. Yoshi's egg
               shield is unaffected.
+              {!localPreview && (
+                <div><ExportPicture src={previewSrc} parts={[editingMod?.name || 'vanilla', 'shield']} what="texture"
+                  className="btn-secondary" /></div>
+              )}
             </div>
           </div>
 

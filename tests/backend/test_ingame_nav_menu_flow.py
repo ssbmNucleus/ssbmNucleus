@@ -85,6 +85,7 @@ def _fake_time(monkeypatch):
     monkeypatch.setattr(nav.time, 'time', clock.time)
     monkeypatch.setattr(nav.time, 'sleep', clock.sleep)
     monkeypatch.setattr(nav, 'wait_game_frames', lambda *_a, **_k: True)
+    monkeypatch.setattr(nav, '_quick_to_css', lambda *_a, **_k: False)      # these are about the buttons
     return clock
 
 

@@ -36,8 +36,11 @@ GET    /api/play/crash-report/<job>    what a report of that crash (an ended pla
 POST   /api/play/crash-report/<job>    {appVersion}: send it to the developer through the app's report
                                        pipeline (play/crash_report.py), once per crash
 GET    /api/play/report                preview a card's last session, or the last game played
-POST   /api/play/shelf/add             {project: "current", name, description}: export the open project
-                                       to the shelf (a shelf_add job), with an optional multipart cover
+POST   /api/play/shelf/add             {project: "current", name, description, defaultName}: export the open
+                                       project to the shelf (a shelf_add job), with an optional multipart cover.
+                                       Exported before: what is left out stays as it is. defaultName: a new card's
+POST   /api/play/shelf/<id>/project    {known: [project files]}: {projectPath} of the project the card was
+                                       exported from, or null (project.source_project)
 PATCH  /api/play/shelf/<id>            {name, description}: rename or describe an exported project
 DELETE /api/play/shelf/<id>            remove an exported project game and its saves
 GET    /api/play/shelf/<id>/cover      an added game's cover (PNG); for the built-in Vanilla, the banner of
@@ -395,7 +398,7 @@ def game_report_preview():
         return _error(str(e), e.status)
 
 
-_ADD_FIELDS = {'project', 'name', 'description', 'kitPath', 'gccBin'}
+_ADD_FIELDS = {'project', 'name', 'defaultName', 'description', 'kitPath', 'gccBin'}
 _TOO_LARGE = f'That picture is too large. The limit is {shelf.MAX_COVER_BYTES // (1024 * 1024)} MB.'
 
 
@@ -426,13 +429,27 @@ def add_entry():
     if body.get('project') != 'current' or body.keys() - _ADD_FIELDS:
         return _error('Choose the open project from its Export screen.')
     try:
-        job_id = project.start(name=body.get('name'), description=body.get('description'), cover=cover,
-                               kit=body.get('kitPath'), gcc=body.get('gccBin'))
+        job_id = project.start(name=body.get('name'), default_name=body.get('defaultName'),
+                               description=body.get('description'), cover=cover, kit=body.get('kitPath'), gcc=body.get('gccBin'))
         return jsonify({'success': True, 'job_id': job_id})
     except jobs.JobBusy as busy:
         return _error('A game is already being added to the shelf. Wait for it to finish.', 409, job_id=busy.job_id)
     except launch.PlayError as e:
         return _error(str(e), e.status)
+    except shelf.ShelfError as e:
+        return _error(str(e), e.status)
+
+
+@play_bp.route('/api/play/shelf/<entry_id>/project', methods=['POST'])
+def find_project(entry_id):
+    refused = _window_only()
+    if refused:
+        return refused
+    known = _body().get('known')
+    if not isinstance(known, list):
+        return _error('Send the project files to look through.')
+    try:
+        return jsonify({'success': True, 'projectPath': project.source_project(shelf.get(entry_id), known)})
     except shelf.ShelfError as e:
         return _error(str(e), e.status)
 

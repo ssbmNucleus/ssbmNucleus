@@ -117,7 +117,8 @@ def find_dat_file(files_dir, target_file):
 
 
 def project_extra_dat(files_dir, character, type_config, fighter_id=None):
-    if type_config.get('type') == 'model' or type_config['id'] in FIGHTER_EFFECT_NAMES:
+    if (type_config.get('type') == 'model' or type_config['id'] in FIGHTER_EFFECT_NAMES
+            or (type_config.get('format') == 'effect_slots' and type_config['target_file'].startswith('Pl'))):
         from core.state import get_current_project_path
         from projects.install.project_fighters import fighter_extra_dat
 

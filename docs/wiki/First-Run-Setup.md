@@ -98,6 +98,9 @@ target can still run there. **Report a problem or idea** shows how the last game
 If **Open data folder** fails, the **Games** page shows the folder path so you can open it yourself.
 
 Under **Unlocked → Games**, a project exported with **Add Unlocked Game** has its own card.
+**Add a game** at the end of the page opens the project you pick on its Export screen, or creates a new one.
+**⋯ → Edit mods** on a card opens its project on the Install page. Export the project again to put the changes
+in the same card. If Nucleus can't find the project, it asks for its `.mexproj` file.
 Older cards made from a modded ISO, Vault patch or bundle are hidden and their files stay on disk.
 You can still open patches and bundles in Slippi Dolphin with **Play** in the Vault.
 It starts on the clean disc with its own **Mods** catalog and uses the same client update check
